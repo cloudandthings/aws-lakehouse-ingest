@@ -1,0 +1,252 @@
+# Design: config-driven silver on Glue (`silver_glue`)
+
+**Status:** designed, not built (27 November 2026). The build is tracked in
+`.scratch/silver-orchestration/` (gitignored). Until it lands, the code in the repo is
+the reference transform in `silver/silver_transform.py`, described in
+[../silver.md](../silver.md); this document replaces that page when the package is built.
+
+How bronze and silver runs are scheduled, how the run date travels, and the Terraform
+that deploys all of it are in [../orchestration/design.md](../orchestration/design.md).
+That document also records the bronze contract changes silver depends on (O3).
+
+## Evidence labels
+
+As in [../db/design.md](../db/design.md#evidence-labels): *researched* (read from vendor
+documentation or library source at the versions named), *prototyped*, *integration*.
+Everything below is *researched* or a decision until the spike (SP1) and the tests run.
+
+## Requirement
+
+In almost every case one bronze table becomes exactly one silver table. Silver must be
+produced by **one shared, config-driven Glue job**, with a **custom Glue job per pipeline**
+as the fallback for cases config cannot express. Every silver table keeps **history**
+(SCD2) by default. Silver is orchestrated by Airflow, one Glue run per table per pipeline
+run, and must be safe to re-run for any past date.
+
+## Facts that constrain the design
+
+| Fact | Evidence |
+|---|---|
+| Glue 6.0 is GA (21 Aug 2026): Spark 4.1.1, Python 3.13, Iceberg 1.11.0, Java 17. ANSI SQL mode on by default. EMRFS removed (S3A only). | *researched*: AWS Glue 6.0 migration guide and release notes |
+| Glue 6.0 is announced for "all AWS Commercial regions"; no page names af-south-1 specifically. | *researched*; confirmed in SP1 |
+| Glue 5.x (Spark 3.5) has no VARIANT functions; `try_parse_json`/`try_variant_get` exist from Spark 4.0. | *researched*: Spark 4.1.1 SQL reference |
+| Athena cannot read Iceberg format v3 tables; Glue creates v2 by default. | *researched*; existing decision in [../api/design.md](../api/design.md#510-silver) |
+| Glue job arguments are limited to 260 KB; AWS recommends base64 for nested JSON; arguments may be logged. | *researched*: Glue job arguments docs |
+| Glue Data Catalog managed Iceberg table optimizers are **not available in af-south-1**. | *researched*: Glue optimizer regions page |
+| Iceberg's MERGE INTO needs the Iceberg Spark extensions; an AWS page says "Update is not supported for Iceberg tables" without context. | *researched*; settled in SP1 |
+| Iceberg stores a null partition value as its own partition, and keeps per-file null counts. | *researched*; IS NULL pruning through a transform confirmed in SP1 |
+
+## Decisions
+
+### S1. One shared job, one custom job per exception
+
+The config-driven pipelines share **one Glue job definition**; each run receives its
+table's config as an argument. A pipeline whose silver needs more than config can express
+gets **its own Glue job** with its own script. A custom job receives the **same
+arguments** as the shared job (S9) and gets the shared library (`silver_glue`) through
+`--extra-py-files`, so it can reuse the completeness-aware reader, the SCD2 merge and the
+quarantine writer rather than reimplement them.
+
+*Considered:* a transform hook inside the shared job (`module:function` named in config).
+Rejected by decision: custom jobs stay fully separate; the shared library gives them the
+same guarantees.
+
+### S2. Glue 6.0, Python 3.13
+
+The api parsing depends on VARIANT functions (Spark 4.x only). The repo moves to Python
+3.13 as a whole so the library and its tests match the Glue runtime. Local tests run
+pyspark 4.1.1, the same Spark as Glue 6.0. If SP1 finds Glue 6.0 unavailable in
+af-south-1, the fallback is Glue 5.1 (Spark 3.5) and the api reader must parse with
+`from_json` against a schema built from the config instead of VARIANT.
+
+### S3. The config
+
+Terraform is the single source of truth ([orchestration O1](../orchestration/design.md#o1-terraform-is-the-source-of-truth)).
+The silver config is validated by strict dataclasses in `silver_glue/config.py`
+(authoritative), mirrored by `schemas/silver.config.schema.json`, as the bronze packages
+do. One config describes **one silver table**:
+
+| Key | Meaning |
+|---|---|
+| `source_id`, `table` | Bronze source and table (api resource `name` / db table `name`); the silver table is `silver.<source_id>__<table>` |
+| `kind` | `api` or `db`: which bronze reader |
+| `columns` | **Required for both kinds.** api: `[{name, path, type}]` (JSON path into `payload`, Spark SQL type). db: `[{name, source, type?}]` (source column, optional cast). Only listed columns reach silver. |
+| `key` | One or more silver column names: the business key |
+| `cursor` | The silver column holding the source change time, used for `_valid_from`. Absent for snapshot-only sources. |
+| `hash_exclude` | Columns left out of `_row_hash` (noisy fields such as `last_seen_at`) |
+| `soft_delete` | Optional Spark SQL boolean expression marking a row deleted (`deleted_at IS NOT NULL`) |
+| `filter` | Optional Spark SQL boolean expression; rows failing it are dropped |
+| `derived` | Optional `[{name, expr}]` of Spark SQL expressions |
+| `write_mode` | `scd2` (default), `scd1` or `append` |
+| `partition_by` | Iceberg partition transforms in addition to the default (S6) |
+| `history_partition` | `years` (default) or `months`: the transform on `_valid_to` (S6) |
+| `snapshot_guard` | Minimum fraction of current rows a full snapshot must hold before it may tombstone (S8); default 0.5 |
+| `glue` | Optional sizing override: `worker_type`, `workers`, `timeout_min` (default G.1X, 2, 60) |
+| `quarantine_retention_days` | Optional; applied by the maintenance job (S11) |
+
+db silver is explicit like api: a new source column does not reach silver until the
+config lists it. Names (`source_id`, `table`) must match `^[a-z][a-z0-9_]*$` with no `__`,
+so `<source>__<table>` splits unambiguously and is a valid Glue name. Terraform
+`validation` blocks and the schema both enforce it.
+
+Expressions run with **ANSI mode on** (the Glue 6.0 default): a bad cast in `derived` or
+`filter` fails the run. Config authors use `try_cast`/`try_*` where dirty data is
+expected. Typed field extraction is unaffected: it uses `try_variant_get`, and failures go
+to `_rescued_data`.
+
+### S4. What a run reads: `{table, mode, partition_date}`
+
+A silver run reads **exactly** the bronze partition
+`<table>/year=/month=/day=/mode=<mode>/` for its run's `partition_date` and the mode of the
+run that triggered it (the layout and run date are decided in
+[orchestration O3–O4](../orchestration/design.md#o3-bronze-layout-yearmonthdaymode)).
+No ledger of processed loads, no lookback:
+
+- The run date is fixed per pipeline run and passed to bronze and silver alike, so every
+  load of the run lands under that date, including loads that cross midnight.
+- Silver runs after its own ingestion in the same DAG run. A load of another run that is
+  still in flight is skipped by the completeness filter and picked up by that run's own
+  silver step.
+- Completeness is unchanged from [../bronze-contract.md](../bronze-contract.md#completeness):
+  `_dlt_loads` `status = 0`, or a db manifest for `full`.
+- Re-reading a partition is harmless: the merge is idempotent (S5).
+
+*Considered:* a ledger table of processed load ids, and load ids passed through XCom.
+Rejected: the fixed run date plus an idempotent merge makes both unnecessary.
+
+### S5. SCD2 by default, idempotent by construction
+
+Every silver table is SCD2 unless its config says otherwise. Columns:
+
+| Column | Meaning |
+|---|---|
+| `_valid_from` | Source change time (`cursor`) when the source has one; landing time (`fetched_at` / `_extracted_at`) for snapshot-only sources |
+| `_valid_to` | Start of the next version; **null for the current version** |
+| `_is_deleted` | The version is a tombstone or matched `soft_delete` |
+| `_row_hash` | Hash of the configured columns minus `hash_exclude`, excluding every metadata column |
+| `_bronze_load_id` | The bronze load the version came from |
+
+- A new version opens **only when `_row_hash` changes**. Bronze is at-least-once and `lag`
+  re-lands whole windows; re-arrivals with an unchanged hash change nothing.
+- **Late and out-of-order arrivals** are handled by rebuilding the timeline of every key
+  the batch touches: union the key's existing versions with the new rows, deduplicate on
+  hash, order by `_valid_from`, recompute `_valid_to` with `lead()`, and MERGE the rebuilt
+  timeline back on (key, `_valid_from`). One code path; reprocessing and backfills are
+  idempotent. Cost: the full history of every touched key is read, acceptable at
+  daily-batch scale.
+- `_is_current` is **not** stored: `_valid_to IS NULL` says the same thing. The partition
+  layout (S6) gives current-row pruning without the flag. If SP1 shows that Iceberg does
+  not prune `IS NULL` through the transform, `_is_current` comes back and becomes the
+  partition column instead.
+- Each SCD2 table gets a view `silver.<source>__<table>_current`
+  (`WHERE _valid_to IS NULL AND NOT _is_deleted`), so consumers need not know the
+  convention.
+
+Other write modes: `scd1` (current state only, MERGE by key, newer cursor wins: the
+existing `merge_into_iceberg` behaviour) and `append` (immutable events: deduplicated on
+key + cursor, never updated).
+
+### S6. Iceberg v2, one database, one bucket
+
+- Tables are Iceberg **format v2** (Athena cannot read v3).
+- One Glue database `silver`; tables are named `<source_id>__<table>`.
+- Data lives under the lake bucket's `silver/` prefix (see
+  [orchestration O11](../orchestration/design.md#o11-lake_platform-every-component-optional)).
+- SCD2 tables are partitioned by **`years(_valid_to)`** (or `months`, `history_partition`),
+  followed by the config's `partition_by`. Every current row has a null `_valid_to` and so
+  sits in the null partition; `WHERE _valid_to IS NULL` reads that partition only, and
+  history queries prune by the year a version closed. Closing a version already rewrites
+  its row in the MERGE, so moving it between partitions costs nothing extra.
+- The **job creates** each table on its first run from the config and adds new columns
+  with `ALTER TABLE ADD COLUMN`. A type change or a removed column fails the run (the same
+  freeze rule as bronze). Terraform owns the database only.
+- Iceberg commit retries are set high (`commit.retry.num-retries`): concurrent silver runs
+  on one table (a scheduled run and a manual one) conflict at commit, and the idempotent
+  merge makes a retried commit safe. Airflow adds a per-source pool
+  ([orchestration O8](../orchestration/design.md#o8-dags)).
+
+### S7. Quarantine, only when needed
+
+Rows with a bronze `error` and api payloads Spark cannot parse go to
+`silver.<source_id>__<table>__quarantine`, with a `reason` and the bronze reference. The
+quarantine table is **created only when a run has a quarantined row**; most tables never
+get one. Rows are kept indefinitely unless `quarantine_retention_days` is set (S11).
+
+`_rescued_data` (present-but-failed casts) and `_unknown_keys` (api top-level keys no
+column covers) stay **columns of the silver table**, as in the reference transform. They
+are not quarantine.
+
+### S8. Deletes
+
+| Bronze | How a delete is seen |
+|---|---|
+| `full` snapshot (api `full`; db `full`, single or paged with a manifest) | A key absent from the complete snapshot gets a **tombstone** version (`_is_deleted = true`, `_valid_from` = landing time) |
+| `incremental` / `backfill` | Only through the configured `soft_delete` expression. **Hard deletes are not detectable** and the operator docs must say so. |
+
+Guard: a snapshot with zero rows, or fewer than `snapshot_guard` × the current row count,
+fails the run instead of tombstoning. An empty or truncated vendor response must not wipe
+a table. Sources with any other delete mechanism are custom jobs.
+
+Because silver reads only the triggering mode (S4), tombstoning happens only in runs
+triggered by a `full` ingestion. Tombstones are dated by landing time and incremental
+versions by source time; the rebuilt timeline orders both, so a key deleted in a snapshot
+and recreated later reappears correctly. Clock skew between vendor and AWS can misorder
+the two within seconds; accepted and documented.
+
+### S9. Job arguments
+
+| Argument | Value |
+|---|---|
+| `--pipeline_config` | base64 of the table's silver config JSON, rendered by Terraform into the DAG YAML |
+| `--mode` | `incremental`, `full` or `backfill` |
+| `--partition_date` | `YYYY-MM-DD`, the pipeline run date |
+| `--bronze_root`, `--warehouse` | From `lake_platform` outputs |
+
+A Terraform `precondition` keeps each rendered config well under the 260 KB argument
+limit. A mise task (`silver:args <pipeline> <table>`) prints the arguments for a manual
+run. Worker type, count and timeout go into the run as `run_job_kwargs`, not arguments.
+
+### S10. Package layout and tests
+
+- `src/silver_glue/`: `config.py`, readers (`read_api`, `read_db`), `scd2.py`, `quarantine.py`,
+  `job.py` (thin Glue entry point), packaged as a zip by a mise task and uploaded by
+  Terraform under `artifacts/`. `silver/silver_transform.py` and its tests are absorbed.
+- It may use `bronze_common.config.strict_builder` only; `bronze_common` stays free of dlt,
+  so the Glue zip does not pull dlt in.
+- Tests: pyspark 4.1.1 with a **local Iceberg Hadoop catalog** (the
+  `iceberg-spark-runtime` jar matching Iceberg 1.11.0) covering every write mode, late
+  arrivals, tombstones, the snapshot guard, schema evolution and lazy quarantine.
+  `tests/test_silver_docs.py` checks every config key is in the operator docs.
+
+### S11. Maintenance
+
+Managed optimizers are unavailable in af-south-1, so one **`iceberg_maintenance`** Glue
+job runs weekly (Airflow) with `--database` and an optional `--table` (default: every
+Iceberg table in the database, discovered from the catalog). For each table:
+
+1. `rewrite_data_files` (bin-pack, `partial-progress.enabled`, so a conflict with a
+   concurrent write loses one file group, not the run)
+2. `rewrite_manifests`
+3. `expire_snapshots`: keep 7 days and at least 5 snapshots (history lives in the SCD2
+   rows; snapshots are only for recovery)
+4. `remove_orphan_files` older than 3 days
+5. If `quarantine_retention_days` is set for a quarantine table, delete older rows
+
+Retention is configurable per run and overridable per table through Iceberg table
+properties. A failing table does not stop the run; the job fails at the end with the list.
+It is not serialised against silver writes: Iceberg's conflict handling (partial progress,
+commit retries) covers the overlap.
+
+This repo schedules it for `silver` only. Gold lives in another repo, which can run the
+same job with `--database gold` (the job name and role are `lake_platform` outputs).
+
+## Spikes
+
+| # | Question | Settles |
+|---|---|---|
+| SP1 | On Glue 6.0 **in af-south-1**: CreateJob with `GlueVersion 6.0` succeeds; Iceberg `MERGE INTO` works on v2 tables with the extensions configured; `WHERE _valid_to IS NULL` prunes to the null partition of `years(_valid_to)` in Spark **and Athena**; the job zip imports under Python 3.13 | S2, S5, S6 |
+
+## Alternatives kept for later
+
+- `_is_current` as a stored, partitioned flag (if SP1's pruning check fails).
+- Glue Data Catalog managed optimizers instead of S11, once available in af-south-1.

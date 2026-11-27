@@ -13,8 +13,9 @@ What has not been validated yet, across both packages.
    Top-level response fields (`pagination`, totals) and the whitespace between records
    are not kept. If exact response bytes are ever needed for a dispute, add a separate
    raw zone for those vendors only (see [api/design.md](api/design.md#8-limitations-and-risks)).
-5. Silver: decide the Iceberg table layout, MERGE cadence, and the quarantine table's
-   retention. There is no database silver transform yet.
+5. Silver: the Iceberg table layout, MERGE cadence and quarantine retention are now
+   decided in [silver/design.md](silver/design.md) (not built yet). There is no database
+   silver transform yet.
 6. S3 lifecycle rules for `_dlt_loads`/`_dlt_pipeline_state`: one small object each per
    run.
 7. Database versions accepted but not run: **Oracle 19c/21c** (images do not start on

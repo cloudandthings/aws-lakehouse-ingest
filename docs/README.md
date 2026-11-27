@@ -12,7 +12,8 @@ There are three kinds of document:
   fails if the db operator docs miss a key, mode, error or metric.
 - **Design docs** (`api/design.md`, `db/design.md`, `db/engines.md`) explain why it is
   built this way, what else was considered, and the evidence. Read them before changing
-  behaviour.
+  behaviour. `silver/design.md` and `orchestration/design.md` are designs **not built
+  yet**: config-driven silver on Glue, Airflow orchestration and the lake platform.
 - **Background** (`background/`) is the earlier feasibility study. It is kept for
   history and is not maintained.
 
@@ -21,7 +22,9 @@ docs/
   README.md               this guide
   bronze-contract.md      what bronze looks like; what silver can rely on (both packages)
   deployment.md           running on Lambda (both packages)
-  silver.md               the Spark / Glue silver transform
+  silver.md               the Spark / Glue silver transform (reference, until silver/ is built)
+  silver/                 config-driven silver on Glue (design, not built yet)
+  orchestration/          Airflow, run dates, Step Functions, lake platform (design, not built yet)
   testing.md              tests, config schemas, the db integration harness
   open-items.md           what has not been validated yet
   api/                    REST API sources (api_bronze)
@@ -60,6 +63,13 @@ docs/
 | [silver.md](silver.md) | The reference Spark transform for API bronze; what a database silver job must follow |
 | [testing.md](testing.md) | Test commands, config JSON Schemas, what the tests cover, the docker-compose integration harness |
 | [open-items.md](open-items.md) | Not yet validated: real S3 and Lambda, Glue, memory on real data, older database versions |
+
+**Silver and orchestration (designed, not built yet)**
+
+| Document | Contents |
+|---|---|
+| [silver/design.md](silver/design.md) | Shared config-driven Glue job and custom jobs, config keys, SCD2 (`_valid_from`/`_valid_to`, tombstones, late arrivals), Iceberg layout, quarantine, maintenance job, spike SP1 |
+| [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, `CONFIG_JSON`, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lake_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
 
 **REST API sources (`api_bronze`)**
 
