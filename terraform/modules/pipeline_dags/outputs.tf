@@ -27,3 +27,8 @@ output "pool" {
   description = "The Airflow pool every silver task of this source runs in: create it with 1 slot."
   value       = local.pool
 }
+
+output "airflow_policy_json" {
+  description = "IAM policy for the Airflow role: invoke this pipeline's Lambda, start and watch its state machines, run its Glue jobs (null with orchestrator = aws)."
+  value       = local.dag_yaml == null ? null : local.airflow_policy_json
+}

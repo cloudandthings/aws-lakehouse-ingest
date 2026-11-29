@@ -67,3 +67,8 @@ output "pool" {
   description = "Airflow pool of this source's silver tasks: create it with 1 slot."
   value       = module.dags.pool
 }
+
+output "airflow_policy_json" {
+  description = "IAM policy document (JSON) for the Airflow role, which lives outside this repo: lambda:InvokeFunction, states:StartExecution/DescribeExecution and the Glue job-run actions on exactly this pipeline's resources."
+  value       = module.dags.airflow_policy_json
+}

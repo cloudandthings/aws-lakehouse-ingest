@@ -337,3 +337,44 @@ run "aws_orchestrator_needs_expressions" {
   }
   expect_failures = [var.schedules]
 }
+
+# --- The Airflow role's policy (O10) ----------------------------------------------------
+
+run "airflow_policy" {
+  command = plan
+
+  assert {
+    condition = toset(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource])) == toset([
+      output.function_arn,
+      output.loop_state_machine_arn,
+      replace("${output.loop_state_machine_arn}:*", ":stateMachine:", ":execution:"),
+      "arn:aws:glue:eu-west-1:123456789012:job/acme-silver",
+    ])
+    error_message = "The Airflow policy covers exactly the pipeline's Lambda, state machine (and its executions) and Glue jobs."
+  }
+
+  assert {
+    condition = jsonencode({
+      for s in jsondecode(output.airflow_policy_json).Statement : s.Sid => sort(s.Action)
+      }) == jsonencode({
+      InvokeIngestion = ["lambda:InvokeFunction"]
+      RunSilver       = ["glue:BatchStopJobRun", "glue:GetJob", "glue:GetJobRun", "glue:GetJobRuns", "glue:StartJobRun"]
+      StartIngestion  = ["states:StartExecution"]
+      WatchIngestion  = ["states:DescribeExecution"]
+    })
+    error_message = "Only what the DAGs' operators call."
+  }
+}
+
+run "airflow_policy_without_state_machines" {
+  command = plan
+
+  variables {
+    schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" } }
+  }
+
+  assert {
+    condition     = [for s in jsondecode(output.airflow_policy_json).Statement : s.Sid] == ["InvokeIngestion", "RunSilver"]
+    error_message = "No Step Functions grant when no DAG starts a state machine."
+  }
+}
