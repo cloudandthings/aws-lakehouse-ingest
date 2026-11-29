@@ -48,8 +48,20 @@ def completed_load_ids(spark: SparkSession, root: str) -> DataFrame:
     return spark.read.json(path).where(F.col("status") == 0).select("load_id").distinct()
 
 
+def manifest_load_ids(spark: SparkSession, root: str, table: str) -> DataFrame:
+    """Load ids listed by any `_manifests/<table>/*.json`: the loads of complete `full` snapshots."""
+    path = f"{root}/_manifests/{table}"
+    if not exists(spark, path):
+        return spark.createDataFrame([], "load_id string")
+    manifests = spark.read.option("multiLine", True).json(f"{path}/*.json")
+    return manifests.select(F.explode("load_ids").alias("load_id")).distinct()
+
+
 def read_bronze(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str, day: date) -> DataFrame | None:
-    """The partition's rows from complete loads, with `_bronze_load_id`. None when the folder does not exist."""
+    """The partition's rows from complete loads, with `_bronze_load_id`. None when the folder does not exist.
+
+    Complete: `_dlt_loads` status 0; for a db `full`, only loads a snapshot manifest lists.
+    """
     path = partition_path(bronze_root, cfg, mode, day)
     if not exists(spark, path):
         return None  # a day with no data has no folder: nothing to do, not an error
@@ -58,7 +70,12 @@ def read_bronze(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: 
         .parquet(path)
         .withColumn(BRONZE_LOAD_ID, F.regexp_extract(F.col("_metadata.file_path"), LOAD_ID_FROM_FILE, 1))
     )
-    done = completed_load_ids(spark, dataset_root(bronze_root, cfg)).withColumnRenamed("load_id", BRONZE_LOAD_ID)
+    root = dataset_root(bronze_root, cfg)
+    if cfg.kind == "db" and mode == "full":
+        done = manifest_load_ids(spark, root, cfg.table)
+    else:
+        done = completed_load_ids(spark, root)
+    done = done.withColumnRenamed("load_id", BRONZE_LOAD_ID)
     return df.join(F.broadcast(done), BRONZE_LOAD_ID, "left_semi")
 
 
@@ -123,3 +140,50 @@ def _reject_reason(cfg: SilverConfig) -> Column:
     if cfg.write_mode == "append":
         reason = reason.when(F.col(cfg.cursor).isNull(), F.lit(f"silver: cursor {cfg.cursor!r} is null"))
     return reason
+
+
+def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str, day: date) -> Batch | None:
+    """db bronze (typed, source column names) reduced to the configured columns.
+
+    Each column is `source` renamed to `name` and, when `type` is set, try_cast (a value that fails its cast
+    becomes null and its source value is kept in `_rescued_data`). Unlisted bronze columns do not reach silver.
+    A null key is a reject. The landing time (`_extracted_at`) is `_landed_at`: scd2's `_valid_from` when
+    the table has no cursor.
+    """
+    bronze = read_bronze(spark, bronze_root, cfg, mode, day)
+    if bronze is None:
+        return None
+    typed, failed = [], []
+    for c in cfg.columns:
+        src = F.col(f"`{c.source}`")
+        typed.append((src.try_cast(c.type) if c.type else src).alias(c.name))
+        if c.type:
+            entry = F.struct(F.lit(c.name).alias("k"), src.cast("string").alias("v"))
+            failed.append(F.when(src.isNotNull() & src.try_cast(c.type).isNull(), entry))
+    rescued_json = F.lit(None).cast("string")
+    if failed:
+        rescued = F.filter(F.array(*failed), lambda x: x.isNotNull())
+        rescued_json = F.when(F.size(rescued) > 0, F.to_json(F.map_from_entries(rescued)))
+    everything = F.to_json(F.struct(*[F.col(f"`{f}`") for f in bronze.columns if f != BRONZE_LOAD_ID]))
+    parsed = bronze.select(
+        *typed,
+        rescued_json.alias("_rescued_data"),
+        F.lit(None).cast("array<string>").alias("_unknown_keys"),
+        BRONZE_LOAD_ID,
+        F.col("_extracted_at").alias(LANDED_AT),
+        everything.alias("_payload"),
+    )
+    key_null = F.lit(False)
+    for k in cfg.key:
+        key_null = key_null | F.col(k).isNull()
+    flagged = parsed.withColumn("reason", F.when(key_null, F.lit(f"silver: key {list(cfg.key)} has a null")))
+    rows = flagged.where(F.col("reason").isNull()).drop("reason", "_payload")
+    rejects = flagged.where(F.col("reason").isNotNull()).select(
+        "reason",
+        F.lit(None).cast("string").alias("record_id"),
+        F.col("_payload").alias("payload"),
+        F.lit(None).cast("binary").alias("payload_raw"),
+        BRONZE_LOAD_ID,
+        LANDED_AT,
+    )
+    return Batch(rows, rejects)
