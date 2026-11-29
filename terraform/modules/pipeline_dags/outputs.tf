@@ -15,7 +15,7 @@ output "dag_yaml" {
 
 output "dag_ids" {
   description = "DAG ids in the YAML."
-  value       = local.dag_yaml == null ? [] : sort(keys(local.dags))
+  value       = local.render ? sort(keys(local.dags)) : []
 }
 
 output "dag_s3_uri" {
@@ -30,7 +30,7 @@ output "pool" {
 
 output "airflow_policy_json" {
   description = "IAM policy for the Airflow role: invoke this pipeline's Lambda, start and watch its state machines, run its Glue jobs (null with orchestrator = aws)."
-  value       = local.dag_yaml == null ? null : local.airflow_policy_json
+  value       = local.render ? local.airflow_policy_json : null
 }
 
 output "custom_job" {

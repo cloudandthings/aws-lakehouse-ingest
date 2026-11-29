@@ -215,13 +215,15 @@ locals {
     })
   }
 
-  dags     = merge(local.scheduled_dags, local.manual_dag)
-  dag_yaml = var.orchestrator == "airflow" && length(local.dags) > 0 ? yamlencode(local.dags) : null
+  dags = merge(local.scheduled_dags, local.manual_dag)
+  # Known at plan (the YAML itself holds ARNs that may not be).
+  render   = var.orchestrator == "airflow" && (length(var.groups) > 0 || var.manual != null)
+  dag_yaml = local.render ? yamlencode(local.dags) : null
   dag_key  = "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}.yaml"
 }
 
 resource "aws_s3_object" "dag" {
-  count = local.dag_yaml != null && var.dag_bucket != null ? 1 : 0
+  count = local.render && var.dag_bucket != null ? 1 : 0
 
   bucket       = var.dag_bucket
   key          = local.dag_key
