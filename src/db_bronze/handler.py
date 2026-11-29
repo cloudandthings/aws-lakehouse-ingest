@@ -28,6 +28,7 @@ Config lookup when `source_id` is given: `${CONFIG_URI}/${source_id}.json`, wher
 CONFIG_URI is any fsspec URL (`s3://config-bucket/sources`, `file:///opt/config`).
 
 Environment:
+    CONFIG_JSON         the whole config as JSON (wins over event config and CONFIG_URI; source_id optional)
     CONFIG_URI          where source configs live (required with source_id)
     SAFETY_MARGIN_S     seconds kept free before the Lambda timeout (default 120)
     LOG_LEVEL           default INFO
