@@ -177,3 +177,15 @@ def test_history_is_partitioned_by_valid_to_then_partition_by(lake, overrides, s
     files = lake.spark.sql(f"SELECT partition FROM {lake.name}.files").collect()
     history = sorted((r["partition"][0] for r in files), key=lambda v: v is None)
     assert history == [closed, None]
+
+
+def test_a_row_without_its_cursor_is_rejected_not_dated(lake):
+    changed_at = {"name": "changed_at", "path": "$.changedAt", "type": "timestamp"}
+    cfg = scd2_config(lake.source_id, columns=[*silver_config("x")["columns"], changed_at], cursor="changed_at")
+    changed = rec(1, "2026-11-20T08:00:00Z", extra=', "changedAt": "2026-11-20T08:05:00Z"')
+    lake.land(changed, rec(2, "2026-11-20T08:00:00Z"))
+
+    summary = lake.silver(cfg)
+
+    assert summary["rejects"] == 1  # EV-2 has no changedAt: no _valid_from
+    assert [(v[0], v[2]) for v in versions(lake)] == [("EV-1", "2026-11-20T08:05Z")]

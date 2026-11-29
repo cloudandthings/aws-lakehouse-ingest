@@ -68,7 +68,7 @@ def read_api(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str
     `payload` is parsed with try_parse_json (VARIANT, in memory only) and each column extracted with
     try_variant_get. `_rescued_data`: JSON object of configured fields present but failing their cast.
     `_unknown_keys`: top-level payload keys no column covers. Rows with a bronze `error`, a payload Spark
-    cannot parse (NaN tokens), a null key (or, for append, a null cursor) are rejects.
+    cannot parse (NaN tokens), a null key (or, for append and scd2, a null cursor) are rejects.
     """
     bronze = read_bronze(spark, bronze_root, cfg, mode, day)
     if bronze is None:
@@ -120,6 +120,6 @@ def _reject_reason(cfg: SilverConfig) -> Column:
         .when(F.col("_unparsed"), F.lit("silver: payload is not valid JSON for Spark"))
         .when(key_null, F.lit(f"silver: key {list(cfg.key)} has a null"))
     )
-    if cfg.write_mode == "append":
+    if cfg.cursor is not None and cfg.write_mode in ("append", "scd2"):  # the cursor dates the row
         reason = reason.when(F.col(cfg.cursor).isNull(), F.lit(f"silver: cursor {cfg.cursor!r} is null"))
     return reason
