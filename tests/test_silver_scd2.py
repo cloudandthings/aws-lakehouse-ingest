@@ -57,3 +57,25 @@ def test_updates_close_the_previous_version_and_open_a_current_one(lake):
     assert len({r["_row_hash"] for r in df.collect() if r["id"] == "EV-1"}) == 3
     assert all(r["_bronze_load_id"] for r in df.collect())
     assert "_landed_at" not in df.columns
+
+
+def test_relanded_identical_records_open_no_version_and_rerun_is_a_no_op(lake):
+    # the cursor is a configured column like any other: a bumped cursor alone opens a version unless excluded
+    cfg = scd2_config(lake.source_id, hash_exclude=["status", "updated_at"])
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"))
+    lake.silver(cfg)
+    before = lake.spark.table(lake.name).collect()
+    snapshots = lake.snapshots()
+
+    # a lag window re-lands EV-1 and EV-2 unchanged; EV-2 then changes only hash_exclude'd columns
+    status_only = rec(2, "2026-11-20T09:00:00Z").replace(b'"open"', b'"closed"')
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), status_only, **BACKFILL)
+    summary = lake.silver(cfg, mode="backfill")
+
+    assert summary["rows"] == 0
+    assert lake.snapshots() == snapshots
+    assert sorted(lake.spark.table(lake.name).collect()) == sorted(before)  # _bronze_load_id kept too
+
+    lake.silver(cfg)  # the same {table, partition_date, mode} again
+    lake.silver(cfg, mode="backfill")
+    assert lake.snapshots() == snapshots
