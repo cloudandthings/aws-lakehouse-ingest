@@ -236,7 +236,7 @@ def test_bad_arguments_fail_before_spark(argv, message):
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"filter": "status = 'open'"}],
+    [{"soft_delete": "status = 'gone'"}],
 )
 def test_features_not_built_yet_fail_clearly(overrides):
     pytest.importorskip("pyspark", reason="uv sync --group silver")

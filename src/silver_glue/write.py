@@ -45,7 +45,7 @@ def ensure_table(
 
 def write(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: str) -> int:
     """MERGE the batch into `name` per `cfg.write_mode`; returns the number of rows changed or added."""
-    columns = [c.name for c in cfg.columns]
+    columns = cfg.column_names
     batch = rows.select(*columns, *METADATA, LANDED_AT)
     if cfg.write_mode == "scd1":
         return _scd1(spark, cfg, batch, name, columns)
