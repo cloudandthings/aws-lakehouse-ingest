@@ -161,3 +161,24 @@ def test_missing_partition_is_nothing_to_do(lake):
 
 def _files(lake):
     return sorted((lake.bucket / lake.source_id / "events_raw").rglob("*.parquet"))
+
+
+def test_scd1_newer_cursor_wins_across_runs(lake):
+    cfg = silver_config(lake.source_id)
+    lake.land(rec(1, "2026-11-21T10:00:00Z", amount='"20.00"'), rec(2, "2026-11-21T10:00:00Z"), partition_date="2026-11-21")
+    lake.silver(cfg, partition_date="2026-11-21")
+    # a later backfill re-lands an older EV-1 and a newer EV-2
+    window = {"window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-30T00:00:00Z"}
+    lake.land(
+        rec(1, "2026-11-20T08:00:00Z", amount='"10.00"'),
+        rec(2, "2026-11-22T08:00:00Z", amount='"30.00"'),
+        partition_date="2026-11-22",
+        mode="backfill",
+        **window,
+    )
+    lake.silver(cfg, mode="backfill", partition_date="2026-11-22")
+
+    rows = lake.rows()
+    assert (rows["EV-1"]["amount"], rows["EV-1"]["updated_at"]) == (Decimal("20.00"), "2026-11-21T10:00:00Z")
+    assert (rows["EV-2"]["amount"], rows["EV-2"]["updated_at"]) == (Decimal("30.00"), "2026-11-22T08:00:00Z")
+    assert len(rows) == 2
