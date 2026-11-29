@@ -59,7 +59,7 @@ docs/
 | Document | Contents |
 |---|---|
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
-| [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, day-to-day operations |
+| [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lake platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |
 | [silver/configuration.md](silver/configuration.md) | The silver Glue job `silver_glue`: job arguments, every config key, expressions, quarantine, schema evolution |
 | [silver/scd2.md](silver/scd2.md) | What a run writes: write modes, `scd2` columns and history, deletes and tombstones |
 | [testing.md](testing.md) | Test commands, config JSON Schemas, what the tests cover, the docker-compose integration harness |

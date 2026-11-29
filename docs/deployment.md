@@ -101,8 +101,93 @@ real table has **not** been measured yet.
 `terraform/modules/api_bronze_source` and `terraform/modules/db_bronze_source` encode
 this section (function, IAM derived from the config, schedules, the split-loading loop,
 alarms; for db also the VPC security group and the paged-snapshot state machine), and
-`terraform/examples/` deploys the sample sources. See
+`terraform/examples/` deploys the sample sources. `terraform/modules/lake_platform` holds
+what they share ([Lake platform](#lake-platform)). See
 [terraform/README.md](../terraform/README.md).
+
+## Lake platform
+
+`terraform/modules/lake_platform` is instantiated once per environment. It holds what every
+pipeline shares: one **lake bucket** with three prefixes, the ECR repositories, the Glue
+database `silver`, the Glue role(s), and the shared silver and `iceberg_maintenance` Glue
+jobs. Nothing for gold is created.
+
+| Prefix (variable, default) | Holds |
+|---|---|
+| `bronze_prefix`, `bronze` | Bronze data, `_dlt_loads`, `_dlt_pipeline_state`, `_manifests`, `_quarantine` (`bucket_url` = output `bronze_root`) |
+| `silver_prefix`, `silver` | The Iceberg warehouse (`--warehouse` = output `warehouse`) |
+| `artifacts_prefix`, `artifacts` | `glue/silver_glue.zip`, `glue/silver_job.py`, `glue/maintenance_job.py` from `mise run silver:package` |
+
+### Create or bring each component
+
+Each component is either created (named from `name_prefix`) or brought in. Set exactly one
+of the pair; setting both, or neither, fails `plan`. The outputs are the same either way.
+
+| Component | Create (default) | Bring |
+|---|---|---|
+| Lake bucket | `create_bucket`: `<name_prefix>-lake` | `existing_bucket_name` |
+| api ECR repository | `create_api_repository`: `<name_prefix>-api-bronze` | `existing_api_repository_name` |
+| db ECR repository | `create_db_repository`: `<name_prefix>-db-bronze` | `existing_db_repository_name` |
+| Glue database | `create_database`: `silver` (the name is fixed: the job writes to `glue_catalog.silver`) | `existing_database_name`, which must be `silver` |
+| Glue role (silver job, and maintenance unless separated) | `create_glue_role`: `<name_prefix>-silver-glue` | `existing_glue_role_arn` |
+| Maintenance role (optional; default: the Glue role) | `create_maintenance_role`: `<name_prefix>-iceberg-maintenance` | `existing_maintenance_role_arn` |
+
+The two Glue jobs are **create only** (they run this repo's code); turn either off with
+`create_silver_job` / `create_maintenance_job`. While one is on, `glue_artifacts_dir` must
+point at the `silver:package` output, which is uploaded to `<artifacts_prefix>/glue/`.
+
+| Job | Name | Settings |
+|---|---|---|
+| Shared silver | `<name_prefix>-silver` | Glue 6.0, `glueetl`, G.1X × 2, 60 min, no retries (Airflow retries), `silver_job_max_concurrent_runs` (20) concurrent runs; default arguments `--bronze_root`, `--warehouse` |
+| `iceberg_maintenance` | `<name_prefix>-iceberg-maintenance` | Glue 6.0, `glueetl`, G.1X × 2, 240 min, no retries, 2 concurrent runs; default arguments `--database silver`, `--warehouse` |
+
+Both get `--extra-py-files` (the zip), `--datalake-formats iceberg` and a `--conf` with the
+Iceberg extensions and the `glue_catalog` catalog (Glue Data Catalog, `S3FileIO`, the
+warehouse). Runs override sizing through `run_job_kwargs` and pass the per-run arguments
+([silver/configuration.md](silver/configuration.md#job-arguments),
+[silver/maintenance.md](silver/maintenance.md#arguments)).
+
+`kms_key_arn` (optional): encrypts a created bucket and created repositories with the key,
+grants created Glue roles `kms:Decrypt` and `kms:GenerateDataKey` on it, and runs both jobs
+under a Glue security configuration `<name_prefix>-lake` (S3 SSE-KMS with the key).
+
+### Lake bucket lifecycle
+
+Versioning, encryption, public access block, ownership controls and lifecycle rules are
+applied **only to a bucket the module creates**. A bucket has one lifecycle configuration and
+Terraform replaces it whole, so on an existing bucket the module touches none of these
+settings. Merge the rules below wherever that bucket's lifecycle is managed (the module
+outputs them as data, `lifecycle_rules`), and turn versioning on.
+
+| Prefix | Rule | Why |
+|---|---|---|
+| `bronze/` | Transition to Intelligent-Tiering after 30 days. **Never expire.** | Bronze is the replayable source of truth; silver needs `_dlt_loads` and dlt needs `_dlt_pipeline_state` |
+| `silver/` | **No expiration and no transition rules.** | Iceberg owns these files: deleting or archiving a data or metadata file corrupts the table. Retention is `expire_snapshots` / `remove_orphan_files` in the [maintenance job](silver/maintenance.md). The same holds for any other Iceberg prefix, gold's included |
+| `artifacts/` | Versioned; noncurrent versions expire after `noncurrent_version_days` (30) | The rollback window for a bad deploy |
+| every prefix | Abort incomplete multipart uploads after 7 days; expire noncurrent versions after `noncurrent_version_days`; remove expired delete markers | Versioning is bucket-wide: a noncurrent version is an object dlt or Iceberg already deleted or replaced, never a current one. Without this, Iceberg's deletes would never free storage |
+
+A created bucket uses SSE-S3 (or SSE-KMS with `kms_key_arn`), blocks public access and
+enforces bucket-owner object ownership.
+
+### Permissions an existing role must have
+
+The module attaches nothing to a role it did not create. An existing Glue role
+(`existing_glue_role_arn`) must trust `glue.amazonaws.com` and allow:
+
+| Action | Resource |
+|---|---|
+| `s3:ListBucket` | The lake bucket, prefixes `bronze/*`, `silver/*`, `artifacts/*` |
+| `s3:GetObject` | `<bucket>/bronze/*`, `<bucket>/artifacts/*` |
+| `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | `<bucket>/silver/*` |
+| `glue:GetDatabase`, `glue:GetTable`, `glue:GetTables`, `glue:CreateTable`, `glue:UpdateTable`, `glue:DeleteTable` | The catalog, `database/silver`, `table/silver/*` |
+| `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents` | `log-group:/aws-glue/*` |
+| `cloudwatch:PutMetricData` | `*`, namespace `Glue` |
+| `kms:Decrypt`, `kms:GenerateDataKey` | The key, when the bucket uses a KMS key |
+
+An existing maintenance role (`existing_maintenance_role_arn`) needs the same without the
+`bronze/*` access. These are the policies the module gives the roles it creates; like the
+Lambda S3 action set, they are a first guess until the first real run
+([open-items.md](open-items.md) item 1).
 
 ## Operations
 
