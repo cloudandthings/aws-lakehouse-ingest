@@ -51,25 +51,47 @@ variable "kms_key_arn" {
 }
 
 variable "create_api_repository" {
-  description = "Create the ECR repository for the api_bronze image (docker/Dockerfile.api)."
+  description = "Create the ECR repository <name_prefix>-api-bronze for the api_bronze image (docker/Dockerfile.api). False: set existing_api_repository_name."
   type        = bool
   default     = true
+
+  validation {
+    condition     = var.create_api_repository != (var.existing_api_repository_name != null)
+    error_message = "Set exactly one of create_api_repository = true or existing_api_repository_name."
+  }
+}
+
+variable "existing_api_repository_name" {
+  description = "Existing ECR repository for the api_bronze image (with create_api_repository = false)."
+  type        = string
+  default     = null
 }
 
 variable "create_db_repository" {
-  description = "Create the ECR repository for the db_bronze image (docker/Dockerfile.db)."
+  description = "Create the ECR repository <name_prefix>-db-bronze for the db_bronze image (docker/Dockerfile.db). False: set existing_db_repository_name."
   type        = bool
   default     = true
+
+  validation {
+    condition     = var.create_db_repository != (var.existing_db_repository_name != null)
+    error_message = "Set exactly one of create_db_repository = true or existing_db_repository_name."
+  }
+}
+
+variable "existing_db_repository_name" {
+  description = "Existing ECR repository for the db_bronze image (with create_db_repository = false)."
+  type        = string
+  default     = null
 }
 
 variable "ecr_keep_images" {
-  description = "How many images each ECR repository keeps. Keep enough to roll back."
+  description = "How many images each created ECR repository keeps. Keep enough to roll back."
   type        = number
   default     = 20
 }
 
 variable "force_destroy" {
-  description = "Allow destroying non-empty buckets and repositories. Keep false for anything but a sandbox: the bronze bucket holds the dlt cursor state."
+  description = "Allow destroying non-empty buckets and repositories. Keep false for anything but a sandbox: the lake bucket holds the dlt cursor state and the silver tables."
   type        = bool
   default     = false
 }

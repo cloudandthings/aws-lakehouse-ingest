@@ -14,6 +14,9 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
+  mock_data "aws_ecr_repository" {
+    defaults = { repository_url = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/existing", arn = "arn:aws:ecr:eu-west-1:123456789012:repository/existing" }
+  }
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
@@ -35,6 +38,11 @@ run "create_all" {
   assert {
     condition     = aws_s3_bucket.lake[0].bucket == "test-lake"
     error_message = "A created lake bucket is named <name_prefix>-lake."
+  }
+
+  assert {
+    condition     = { for k, r in aws_ecr_repository.this : k => r.name } == { api = "test-api-bronze", db = "test-db-bronze" }
+    error_message = "Created repositories are named <name_prefix>-api-bronze and <name_prefix>-db-bronze."
   }
 
   assert {
@@ -89,8 +97,17 @@ run "bring_all" {
   command = plan
 
   variables {
-    create_bucket        = false
-    existing_bucket_name = "test-lake"
+    create_bucket                = false
+    existing_bucket_name         = "test-lake"
+    create_api_repository        = false
+    existing_api_repository_name = "shared-api-bronze"
+    create_db_repository         = false
+    existing_db_repository_name  = "shared-db-bronze"
+  }
+
+  assert {
+    condition     = length(aws_ecr_repository.this) == 0 && output.api_repository_url != null && output.db_repository_url != null
+    error_message = "Existing repositories are looked up, not created; their URLs are output."
   }
 
   assert {
@@ -135,4 +152,44 @@ run "bucket_neither_created_nor_existing" {
   }
 
   expect_failures = [var.create_bucket]
+}
+
+run "api_repository_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_api_repository_name = "x"
+  }
+
+  expect_failures = [var.create_api_repository]
+}
+
+run "api_repository_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_api_repository = false
+  }
+
+  expect_failures = [var.create_api_repository]
+}
+
+run "db_repository_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_db_repository_name = "x"
+  }
+
+  expect_failures = [var.create_db_repository]
+}
+
+run "db_repository_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_db_repository = false
+  }
+
+  expect_failures = [var.create_db_repository]
 }

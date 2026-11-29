@@ -1,11 +1,21 @@
 output "api_repository_url" {
-  description = "ECR repository URL for the api_bronze image (null when not created)."
-  value       = try(aws_ecr_repository.this["api"].repository_url, null)
+  description = "ECR repository URL for the api_bronze image."
+  value       = local.repository_url["api"]
+}
+
+output "api_repository_arn" {
+  description = "ECR repository ARN for the api_bronze image."
+  value       = local.repository_arn["api"]
 }
 
 output "db_repository_url" {
-  description = "ECR repository URL for the db_bronze image (null when not created)."
-  value       = try(aws_ecr_repository.this["db"].repository_url, null)
+  description = "ECR repository URL for the db_bronze image."
+  value       = local.repository_url["db"]
+}
+
+output "db_repository_arn" {
+  description = "ECR repository ARN for the db_bronze image."
+  value       = local.repository_arn["db"]
 }
 
 output "bucket" {
