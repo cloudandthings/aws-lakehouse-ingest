@@ -84,7 +84,9 @@ def test_relanded_identical_records_open_no_version_and_rerun_is_a_no_op(lake):
 
 def test_late_records_are_inserted_into_history_and_neighbours_valid_to_fixed(lake):
     cfg = scd2_config(lake.source_id, hash_exclude=["updated_at"])
-    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), rec(1, "2026-11-20T10:00:00Z", amount='"30.00"'))
+    lake.land(
+        rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), rec(1, "2026-11-20T10:00:00Z", amount='"30.00"')
+    )
     lake.silver(cfg)
     assert [v[0] for v in versions(lake)] == ["EV-1", "EV-1", "EV-2"]
 
@@ -148,3 +150,30 @@ def test_current_view_returns_exactly_one_row_per_live_key(view_lake):
         ("EV-3", "7.00", "2026-11-20T09:30Z", None, False),
     ]
     lake.silver(scd2_config(lake.source_id))  # an existing view is kept
+
+
+@pytest.mark.parametrize(
+    ("overrides", "spec", "closed"),
+    [
+        ({"partition_by": ["bucket(4, id)"]}, ["years(_valid_to)", "bucket(4, id)"], 2026 - 1970),
+        (
+            {"history_partition": "months", "partition_by": ["days(updated_at)"]},
+            ["months(_valid_to)", "days(updated_at)"],
+            (2026 - 1970) * 12 + 10,  # November 2026, in months since 1970-01
+        ),
+    ],
+    ids=["years", "months"],
+)
+def test_history_is_partitioned_by_valid_to_then_partition_by(lake, overrides, spec, closed):
+    lake.source_id += f"_{overrides.get('history_partition', 'years')}"
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(1, "2026-11-20T09:00:00Z", amount='"20.00"'))
+
+    lake.silver(scd2_config(lake.source_id, **overrides))
+
+    described = lake.spark.sql(f"DESCRIBE TABLE {lake.name}").collect()
+    parts = [r["data_type"] for r in described if r["col_name"].startswith("Part ")]
+    assert parts == spec
+    # the current version sits in the null partition of the _valid_to transform, the closed one in its period
+    files = lake.spark.sql(f"SELECT partition FROM {lake.name}.files").collect()
+    history = sorted((r["partition"][0] for r in files), key=lambda v: v is None)
+    assert history == [closed, None]

@@ -95,7 +95,8 @@ def changes(cfg: SilverConfig, rebuilt: DataFrame, existing: DataFrame) -> DataF
     rebuilt timeline no longer has (a late row with the same state as a later version absorbs it)."""
     on = [*cfg.key, VALID_FROM]
     columns = table_columns(cfg)
-    joined = rebuilt.alias("s").join(existing.alias("t"), on=[F.col(f"s.{c}") == F.col(f"t.{c}") for c in on], how="full")
+    matched = [F.col(f"s.{c}") == F.col(f"t.{c}") for c in on]
+    joined = rebuilt.alias("s").join(existing.alias("t"), on=matched, how="full")
     in_s, in_t = F.col(f"s.{VALID_FROM}").isNotNull(), F.col(f"t.{VALID_FROM}").isNotNull()
     differs = F.lit(False)
     for c in columns:
