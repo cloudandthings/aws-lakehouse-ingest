@@ -26,7 +26,7 @@ from bronze_common.config import partition_date
 
 from .config import MODES, ConfigError, SilverConfig
 from .readers import read_api, read_db
-from .scd2 import current_view, write_scd2
+from .scd2 import current_view, guard_missing_snapshot, write_scd2
 from .write import write
 
 CATALOG = "glue_catalog"
@@ -37,7 +37,7 @@ GLUE_CATALOG = {
     f"spark.sql.catalog.{CATALOG}.type": "glue",
     f"spark.sql.catalog.{CATALOG}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
 }
-NOT_BUILT = ("derived", "filter", "soft_delete")
+NOT_BUILT = ("derived", "filter")
 
 log = logging.getLogger("silver_glue")
 
@@ -79,18 +79,22 @@ def main(argv: Sequence[str] | None = None) -> dict:
     unbuilt = [k for k in NOT_BUILT if getattr(cfg, k)]
     if unbuilt:
         raise NotImplementedError(f"not built yet: {', '.join(unbuilt)}")
+    if cfg.soft_delete and cfg.write_mode != "scd2":
+        raise ConfigError("soft_delete needs write_mode scd2 (only scd2 has an _is_deleted column)")
     spark = session(args.warehouse)
     name = f"{CATALOG}.{DATABASE}.{cfg.silver_table}"
     summary = {"table": name, "mode": args.mode, "partition_date": args.day.isoformat(), "rows": 0, "rejects": 0}
     batch = (read_db if cfg.kind == "db" else read_api)(spark, args.bronze_root, cfg, args.mode, args.day)
     if batch is None:
+        if args.mode == "full" and cfg.write_mode == "scd2":
+            guard_missing_snapshot(spark, cfg, name)  # no bronze file = an empty snapshot
         log.info("no bronze for %s: nothing to do", summary)
         return summary
     summary["rejects"] = batch.rejects.count()
     if summary["rejects"]:
         log.warning("%s: %d rows cannot reach silver (bronze error, bad payload, null key)", name, summary["rejects"])
     if cfg.write_mode == "scd2":
-        summary["rows"] = write_scd2(spark, cfg, batch.rows, name)
+        summary["rows"] = write_scd2(spark, cfg, batch.rows, name, args.mode)
         summary["current_view"] = current_view(spark, name)
     else:
         summary["rows"] = write(spark, cfg, batch.rows, name)

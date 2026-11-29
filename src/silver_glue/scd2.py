@@ -5,6 +5,10 @@ plus the batch's rows, one row per (key, `_valid_from`), runs of an unchanged st
 first version, `_valid_to` recomputed with lead(). The difference to the table is MERGEd back on
 (key, `_valid_from`). Late and out-of-order rows take the same path, and a batch that changes no
 version commits nothing, so re-running a partition is a no-op.
+
+Deletes (S8): `soft_delete` marks a version `_is_deleted`; in a `full` run, keys of the table's live
+current versions that the complete snapshot lacks get a tombstone version (a copy of the current one,
+`_is_deleted`, dated by landing time), unless the snapshot guard fails the run first.
 """
 
 from __future__ import annotations
@@ -30,6 +34,10 @@ _STATE = "_state"  # (_row_hash, _is_deleted): a new version opens only when it 
 _OP = "_op"
 
 
+class SnapshotGuardError(RuntimeError):
+    """A `full` snapshot is empty or smaller than `snapshot_guard` x the table's live keys: nothing is written."""
+
+
 def row_hash(columns: list[str]) -> Column:
     """sha256 of the columns as JSON. Sorted by name, so config order does not matter; to_json drops
     nulls, so adding a column that is null for existing rows keeps their hashes."""
@@ -49,12 +57,13 @@ def candidates(cfg: SilverConfig, rows: DataFrame) -> DataFrame:
     columns = [c.name for c in cfg.columns]
     valid_from = F.col(cfg.cursor).cast("timestamp") if cfg.cursor else F.col(LANDED_AT)
     hashed = [c for c in columns if c not in cfg.hash_exclude]
+    deleted = F.coalesce(F.expr(cfg.soft_delete).cast("boolean"), F.lit(False)) if cfg.soft_delete else F.lit(False)
     return rows.select(
         *columns,
         *TRACKED,
         valid_from.alias(VALID_FROM),
         F.lit(None).cast("timestamp").alias(VALID_TO),
-        F.lit(False).alias(IS_DELETED),
+        deleted.alias(IS_DELETED),
         row_hash(hashed).alias(ROW_HASH),
         BRONZE_LOAD_ID,
         LANDED_AT,
@@ -106,9 +115,66 @@ def changes(cfg: SilverConfig, rebuilt: DataFrame, existing: DataFrame) -> DataF
     return upserts.unionByName(deletes)
 
 
-def write_scd2(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: str) -> int:
-    """MERGE the batch's versions into `name`; returns the number of versions inserted, changed or removed."""
+def guard(cfg: SilverConfig, name: str, n_keys: int, n_rows: int, n_live: int) -> None:
+    if n_live and (n_rows == 0 or n_keys < cfg.snapshot_guard * n_live):
+        raise SnapshotGuardError(
+            f"{name}: the full snapshot has {n_keys} keys ({n_rows} rows) against {n_live} live keys; "
+            f"snapshot_guard {cfg.snapshot_guard} fails the run instead of tombstoning. Nothing was written"
+        )
+
+
+def guard_missing_snapshot(spark: SparkSession, cfg: SilverConfig, name: str) -> None:
+    """A `full` run whose bronze partition does not exist is an empty snapshot (bronze writes no file for
+    zero records): it fails when the table has live keys, and is nothing to do otherwise."""
+    if spark.catalog.tableExists(name):
+        live = spark.table(name).where(F.col(VALID_TO).isNull() & ~F.col(IS_DELETED)).count()
+        guard(cfg, name, 0, 0, live)
+
+
+def snapshot_deletes(spark: SparkSession, cfg: SilverConfig, new: DataFrame, name: str) -> DataFrame:
+    """Apply a complete `full` snapshot (`new`) to the live keys of table `name`; returns `new` plus tombstones.
+
+    Fails with SnapshotGuardError, before anything is written, when the snapshot has no rows or fewer
+    distinct keys than `snapshot_guard` x the live keys. A key that is live in the snapshot but whose
+    current version is a tombstone is dated by landing time, so its live version follows the tombstone.
+    """
+    key = list(cfg.key)
+    cols = table_columns(cfg)
+    present = new.select(*key).distinct()
+    stats = new.agg(
+        F.count(F.lit(1)).alias("n"), F.max(LANDED_AT).alias("landed"), F.max(BRONZE_LOAD_ID).alias("load")
+    ).first()
+    n_new, landed, load = stats["n"], stats["landed"], stats["load"]
+    if not spark.catalog.tableExists(name):
+        return new
+    table = spark.table(name).select(*cols)
+    live = table.where(F.col(VALID_TO).isNull() & ~F.col(IS_DELETED))
+    guard(cfg, name, present.count(), n_new, live.count())
+    tombstoned = table.where(F.col(VALID_TO).isNull() & F.col(IS_DELETED)).select(*key).distinct()
+    back = tombstoned.join(present, key, "left_semi").withColumn("_back", F.lit(True))
+    new = new.join(back, key, "left").withColumn(
+        VALID_FROM, F.when(F.col("_back"), F.lit(landed)).otherwise(F.col(VALID_FROM))
+    )
+    new = new.drop("_back")
+    gone = live.join(present, key, "left_anti")
+    tombstones = gone.select(
+        *[c for c in cols if c not in (VALID_FROM, IS_DELETED, BRONZE_LOAD_ID)],
+        F.lit(landed).cast("timestamp").alias(VALID_FROM),
+        F.lit(True).alias(IS_DELETED),
+        F.lit(load).alias(BRONZE_LOAD_ID),
+        F.lit(landed).cast("timestamp").alias(LANDED_AT),
+    )
+    return new.unionByName(tombstones.select(*new.columns))
+
+
+def write_scd2(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: str, mode: str = "incremental") -> int:
+    """MERGE the batch's versions into `name`; returns the number of versions inserted, changed or removed.
+
+    In `mode == "full"` the batch is a complete snapshot and absent keys are tombstoned (snapshot_deletes).
+    """
     new = candidates(cfg, rows)
+    if mode == "full":
+        new = snapshot_deletes(spark, cfg, new, name)
     ensure_table(spark, cfg, name, new.select(*table_columns(cfg)), partitioning(cfg))
     key = list(cfg.key)
     existing = spark.table(name).select(*table_columns(cfg)).join(new.select(*key).distinct(), key, "left_semi")

@@ -69,14 +69,14 @@ class DbLake:
             event = {"tables": ["transactions"]} | event
         return handler({"source_id": self.source_id, "partition_date": DAY, **event}, None)
 
-    def silver(self, cfg: dict, mode: str = "incremental") -> dict:
+    def silver(self, cfg: dict, mode: str = "incremental", partition_date: str = DAY) -> dict:
         from silver_glue import job
 
         return job.main(
             [
                 "--pipeline_config", base64.b64encode(json.dumps(cfg).encode()).decode(),
                 "--mode", mode,
-                "--partition_date", DAY,
+                "--partition_date", partition_date,
                 "--bronze_root", self.bucket.as_uri(),
                 "--warehouse", self.warehouse.as_uri(),
             ]
