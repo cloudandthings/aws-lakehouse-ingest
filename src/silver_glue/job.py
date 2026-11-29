@@ -76,8 +76,10 @@ def main(argv: Sequence[str] | None = None) -> dict:
     args = parse_args(argv)
     cfg: SilverConfig = args.config
     unbuilt = [k for k in NOT_BUILT if getattr(cfg, k)]
-    if cfg.kind != "api" or unbuilt:
-        raise NotImplementedError(f"not built yet: {['kind ' + cfg.kind] if cfg.kind != 'api' else unbuilt}")
+    unbuilt += [f"kind {cfg.kind}"] if cfg.kind != "api" else []
+    unbuilt += [f"write_mode {cfg.write_mode}"] if cfg.write_mode == "scd2" else []
+    if unbuilt:
+        raise NotImplementedError(f"not built yet: {', '.join(unbuilt)}")
     spark = session(args.warehouse)
     name = f"{CATALOG}.{DATABASE}.{cfg.silver_table}"
     summary = {"table": name, "mode": args.mode, "partition_date": args.day.isoformat(), "rows": 0, "rejects": 0}

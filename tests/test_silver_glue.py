@@ -62,10 +62,10 @@ class Lake:
         cfg = make_config(self.bucket, self.api.base_url, dataset_name=self.source_id)
         return handler({"config": cfg, "partition_date": partition_date, **event}, None)
 
-    def silver(self, cfg: dict, mode: str = "incremental", partition_date: str = DAY) -> None:
+    def silver(self, cfg: dict, mode: str = "incremental", partition_date: str = DAY) -> dict:
         from silver_glue import job
 
-        job.main(
+        return job.main(
             [
                 "--JOB_NAME", "silver",  # Glue adds its own arguments; they are ignored
                 "--pipeline_config", base64.b64encode(json.dumps(cfg).encode()).decode(),
@@ -112,8 +112,9 @@ def test_scd1_api_bronze_to_typed_iceberg_and_rerun_changes_nothing(lake):
     lake.land(rec(1, "2026-11-21T10:00:00Z", amount='"20.00"'))  # newer version of EV-1, same run date
     cfg = silver_config(lake.source_id)
 
-    lake.silver(cfg)
+    summary = lake.silver(cfg)
 
+    assert summary["rejects"] == 2  # EV-4 (NaN) and EV-5 (bronze error) cannot reach silver
     types = dict(lake.spark.table(lake.name).dtypes)
     assert {k: types[k] for k in ("id", "status", "amount", "currency", "updated_at")} == {
         "id": "string",
@@ -204,3 +205,43 @@ def test_append_keeps_every_version_once_and_rerun_changes_nothing(lake):
     lake.silver(cfg)
     lake.silver(cfg, mode="backfill")
     assert lake.snapshots() == snapshots and df.count() == 4
+
+
+def args(cfg: dict | str, mode: str = "incremental", day: str = DAY) -> list[str]:
+    config = cfg if isinstance(cfg, str) else base64.b64encode(json.dumps(cfg).encode()).decode()
+    return [
+        "--pipeline_config", config, "--mode", mode, "--partition_date", day,
+        "--bronze_root", "file:///nowhere", "--warehouse", "file:///nowhere",
+    ]  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("argv", "message"),
+    [
+        (args("not base64!"), "not base64"),
+        (args(base64.b64encode(b"{").decode()), "not valid JSON"),
+        (args(silver_config("vendor", kind="file")), "kind must be one of"),
+        (args(silver_config("vendor"), mode="drain"), "--mode must be one of"),
+        (args(silver_config("vendor"), day="20-11-2026"), "partition_date"),
+    ],
+)
+def test_bad_arguments_fail_before_spark(argv, message):
+    pytest.importorskip("pyspark", reason="uv sync --group silver")
+    from silver_glue.config import ConfigError
+    from silver_glue.job import main
+
+    with pytest.raises(ConfigError, match=message):
+        main(argv)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"write_mode": "scd2"}, {"kind": "db", "columns": [{"name": "id", "source": "Id"}], "cursor": None},
+     {"filter": "status = 'open'"}],
+)
+def test_features_not_built_yet_fail_clearly(overrides):
+    pytest.importorskip("pyspark", reason="uv sync --group silver")
+    from silver_glue.job import main
+
+    with pytest.raises(NotImplementedError, match="not built yet"):
+        main(args(silver_config("vendor", **overrides)))
