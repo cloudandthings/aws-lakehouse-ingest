@@ -43,10 +43,17 @@ def main(argv: list[str]) -> int:
             for error in errors:
                 print(f"{example}: {error}")
             if not errors:
-                counts = ", ".join(f"{len(outputs.get(k) or {})} {k}" for k in CHECKED)
-                print(f"{example}: ok ({counts})")
+                print(f"{example}: ok ({_counts(outputs)})")
             failed |= bool(errors)
     return 1 if failed else 0
+
+
+def _counts(outputs: dict[str, Any]) -> str:
+    import yaml
+
+    silver = sum(len(tables or {}) for tables in outputs["silver_configs"].values())
+    dags = sum(len([k for k in yaml.safe_load(t) if k not in NOT_DAGS]) for t in outputs["dags"].values() if t)
+    return f"{len(outputs['configs'])} bronze configs, {silver} silver configs, {dags} DAGs"
 
 
 def planned_outputs(lines: list[str]) -> dict[str, Any]:
@@ -71,10 +78,13 @@ def check_outputs(outputs: dict[str, Any], dags_folder: Path) -> list[str]:
     from db_bronze.config import SourceConfig as DbConfig
     from silver_glue.config import SilverConfig
 
+    def bronze(data):
+        return (DbConfig if "connection" in data else ApiConfig).from_dict(data)
+
     errors = []
     for name, text in (outputs.get("configs") or {}).items():
         if text is not None:
-            errors += _check(f"configs.{name}", text, lambda d: (DbConfig if "connection" in d else ApiConfig).from_dict(d))
+            errors += _check(f"configs.{name}", text, bronze)
     for source, tables in (outputs.get("silver_configs") or {}).items():
         for table, text in (tables or {}).items():
             errors += _check(f"silver_configs.{source}.{table}", text, SilverConfig.from_dict)
@@ -141,4 +151,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="airflow_home_") as home:
         os.environ["AIRFLOW_HOME"] = home
         os.environ["AIRFLOW__CORE__LOAD_EXAMPLES"] = "False"
+        os.environ["AIRFLOW__LOGGING__LOGGING_LEVEL"] = "WARNING"
         sys.exit(main(sys.argv[1:]))

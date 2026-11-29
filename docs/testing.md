@@ -17,6 +17,8 @@ backends.
 | Split benchmark | `mise run bench` |
 | Config files against the JSON Schemas | `mise run config:validate examples/*.json` |
 | Terraform (needs the registry, no AWS credentials) | `mise run tf` |
+| The examples' rendered configs through `config.py`, their DAG YAML into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
+| Airflow scaffolding tests: `ingest_needed` runs everywhere, the `DagBag` tests need the airflow group (installs it) | `mise run test:airflow` |
 
 
 SQL Server needs Rosetta on arm64; Db2 runs on x86_64 only (see [db integration harness](#db-integration-harness)).

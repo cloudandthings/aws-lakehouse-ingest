@@ -86,6 +86,7 @@ real table has **not** been measured yet.
   (`ingest_needed` → ingest → one Glue task per silver table) plus `<source_id>__manual`,
   and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-api_pipeline-and-db_pipeline)).
   Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
+  Deploy the `airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** schedule `{"source_id": ...}`. With split loading, a Step Function
   loops while `is_empty` is false. It fixes the run date once (the event's
   `partition_date`, else the UTC date the execution started) and passes it to every

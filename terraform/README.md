@@ -108,7 +108,7 @@ no reserved concurrency) when a group has `page_size` (its paged-snapshot state 
 `params.run_date or dag_run.run_after.strftime('%Y-%m-%d')` (the UTC date of the run when unset).
 
 1. `ingest_needed`: a `ShortCircuitOperator` calling `ingest_needed_callable(run_date, force_ingest)`
-   (shipped with the Airflow scaffolding). It skips only `ingest` (`ignore_downstream_trigger_rules: false`).
+   (shipped with the Airflow scaffolding, [docs/orchestration/airflow.md](../docs/orchestration/airflow.md)). It skips only `ingest` (`ignore_downstream_trigger_rules: false`).
 2. `ingest`: `LambdaInvokeFunctionOperator` with `{"source_id", "mode", "tables", "partition_date"}`
    (a read timeout a minute past the function timeout, no botocore retries); or, for a looping group, a
    deferrable `StepFunctionStartExecutionOperator` on the drain loop with `{"event": {...}}`; for a db
@@ -236,7 +236,9 @@ mise run tf:fmt        # terraform fmt -check (--fix rewrites)
 mise run tf:validate   # init -backend=false + validate, every module and example
 mise run tf:test       # terraform test: plan against a mocked AWS provider, asserts + validation guards
 mise run tf:lint       # tflint, terraform + AWS rulesets (terraform/.tflint.hcl)
+mise run tf:configs    # the examples' rendered configs through config.py, their DAG YAML into an Airflow DagBag
 ```
 
 They need the Terraform registry and GitHub (tflint plugin) but no AWS credentials, so
-they are not part of the offline `mise run check`.
+they are not part of the offline `mise run check`. `tf:configs` also installs the `airflow` uv
+group ([docs/orchestration/airflow.md](../docs/orchestration/airflow.md#checking-before-apply)).
