@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+#MISE description="Render every Terraform example's outputs (plan against the mocked AWS provider), validate bronze and silver configs with config.py, load every DAG YAML into an Airflow DagBag. Installs the airflow group; needs the Terraform registry"
+#MISE depends=["tf:validate"]
+#MISE wait_for=["tf:test"]
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+
+# Each example's tests/plan.tftest.hcl plans the whole example; -verbose puts the planned
+# outputs into the JSON stream (test_plan), which scripts/tf_configs.py reads. tf:validate
+# has run init; a failed test makes tf_configs.py fail.
+files=()
+for dir in terraform/examples/*/; do
+  [[ -f "${dir}tests/plan.tftest.hcl" ]] || continue
+  example="$(basename "$dir")"
+  echo "== ${dir}"
+  terraform -chdir="$dir" test -json -verbose -no-color -filter=tests/plan.tftest.hcl > "$out/$example.jsonl" || true
+  files+=("$out/$example.jsonl")
+done
+
+uv run --group airflow python scripts/tf_configs.py "${files[@]}"

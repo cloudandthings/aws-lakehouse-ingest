@@ -25,3 +25,7 @@ What has not been validated yet, across both packages.
 7. Database versions accepted but not run: **Oracle 19c/21c** (images do not start on
    arm64; run the suite on x86_64, see [db/design.md](db/design.md#spikes) S9) and **Db2 11.1/10.5**.
 8. **Kerberos** database auth is a placeholder ([db/kerberos.md](db/kerberos.md)).
+9. **Airflow** (SP2 in [orchestration/design.md](orchestration/design.md#spikes)): the generated
+   DAGs have only been loaded into a local `DagBag` (`mise run tf:configs`), not run. Unconfirmed:
+   the `run_after` template for `run_date`, `none_failed` behind a skipped `ingest_needed`, Asset
+   emission from a generated `GlueJobOperator` ([orchestration/airflow.md](orchestration/airflow.md)).
