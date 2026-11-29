@@ -1,7 +1,7 @@
 # Design: config-driven silver on Glue (`silver_glue`)
 
-**Status:** designed, not built (27 November 2026). The build is tracked in
-`.scratch/silver-orchestration/` (gitignored). The operator docs for the built
+**Status:** built, tested locally only; real Glue 6.0 is spike SP1
+([../open-items.md](../open-items.md)). The operator docs for the built
 package are [configuration.md](configuration.md) and [scd2.md](scd2.md).
 
 How bronze and silver runs are scheduled, how the run date travels, and the Terraform
