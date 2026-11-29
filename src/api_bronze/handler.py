@@ -8,6 +8,9 @@ Event:
      "window_start": "2025-03-01T00:00:00Z", "window_end": "2025-04-01T00:00:00Z"}
     {"config": {...}, "mode": ...}                                     inline config (tests, ad hoc)
 
+Every event may carry "partition_date": "YYYY-MM-DD", the run date in the bronze path
+(year=/month=/day=); absent, the UTC date when the invocation starts. Future dates fail.
+
 Config lookup when `source_id` is given: `${CONFIG_URI}/${source_id}.json`, where
 CONFIG_URI is any fsspec URL (`s3://config-bucket/sources`, `file:///opt/config`).
 
@@ -49,6 +52,7 @@ def handler(event: dict, context) -> dict:
             {
                 "pipeline": cfg.pipeline_name,
                 "mode": req.mode,
+                "partition_date": req.partition_date.isoformat(),
                 "window_start": event.get("window_start"),
                 "window_end": event.get("window_end"),
             }

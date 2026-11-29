@@ -93,7 +93,7 @@ def test_page_orders_by_keyset_order_by_when_set(source, run, tx):
     result = run(page_event(page, "20261124T093000Z-0123abcd", "2026-11-24"), tx | {"chunking": keyset},
                  **SNAPSHOT_PIPELINE)
     assert source.landed_ids("transactions", "TransactionId", load_ids=result["load_ids"]) == [8, 9, 10]
-    assert source.partitions("transactions") == {"mode=full/year=2026/month=11/day=24"}
+    assert source.partitions("transactions") == {"year=2026/month=11/day=24/mode=full"}
 
 
 def test_plan_backfill_splits_min_to_max_into_contiguous_utc_windows_that_land_every_row(source, run, tx):

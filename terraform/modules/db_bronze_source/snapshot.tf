@@ -2,7 +2,8 @@
 # examples/db_snapshot.asl.json with the function ARN and MaxConcurrency as variables;
 # tests/test_terraform_asl.py keeps the two identical.
 #
-# Start an execution with {"source_id": "<source_id>", "table": "<table>", "page_size": N}.
+# Start an execution with {"source_id": "<source_id>", "table": "<table>", "page_size": N} and
+# optionally "partition_date": "YYYY-MM-DD" (the run date; default: the UTC date the execution started).
 
 data "aws_iam_policy_document" "states_assume" {
   statement {

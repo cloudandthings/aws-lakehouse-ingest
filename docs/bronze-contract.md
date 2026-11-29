@@ -7,7 +7,7 @@ per-package detail is in [api/](api/) and [db/](db/); the reasons are in
 ## Paths
 
 ```
-<bucket_url>/<dataset_name>/<name>/mode=<mode>/year=YYYY/month=MM/day=DD/<load_id>.<file_id>.parquet
+<bucket_url>/<dataset_name>/<name>/year=YYYY/month=MM/day=DD/mode=<mode>/<load_id>.<file_id>.parquet
 <bucket_url>/<dataset_name>/_dlt_loads/<pipeline_name>__<load_id>.jsonl          completed loads
 <bucket_url>/<dataset_name>/_dlt_pipeline_state/...                              cursor state (dlt-owned)
 <bucket_url>/<dataset_name>/_manifests/<name>/<snapshot_id>.json                 db: full-snapshot manifests
@@ -15,10 +15,15 @@ per-package detail is in [api/](api/) and [db/](db/); the reasons are in
 ```
 
 - `<name>` is the configured resource (api) or table (db) `name`.
-- The date is the **load date**, with two exceptions: a backfill (api, or db with a
-  timestamp cursor) uses the **window start**, so a backfill window is self-describing
-  and can be re-run on its own; a page of a planned db snapshot uses the plan's
-  `partition_date`.
+- The date is the run's **`partition_date`** (`YYYY-MM-DD`), which every event of both
+  Lambdas accepts, in every mode. Absent, it is the UTC date when the invocation starts.
+  A future date fails with `ConfigError`; a past date is allowed (a re-run for its date).
+  The whole run lands under that one date, even if it crosses midnight, so a reader
+  addresses one `{name, partition_date, mode}` folder directly.
+- Backfills are dated by `partition_date` too (the run date), not by the window start.
+- Every page of a planned db snapshot carries the plan's `partition_date` (the date
+  `plan` was given, or its own today), so a snapshot whose pages cross midnight stays
+  in one folder.
 - A day with no data has no prefix. Treat a missing path as "nothing to do".
 - Parquet is zstd-compressed by default (`parquet_compression`).
 - dlt's own tables (`_dlt_loads`, `_dlt_pipeline_state`, `_dlt_version`) ignore the

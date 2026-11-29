@@ -2,7 +2,7 @@
 
 Two dlt-based Lambda functions that land source data in an S3 bronze layer as Parquet.
 dlt does the plumbing (pagination or querying, incremental cursor state restored from
-S3 on every run, the `mode=/year=/month=/day=` layout, completeness markers); the two
+S3 on every run, the `year=/month=/day=/mode=` layout, completeness markers); the two
 packages differ in what a row is.
 
 | Package | Source | What lands |

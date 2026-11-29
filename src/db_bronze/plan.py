@@ -6,6 +6,10 @@ Nothing is extracted and nothing is written.
 snapshot  `COUNT(*)` per table, then pages `[{table, offset, limit}]` for page events
           (`mode=full` with `page`), the last page of each table open-ended, plus a fresh
           `snapshot_id` and the `partition_date` every page lands under.
+backfill  the cursor's `[MIN, MAX]` as windows `[{table, window_start, window_end}]`.
+
+Both return the `partition_date` they were given (today, UTC, when absent): every
+page or window event passes it on, so a run that crosses midnight stays in one folder.
 
 OFFSET paging is not consistent across invocations: rows that change while a
 snapshot runs can be duplicated or missed, and deep offsets get slower. Prefer
@@ -87,7 +91,12 @@ def plan_windows(cfg: SourceConfig, req: RunRequest, tc: TableConfig, conn, sour
 
 def make_plan(cfg: SourceConfig, req: RunRequest, tables: tuple[TableConfig, ...]) -> dict[str, Any]:
     now = datetime.now(UTC)
-    result: dict[str, Any] = {"pipeline_name": cfg.pipeline_name, "mode": "plan", "plan": req.plan}
+    result: dict[str, Any] = {
+        "pipeline_name": cfg.pipeline_name,
+        "mode": "plan",
+        "plan": req.plan,
+        "partition_date": req.partition_date.isoformat(),
+    }
     engine = make_engine(cfg)
     try:
         pages, windows = [], []
@@ -103,5 +112,5 @@ def make_plan(cfg: SourceConfig, req: RunRequest, tables: tuple[TableConfig, ...
         engine.dispose()
     if req.plan == "backfill":
         return result | {"windows": windows}
-    return result | {"snapshot_id": new_snapshot_id(now), "partition_date": f"{now:%Y-%m-%d}", "pages": pages}
+    return result | {"snapshot_id": new_snapshot_id(now), "pages": pages}
 

@@ -124,7 +124,7 @@ def test_incremental_runs_land_only_new_rows(db, bucket, invoke):
     assert ids(landed(bucket)) == [1, 2, 3]
     today = datetime.now(UTC)
     assert {f.parent.relative_to(bucket).as_posix() for f in files(bucket)} == {
-        f"core_banking/transactions/mode=incremental/year={today:%Y}/month={today:%m}/day={today:%d}"
+        f"core_banking/transactions/year={today:%Y}/month={today:%m}/day={today:%d}/mode=incremental"
     }
 
     db.insert((4, "2026-11-20 11:00:00", "JHB", 400), (5, "2026-11-21 08:00:00", "PTA", 500))

@@ -1,10 +1,28 @@
 {
-  "Comment": "db_bronze paged snapshot of one table (docs/db/design.md D8; docs/db/modes.md): plan -> Map over pages -> finalize. Execution input: {\"source_id\": \"core_banking_snapshot\", \"table\": \"transactions\", \"page_size\": 500000}. The source config must use its own pipeline_name (here core_banking_snapshot), never the incremental's: pages write dlt state rows and run in parallel. Replace the FunctionName with the snapshot function's ARN.",
-  "StartAt": "Plan",
+  "Comment": "db_bronze paged snapshot of one table (docs/db/design.md D8; docs/db/modes.md): plan -> Map over pages -> finalize. Execution input: {\"source_id\": \"core_banking_snapshot\", \"table\": \"transactions\", \"page_size\": 500000, \"partition_date\": \"2026-11-24\"}; partition_date (the run date every page lands under) is optional and defaults to the UTC date the execution started. The source config must use its own pipeline_name (here core_banking_snapshot), never the incremental's: pages write dlt state rows and run in parallel. Replace the FunctionName with the snapshot function's ARN.",
+  "StartAt": "RunDate",
   "States": {
+    "RunDate": {
+      "Type": "Choice",
+      "Comment": "The run date: the execution input's partition_date, else the UTC date the execution started",
+      "Choices": [
+        {"Variable": "$.partition_date", "IsPresent": true, "Next": "Plan"}
+      ],
+      "Default": "Today"
+    },
+    "Today": {
+      "Type": "Pass",
+      "Parameters": {
+        "source_id.$": "$.source_id",
+        "table.$": "$.table",
+        "page_size.$": "$.page_size",
+        "partition_date.$": "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)"
+      },
+      "Next": "Plan"
+    },
     "Plan": {
       "Type": "Task",
-      "Comment": "COUNT(*), then pages [{table, offset, limit}] (the last one open-ended), a snapshot_id and the partition_date",
+      "Comment": "COUNT(*), then pages [{table, offset, limit}] (the last one open-ended), a snapshot_id and the partition_date it was given",
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": {
         "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",
@@ -13,7 +31,8 @@
           "mode": "plan",
           "plan": "snapshot",
           "tables.$": "States.Array($.table)",
-          "page_size.$": "$.page_size"
+          "page_size.$": "$.page_size",
+          "partition_date.$": "$.partition_date"
         }
       },
       "ResultSelector": {
@@ -49,7 +68,7 @@
         "States": {
           "Page": {
             "Type": "Task",
-            "Comment": "mode=full with page: lands under mode=full/<partition_date>, returns its load ids. A retried page lands again under a new load id; only the returned one is listed in the manifest, so the other is ignored by silver.",
+            "Comment": "mode=full with page: lands under year/month/day=<partition_date>/mode=full, returns its load ids. A retried page lands again under a new load id; only the returned one is listed in the manifest, so the other is ignored by silver.",
             "Resource": "arn:aws:states:::lambda:invoke",
             "Parameters": {
               "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",

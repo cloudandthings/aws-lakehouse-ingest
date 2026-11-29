@@ -17,7 +17,7 @@ What the package accepts and does is specified in [configuration.md](configurati
 - Land a **bronze** layer in S3, which a separate **Glue/Spark** job promotes to
   **Iceberg** silver.
 - Bronze is addressed by **path**, not by a catalog:
-  `<table>/mode=<full|incremental|backfill>/year=/month=/day=`.
+  `<table>/year=/month=/day=/mode=<full|incremental|backfill>` (orchestration O3).
 - Bronze must keep what the vendor sent. The original worry was that dlt
   flattens and rewrites nested payloads, which makes bronze useless for audit
   and for reprocessing when parsing rules change.
@@ -174,17 +174,21 @@ filters each record. The same scenario kept exactly the in-window records
 
 ### 5.7 Modes, layout and append-only (verified)
 
-- Layout: `{table_name}/mode={mode}/year={YYYY}/month={MM}/day={DD}/{load_id}.{file_id}.{ext}`.
-  dlt allows only `{schema_name}` before `{table_name}`, so `mode` cannot be
-  placed above the table.
+- Layout: `{table_name}/year={YYYY}/month={MM}/day={DD}/mode={mode}/{load_id}.{file_id}.{ext}`
+  ([orchestration O3](../orchestration/design.md#o3-bronze-layout-yearmonthdaymode); it
+  was `mode=` above the date until then). dlt allows only `{schema_name}` before
+  `{table_name}`, so `mode` cannot be placed above the table.
 - **`replace` deletes sibling partitions.** A `replace` load with `mode=full`
   deleted the whole `mode=incremental` partition, because dlt truncates
   everything under the table prefix. Every mode therefore appends, and
   `replace` cannot be configured.
 - `full` and `backfill` use `end_value`. That makes dlt's incremental
   stateless: the cursor is neither read nor advanced, and windows are
-  half-open `[start, end)`. Backfills date their partition by the window start
-  (`current_datetime`), so a window is self-describing.
+  half-open `[start, end)`. Every mode, backfills included, dates its path by the
+  run's `partition_date` (`current_datetime`;
+  [orchestration O4](../orchestration/design.md#o4-the-run-date-partition_date-on-every-mode)),
+  so a silver run reads exactly the run's folder. Backfills were dated by the window
+  start until then.
 - dlt's own tables (`_dlt_loads`, `_dlt_pipeline_state`, `_dlt_version`) ignore
   the layout and sit flat under the dataset. That keeps state restore a single
   listing.

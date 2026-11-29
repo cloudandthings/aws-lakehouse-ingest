@@ -43,8 +43,8 @@ def test_layout_codec_and_row_metadata(bucket, api, pipelines_dir):
     [f] = data_files(bucket)
     today = datetime.now(UTC)
     assert f.parent.relative_to(bucket).as_posix() == (
-        f"vendor/events_raw/mode=incremental/year={today:%Y}/month={today:%m}/day={today:%d}"
-    )
+        f"vendor/events_raw/year={today:%Y}/month={today:%m}/day={today:%d}/mode=incremental"
+    )  # no partition_date: today (UTC)
     assert pq.ParquetFile(f).metadata.row_group(0).column(0).compression == "ZSTD"
     [row] = pq.read_table(f).to_pylist()
     assert row["endpoint"] == "events" and row["status"] == 200 and row["page_seq"] == 1
@@ -54,7 +54,7 @@ def test_layout_codec_and_row_metadata(bucket, api, pipelines_dir):
     assert any(f.name.startswith(load) for load in [p.name.split("__")[1].split(".jsonl")[0] for p in loads])
 
 
-def test_backfill_is_stateless_bounded_and_partitioned_by_window(bucket, api, pipelines_dir):
+def test_backfill_is_stateless_bounded_and_dated_by_the_run_date(bucket, api, pipelines_dir):
     cfg = cfg_for(bucket, api)
     api.upsert(
         event(1, "2025-02-28T23:00:00Z"),
@@ -72,7 +72,8 @@ def test_backfill_is_stateless_bounded_and_partitioned_by_window(bucket, api, pi
     }
     # API since is exclusive, so EV-002 at exactly window_start is the API's call, not ours
     assert ids(bucket, "backfill") == ["EV-003"]
-    assert all("mode=backfill/year=2025/month=03/day=01" in str(f) for f in data_files(bucket))
+    today = datetime.now(UTC)  # the run date, not the window start
+    assert all(f"year={today:%Y}/month={today:%m}/day={today:%d}/mode=backfill/" in str(f) for f in data_files(bucket))
     assert cursor_state(bucket, pipelines_dir) is None  # backfill never writes the cursor
 
 

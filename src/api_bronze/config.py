@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from bronze_common.config import strict_builder
+from bronze_common.config import partition_date, strict_builder, today_utc
 
 from .envelope import CURSOR_TYPES, parse_cursor
 from .split import path_keys
@@ -154,12 +154,15 @@ class RunRequest:
     mode: str = "incremental"
     window_start: datetime | None = None  # backfill only, inclusive
     window_end: datetime | None = None  # backfill only, exclusive
+    # the run date: the bronze path's year/month/day, every mode (event "partition_date"; default today, UTC)
+    partition_date: date = field(default_factory=today_utc)
 
     @classmethod
     def from_event(cls, event: dict) -> RunRequest:
         mode = event.get("mode", "incremental")
         if mode not in MODES:
             raise ConfigError(f"mode {mode!r} not in {MODES}")
+        day = partition_date(event.get("partition_date"), ConfigError)
         if mode == "backfill":
             if not event.get("window_start") or not event.get("window_end"):
                 raise ConfigError("mode=backfill needs window_start and window_end")
@@ -167,7 +170,7 @@ class RunRequest:
             end = parse_utc(event["window_end"], "window_end")
             if end <= start:
                 raise ConfigError("window_end must be after window_start")
-            return cls(mode, start, end)
+            return cls(mode, start, end, partition_date=day)
         if event.get("window_start") or event.get("window_end"):
             raise ConfigError(f"window_start/window_end are only valid with mode=backfill, not {mode}")
-        return cls(mode)
+        return cls(mode, partition_date=day)

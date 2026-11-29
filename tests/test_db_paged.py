@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from itertools import pairwise
 from pathlib import Path
 
@@ -27,6 +27,7 @@ TRANSACTIONS = {
 }
 BRANCHES = {"name": "branches", "table": "Branches", "primary_key": ["BranchCode"]}  # a snapshot table
 PIPELINE = "core_banking_snapshot"
+TOMORROW = f"{datetime.now(UTC).date() + timedelta(days=1)}"
 
 
 @pytest.fixture
@@ -88,6 +89,13 @@ def test_plan_snapshot_pages_every_table_with_an_open_ended_last_page(db, bucket
     assert not any(bucket.iterdir())  # a plan extracts nothing and writes nothing
 
 
+@pytest.mark.parametrize("plan_event", [{"plan": "snapshot", "page_size": 4}, {"plan": "backfill", "windows": 2}])
+def test_plan_returns_the_partition_date_it_was_given(db, bucket, invoke, plan_event):
+    insert_transactions(db, 4)
+    plan = invoke(mode="plan", tables=["transactions"], partition_date="2026-11-02", **plan_event)
+    assert plan["partition_date"] == "2026-11-02"
+
+
 def page_event(page: dict, snapshot_id: str = "20261124T093000Z-0123abcd", partition_date: str = "2026-11-24") -> dict:
     return {
         "mode": "full",
@@ -110,7 +118,7 @@ def test_page_lands_its_slice_in_key_order_under_the_partition_date(db, bucket, 
     assert result["mode"] == "full" and result["snapshot_id"] == "20261124T093000Z-0123abcd"
     assert ids(load_rows(bucket, result["load_ids"])) == [4, 5, 6, 7]
     assert {f.parent.relative_to(bucket / "core_banking" / "transactions").as_posix() for f in files(bucket)} == {
-        "mode=full/year=2026/month=11/day=24"
+        "year=2026/month=11/day=24/mode=full"
     }
     assert not (bucket / "core_banking" / "_manifests").exists()  # finalize writes the manifest, not a page
 
@@ -138,7 +146,7 @@ def test_plan_every_page_then_finalize_lands_every_row_exactly_once(db, bucket, 
     assert result["manifest"].endswith(f"_manifests/transactions/{plan['snapshot_id']}.json")
     today = datetime.now(UTC)
     assert {f.parent.relative_to(bucket / "core_banking" / "transactions").as_posix() for f in files(bucket)} == {
-        f"mode=full/year={today:%Y}/month={today:%m}/day={today:%d}"
+        f"year={today:%Y}/month={today:%m}/day={today:%d}/mode=full"
     }
 
 
@@ -194,6 +202,11 @@ PAGE = page_event({"table": "transactions", "offset": 0, "limit": 2})
         (PAGE | {"page": {"offset": 0, "limit": 0}}, r"page.limit"),
         (PAGE | {"page": {"offset": 0, "size": 2}}, r"unknown keys \['size'\]"),
         (PAGE | {"partition_date": "24/11/2026"}, r"partition_date"),
+        ({k: v for k, v in PAGE.items() if k != "partition_date"}, r"missing \['partition_date'\]"),
+        (PAGE | {"partition_date": TOMORROW}, r'"partition_date" .* is in the future'),
+        ({"partition_date": TOMORROW}, r'"partition_date" .* is in the future'),
+        ({"mode": "plan", "plan": "snapshot", "page_size": 3, "partition_date": TOMORROW}, r"in the future"),
+        ({"mode": "validate", "partition_date": "2026-11"}, r"YYYY-MM-DD"),
         (PAGE | {"snapshot_id": "../evil"}, r"snapshot_id"),
         (PAGE | {"mode": "incremental"}, r"only valid with mode=full"),
         ({"mode": "finalize", "snapshot_id": "s1", "load_ids": ["1.2"]}, r'needs "table"'),
