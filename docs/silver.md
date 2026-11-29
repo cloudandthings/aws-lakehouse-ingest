@@ -4,10 +4,11 @@
 ([silver/design.md](silver/design.md)). One run turns one bronze table's
 `{partition_date, mode}` folder into one Iceberg v2 table, `silver.<source_id>__<table>`.
 
-**Built so far:** the api reader and the `scd1` and `append` write modes. Not built yet, and
-rejected with `NotImplementedError` before any Spark work: `write_mode: scd2` (the default, so
-set `write_mode` explicitly), `kind: db`, `derived`, `filter` and `soft_delete`. Rejected rows
-are counted and logged but not yet written to a quarantine table.
+**Built so far:** the api reader and the `scd2` (default), `scd1` and `append` write modes.
+Not built yet, and rejected with `NotImplementedError` before any Spark work: `kind: db`,
+`derived`, `filter` and `soft_delete`. Tombstones from `full` snapshots and schema evolution
+(`ALTER TABLE ADD COLUMN`) are not built either. Rejected rows are counted and logged but not
+yet written to a quarantine table.
 
 ## Job arguments
 
@@ -21,7 +22,8 @@ are counted and logged but not yet written to a quarantine table.
 
 Glue's own arguments (`--JOB_NAME`, ...) are ignored. A bad argument or config fails with
 `silver_glue.config.ConfigError`. The entry point is `silver_glue.job.main(argv)`; it returns
-`{table, mode, partition_date, rows, rejects}` (`rows`: rows changed or added).
+`{table, mode, partition_date, rows, rejects}` (`rows`: rows changed or added; for `scd2`,
+versions inserted, changed or removed), plus `current_view` for `scd2` (see below).
 
 The job reads exactly `<bronze_root>/<source_id>/<table>/year=/month=/day=/mode=<mode>/`, so a
 pipeline's bronze `dataset_name` must be its `source_id`. A missing folder is nothing to do (no
@@ -53,21 +55,53 @@ are rejected.
 - `payload` is parsed with `try_parse_json` and each column extracted with `try_variant_get`.
   VARIANT exists only in memory; Iceberg gets typed columns (v2).
 - Rows with a bronze `error`, a payload Spark cannot parse (e.g. `NaN`), a null key, or (for
-  `append`) a null cursor do not reach silver.
+  `append` and `scd2` with a `cursor`) a null cursor do not reach silver.
 - `_rescued_data` is a JSON object of fields present but failing their cast.
   `_unknown_keys` lists top-level payload keys no column covers. `_bronze_load_id` is the
   bronze load the row came from.
-- The table is created on the first run that has rows: format v2, the config's
-  `partition_by` transforms, `commit.retry.num-retries` = 20 (concurrent runs on one table
-  conflict at commit; the write is idempotent, so a retried commit is safe).
+- The table is created on the first run that has rows: format v2, partitioned as below,
+  `commit.retry.num-retries` = 20 (concurrent runs on one table conflict at commit; the write
+  is idempotent, so a retried commit is safe).
 
 | `write_mode` | Behaviour |
 |---|---|
+| `scd2` (default) | Full history, one row per version (below). Partitioned by `years(_valid_to)` (`history_partition: months`: `months(_valid_to)`), then `partition_by`. |
 | `scd1` | One row per `key`. Within a run the highest `cursor` wins (ties: latest landing). Across runs a row is replaced only by a strictly newer `cursor`; without a `cursor`, by a row whose values differ. |
-| `append` | One row per `key` + `cursor`, inserted once, never updated. |
+| `append` | One row per `key` + `cursor`, inserted once, never updated. Partitioned by `partition_by`. |
 
-Both write nothing when nothing would change: re-running the same `{table, partition_date,
-mode}` adds no Iceberg snapshot.
+All three write nothing when nothing would change: re-running the same `{table,
+partition_date, mode}` adds no Iceberg snapshot.
+
+## `scd2`
+
+Columns written after the configured ones and `_rescued_data`, `_unknown_keys`:
+
+| Column | Meaning |
+|---|---|
+| `_valid_from` | The row's `cursor` (cast to `timestamp`); without a `cursor`, its landing time (`fetched_at`) |
+| `_valid_to` | `_valid_from` of the key's next version; **null for the current version** |
+| `_is_deleted` | Always `false` for now (tombstones and `soft_delete` are not built) |
+| `_row_hash` | sha256 of the configured columns minus `hash_exclude`, as JSON with sorted names. Metadata columns are never hashed. |
+| `_bronze_load_id` | The bronze load the version came from |
+
+- A key gets a new version only when `_row_hash` (or `_is_deleted`) changes. The `cursor`
+  is a configured column like any other: a record whose only change is a newer cursor opens
+  a version unless the cursor column is in `hash_exclude`. A version keeps the values of the
+  record that opened it, including columns in `hash_exclude`.
+- Every run rebuilds the whole timeline of each key in its batch (the key's versions in the
+  table plus the batch) and MERGEs the difference on (key, `_valid_from`). So late and
+  out-of-order records land in history with their neighbours' `_valid_to` corrected, and a
+  late record with the same values as the next version replaces it as the start of that
+  state. Cost: every touched key's full history is read.
+- Several records of one key with the same `_valid_from`: the one from the latest bronze
+  load wins; a re-landed copy of a version already in the table (a `lag` window, a re-run)
+  changes nothing, not even `_bronze_load_id`.
+- Current rows: `WHERE _valid_to IS NULL` (they all sit in the null partition of the
+  `_valid_to` transform). The job also creates the view `<table>_current`
+  (`WHERE _valid_to IS NULL AND NOT _is_deleted`, one row per live key) if it does not exist,
+  **but only on a catalog that supports Iceberg views**. Iceberg 1.11's Glue catalog (and the
+  Hadoop catalog the tests use) has none: there the view is skipped with a warning and
+  `current_view` is null ([open-items.md](open-items.md)).
 
 Bronze rules a silver job must follow (completeness, manifests, deduplication, backend
 changes) are in [bronze-contract.md](bronze-contract.md). Why silver parses into typed
