@@ -79,8 +79,6 @@ module "function" {
   function_name = local.function_name
   source_id     = var.source_id
   config        = var.config
-  config_bucket = var.config_bucket
-  config_prefix = var.config_prefix
 
   image_uri            = var.image_uri
   architecture         = "x86_64"

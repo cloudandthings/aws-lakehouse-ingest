@@ -37,8 +37,6 @@ module "function" {
   function_name = coalesce(var.function_name, "api-bronze-${replace(var.source_id, "_", "-")}")
   source_id     = var.source_id
   config        = var.config
-  config_bucket = var.config_bucket
-  config_prefix = var.config_prefix
 
   image_uri            = var.image_uri
   architecture         = var.architecture

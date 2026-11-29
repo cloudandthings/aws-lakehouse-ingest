@@ -23,8 +23,6 @@ mock_provider "aws" {
 variables {
   source_id      = "core_banking"
   config         = jsondecode(file("../../../examples/core_banking.json"))
-  config_bucket  = "cfg"
-  config_prefix  = "sources"
   image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
   vpc_id         = "vpc-1"
   subnet_ids     = ["subnet-1"]

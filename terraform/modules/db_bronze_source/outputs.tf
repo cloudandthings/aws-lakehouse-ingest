@@ -36,7 +36,7 @@ output "grants" {
   }
 }
 
-output "config_s3_uri" {
-  description = "Where the config document was uploaded."
-  value       = module.function.config_s3_uri
+output "config_json" {
+  description = "The rendered config, as the function receives it in CONFIG_JSON. Validate before apply."
+  value       = module.function.config_json
 }

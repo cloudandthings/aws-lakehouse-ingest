@@ -39,12 +39,6 @@ data "aws_iam_policy_document" "function" {
     resources = ["${aws_cloudwatch_log_group.this.arn}:*"]
   }
 
-  statement {
-    sid       = "ReadConfig"
-    actions   = ["s3:GetObject"]
-    resources = ["arn:${local.partition}:s3:::${var.config_bucket}/${local.config_key}"]
-  }
-
   dynamic "statement" {
     for_each = local.s3_locations
     content {

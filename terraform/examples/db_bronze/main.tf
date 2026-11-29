@@ -22,10 +22,6 @@ locals {
   core_banking_snapshot = merge(local.core_banking, { pipeline_name = "core_banking_snapshot" })
 
   common = {
-    # Until the functions take their config as CONFIG_JSON, the configs live in the lake
-    # bucket next to the Glue artifacts.
-    config_bucket  = module.platform.bucket
-    config_prefix  = "artifacts/configs"
     image_uri      = local.image_uri
     vpc_id         = var.vpc_id
     subnet_ids     = var.subnet_ids
@@ -61,8 +57,6 @@ module "core_banking" {
 
   source_id      = "core_banking"
   config         = local.core_banking
-  config_bucket  = local.common.config_bucket
-  config_prefix  = local.common.config_prefix
   image_uri      = local.common.image_uri
   vpc_id         = local.common.vpc_id
   subnet_ids     = local.common.subnet_ids
@@ -89,8 +83,6 @@ module "core_banking_snapshot" {
 
   source_id      = "core_banking_snapshot"
   config         = local.core_banking_snapshot
-  config_bucket  = local.common.config_bucket
-  config_prefix  = local.common.config_prefix
   image_uri      = local.common.image_uri
   vpc_id         = local.common.vpc_id
   subnet_ids     = local.common.subnet_ids

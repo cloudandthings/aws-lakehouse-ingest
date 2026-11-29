@@ -27,8 +27,6 @@ variables {
   function_name        = "fn"
   source_id            = "orders"
   config               = { pipeline_name = "orders" }
-  config_bucket        = "cfg"
-  config_prefix        = "sources/"
   image_uri            = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
   architecture         = "arm64"
   memory_mb            = 1024
@@ -54,13 +52,13 @@ run "function" {
   command = plan
 
   assert {
-    condition     = aws_s3_object.config.key == "sources/orders.json" && jsondecode(aws_s3_object.config.content) == var.config
-    error_message = "The config lands verbatim at <prefix>/<source_id>.json."
+    condition     = aws_lambda_function.this.environment[0].variables == tomap({ CONFIG_JSON = "{\"pipeline_name\":\"orders\"}", SAFETY_MARGIN_S = "120", LOG_LEVEL = "INFO" })
+    error_message = "Environment must carry the config as CONFIG_JSON, SAFETY_MARGIN_S and LOG_LEVEL."
   }
 
   assert {
-    condition     = aws_lambda_function.this.environment[0].variables == tomap({ CONFIG_URI = "s3://cfg/sources", SAFETY_MARGIN_S = "120", LOG_LEVEL = "INFO" })
-    error_message = "Environment must carry CONFIG_URI, SAFETY_MARGIN_S and LOG_LEVEL."
+    condition     = output.config_json == "{\"pipeline_name\":\"orders\"}"
+    error_message = "The rendered config is an output, for validation before apply."
   }
 
   assert {
@@ -154,4 +152,16 @@ run "timeout_leaves_a_budget" {
   }
 
   expect_failures = [var.safety_margin_s]
+}
+
+run "config_fits_the_environment" {
+  command = plan
+
+  variables {
+    # Lambda allows 4 KB of environment variables in total.
+    config            = { pipeline_name = "orders", padding = format("%4000s", "") }
+    extra_environment = { PAD = format("%100s", "") }
+  }
+
+  expect_failures = [aws_lambda_function.this]
 }

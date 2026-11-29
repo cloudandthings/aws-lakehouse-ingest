@@ -1,5 +1,5 @@
 variable "source_id" {
-  description = "Source id: the config lands at <config_prefix>/<source_id>.json and scheduled events carry it."
+  description = "Source id: names the function and is carried by the default scheduled event."
   type        = string
 }
 
@@ -24,16 +24,6 @@ variable "function_name" {
   description = "Lambda function name. Default: db-bronze-<source_id>, underscores as dashes."
   type        = string
   default     = null
-}
-
-variable "config_bucket" {
-  description = "Bucket the config object is written to (e.g. lake_platform output bucket)."
-  type        = string
-}
-
-variable "config_prefix" {
-  description = "Key prefix of the config object in config_bucket (CONFIG_URI = s3://<config_bucket>/<config_prefix>)."
-  type        = string
 }
 
 variable "image_uri" {

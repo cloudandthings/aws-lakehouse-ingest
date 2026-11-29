@@ -45,4 +45,9 @@ run "plan" {
     condition     = jsonencode(output.grants.core_banking.s3_data_urls) == jsonencode(["s3://test-lake/bronze/core_banking"])
     error_message = "core_banking must be granted its dataset under the platform bucket."
   }
+
+  assert {
+    condition     = jsondecode(output.configs.core_banking_snapshot).pipeline_name == "core_banking_snapshot"
+    error_message = "The snapshot function's rendered config has its own pipeline_name."
+  }
 }

@@ -28,3 +28,11 @@ output "snapshot_state_machine_arn" {
   description = "Start a paged snapshot here."
   value       = module.core_banking_snapshot.snapshot_state_machine_arn
 }
+
+output "configs" {
+  description = "Rendered config per source, as each function receives it in CONFIG_JSON."
+  value = {
+    core_banking          = module.core_banking.config_json
+    core_banking_snapshot = module.core_banking_snapshot.config_json
+  }
+}

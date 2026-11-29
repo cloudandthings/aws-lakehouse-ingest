@@ -7,7 +7,7 @@ variable "function_name" {
 }
 
 variable "source_id" {
-  description = "The config is uploaded to <config_prefix>/<source_id>.json and events carry this source_id."
+  description = "Default scheduled events carry this source_id."
   type        = string
 
   validation {
@@ -17,18 +17,8 @@ variable "source_id" {
 }
 
 variable "config" {
-  description = "The source config document (decoded JSON). Uploaded as-is; the handler validates it."
+  description = "The source config document (decoded JSON). Passed as-is in CONFIG_JSON; the handler validates it. With the other variables it must fit Lambda's 4 KB environment."
   type        = any
-}
-
-variable "config_bucket" {
-  description = "Bucket holding the configs."
-  type        = string
-}
-
-variable "config_prefix" {
-  description = "Key prefix of the configs in config_bucket (CONFIG_URI = s3://<bucket>/<prefix>)."
-  type        = string
 }
 
 variable "image_uri" {

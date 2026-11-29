@@ -7,22 +7,23 @@ locals {
   region     = data.aws_region.current.region
   account_id = data.aws_caller_identity.current.account_id
 
-  config_key = "${trimsuffix(var.config_prefix, "/")}/${var.source_id}.json"
-  config_uri = "s3://${var.config_bucket}/${trimsuffix(var.config_prefix, "/")}"
+  # The handler reads CONFIG_JSON before the event's config and CONFIG_URI (docs/deployment.md
+  # "Environment"), so a config change is a function update and applies from the next run.
+  config_json = jsonencode(var.config)
+
+  environment = merge(var.extra_environment, {
+    CONFIG_JSON     = local.config_json
+    SAFETY_MARGIN_S = tostring(var.safety_margin_s)
+    LOG_LEVEL       = var.log_level
+  })
+
+  # Lambda allows 4 KB of environment variables in total, not adjustable. Measured
+  # conservatively: the UTF-8 bytes of the whole map as JSON (names, values, quotes), rounded
+  # up to a whole base64 group because Terraform has no byte-length function.
+  environment_bytes = ceil(length(base64encode(jsonencode(local.environment))) * 3 / 4)
+  environment_limit = 4096
 
   loop_enabled = anytrue([for s in values(var.schedules) : s.loop])
-}
-
-# --- Config document ----------------------------------------------------------------
-
-# The handler reads ${CONFIG_URI}/${source_id}.json at every invocation, so a config change
-# applies from the next run without touching the function.
-resource "aws_s3_object" "config" {
-  bucket       = var.config_bucket
-  key          = local.config_key
-  content      = jsonencode(var.config)
-  content_type = "application/json"
-  tags         = var.tags
 }
 
 # --- Function -----------------------------------------------------------------------
@@ -49,11 +50,7 @@ resource "aws_lambda_function" "this" {
   }
 
   environment {
-    variables = merge(var.extra_environment, {
-      CONFIG_URI      = local.config_uri
-      SAFETY_MARGIN_S = tostring(var.safety_margin_s)
-      LOG_LEVEL       = var.log_level
-    })
+    variables = local.environment
   }
 
   dynamic "vpc_config" {
@@ -70,6 +67,13 @@ resource "aws_lambda_function" "this" {
   }
 
   tags = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = local.environment_bytes <= local.environment_limit
+      error_message = "The environment (CONFIG_JSON, SAFETY_MARGIN_S, LOG_LEVEL, extra_environment) is about ${local.environment_bytes} bytes; Lambda allows ${local.environment_limit}. Shorten the config: drop defaults, move long values into secrets."
+    }
+  }
 
   depends_on = [
     aws_iam_role_policy.function,

@@ -18,11 +18,9 @@ mock_provider "aws" {
 }
 
 variables {
-  source_id     = "vendor_orders"
-  config        = jsondecode(file("../../../examples/vendor_orders.json"))
-  config_bucket = "cfg"
-  config_prefix = "sources"
-  image_uri     = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
+  source_id = "vendor_orders"
+  config    = jsondecode(file("../../../examples/vendor_orders.json"))
+  image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
 }
 
 run "grants_from_config" {
@@ -34,6 +32,11 @@ run "grants_from_config" {
       secret_ids   = ["ingest/vendor"]
     })
     error_message = "Grants follow bucket_url, dataset_name, pipeline_name and client.auth secret references."
+  }
+
+  assert {
+    condition     = jsondecode(output.config_json) == var.config
+    error_message = "The function receives the config document unchanged."
   }
 
   assert {

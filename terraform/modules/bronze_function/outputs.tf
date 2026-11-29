@@ -28,7 +28,7 @@ output "loop_state_machine_arn" {
   value       = try(aws_sfn_state_machine.loop[0].arn, null)
 }
 
-output "config_s3_uri" {
-  description = "Where the config document was uploaded."
-  value       = "s3://${var.config_bucket}/${local.config_key}"
+output "config_json" {
+  description = "The rendered config, as passed in CONFIG_JSON."
+  value       = local.config_json
 }
