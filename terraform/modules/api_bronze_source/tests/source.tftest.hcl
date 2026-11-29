@@ -78,6 +78,35 @@ run "loop_needs_sorted_resources" {
   expect_failures = [var.schedules]
 }
 
+run "loop_checks_only_the_tables_it_runs" {
+  command = plan
+
+  variables {
+    config    = jsondecode(file("../../../examples/vendor.json"))
+    source_id = "vendor"
+    schedules = {
+      incremental = { expression = "rate(15 minutes)", loop = true, event = jsonencode({ source_id = "vendor", tables = ["orders_raw"] }) }
+    }
+  }
+
+  assert {
+    condition     = output.loop_state_machine_arn != null
+    error_message = "A loop over sorted resources only (event tables) is allowed in a mixed source."
+  }
+}
+
+run "loop_over_a_mixed_source_needs_tables" {
+  command = plan
+
+  variables {
+    config    = jsondecode(file("../../../examples/vendor.json"))
+    source_id = "vendor"
+    schedules = { incremental = { expression = "rate(15 minutes)", loop = true } }
+  }
+
+  expect_failures = [var.schedules]
+}
+
 run "airflow_plans_no_schedules" {
   command = plan
 

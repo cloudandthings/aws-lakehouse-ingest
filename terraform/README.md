@@ -59,7 +59,7 @@ module passes it to the function in the `CONFIG_JSON` environment variable (outp
 | `bucket_url` + `dataset_name` | S3 list/read/write/delete on `<bucket_url>/<dataset_name>/` (data, `_dlt_loads`, `_dlt_pipeline_state`, db `_manifests`) |
 | `quarantine_url` (default `bucket_url`) + `pipeline_name` | api: the same on `<quarantine_url>/_quarantine/<pipeline_name>/` |
 | `{"secret_id": ...}` under `client.auth`/`client.headers` (api) or `connection` (db) | `secretsmanager:GetSecretValue` on those secrets; add nested ones with `extra_secret_ids` |
-| `resources[*].incremental.sorted_ascending` (api) | `loop = true` is rejected unless every resource is sorted |
+| `resources[*].incremental.sorted_ascending` (api) | `loop = true` is rejected unless every resource the event runs (its `tables`, else all) is sorted |
 | `tables[*].name` (db) | one alarm per table for each EMF metric (`PreflightFailed`, `ConnectorXFailed`, `BackendChanged`) |
 | `connection.port` (db) | the security group's egress to the database |
 
