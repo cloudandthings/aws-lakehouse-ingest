@@ -1,7 +1,18 @@
 #!/usr/bin/env bash
-#MISE description="Run the silver transform tests on local Spark (installs the silver group). Extra args go to pytest"
+#MISE description="Run the silver tests on local Spark with an Iceberg Hadoop catalog (installs the silver group, fetches the Iceberg jar). Extra args go to pytest"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
+
+# Iceberg 1.11.0 for Spark 4.1 / Scala 2.13: what Glue 6.0 ships. Checked against Maven Central's .sha256.
+jar=".cache/jars/iceberg-spark-runtime-4.1_2.13-1.11.0.jar"
+sha256="d6ea6c5d099288daeb7d5a92061bd3d7d8f296492632b42378e5f2f0e3066242"
+if [[ ! -f "$jar" ]] || ! echo "$sha256  $jar" | shasum -a 256 -c --status; then
+  mkdir -p "$(dirname "$jar")"
+  curl -fsSL -o "$jar.part" \
+    "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-4.1_2.13/1.11.0/$(basename "$jar")"
+  echo "$sha256  $jar.part" | shasum -a 256 -c --status || { echo "checksum mismatch: $jar" >&2; rm -f "$jar.part"; exit 1; }
+  mv "$jar.part" "$jar"
+fi
 
 uv sync --group silver
 uv run pytest -m spark "$@"

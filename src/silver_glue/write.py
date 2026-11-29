@@ -1,0 +1,100 @@
+"""Write a batch into its Iceberg v2 table: `scd1` (current state) and `append` (immutable events).
+
+Both are idempotent: the batch is first reduced to the rows that would change the table, and when none
+would, nothing is committed (re-running a partition leaves the table and its snapshots alone).
+"""
+
+from __future__ import annotations
+
+import logging
+
+from pyspark.sql import DataFrame, SparkSession, Window
+from pyspark.sql import functions as F
+
+from .config import SilverConfig
+from .readers import BRONZE_LOAD_ID, LANDED_AT
+
+log = logging.getLogger("silver_glue")
+
+METADATA = ("_rescued_data", "_unknown_keys", BRONZE_LOAD_ID)
+# Concurrent runs on one table (a scheduled and a manual one) conflict at commit; the merge is idempotent,
+# so retrying a commit is safe.
+TABLE_PROPERTIES = {"format-version": "2", "commit.retry.num-retries": "20"}
+
+
+def quote(name: str) -> str:
+    return f"`{name}`"
+
+
+def ensure_table(spark: SparkSession, cfg: SilverConfig, name: str, df: DataFrame) -> None:
+    """Create the table from the batch's columns on its first run."""
+    if spark.catalog.tableExists(name):
+        return
+    columns = ", ".join(f"{quote(f.name)} {f.dataType.simpleString()}" for f in df.schema.fields)
+    partitioned = f" PARTITIONED BY ({', '.join(cfg.partition_by)})" if cfg.partition_by else ""
+    props = ", ".join(f"'{k}'='{v}'" for k, v in TABLE_PROPERTIES.items())
+    spark.sql(f"CREATE TABLE IF NOT EXISTS {name} ({columns}) USING iceberg{partitioned} TBLPROPERTIES ({props})")
+    log.info("created %s", name)
+
+
+def write(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: str) -> int:
+    """MERGE the batch into `name` per `cfg.write_mode`; returns the number of rows changed or added."""
+    columns = [c.name for c in cfg.columns]
+    batch = rows.select(*columns, *METADATA, LANDED_AT)
+    if cfg.write_mode == "scd1":
+        return _scd1(spark, cfg, batch, name, columns)
+    if cfg.write_mode == "append":
+        return _append(spark, cfg, batch, name, columns)
+    raise NotImplementedError(f"write_mode {cfg.write_mode} is not built yet")
+
+
+def _latest(batch: DataFrame, partition: list[str], cfg: SilverConfig) -> DataFrame:
+    """One row per `partition`: the highest cursor, ties to the latest landing (bronze is at least once)."""
+    order = [F.col(cfg.cursor).desc_nulls_last()] if cfg.cursor else []
+    w = Window.partitionBy(*partition).orderBy(*order, F.col(LANDED_AT).desc(), F.col(BRONZE_LOAD_ID).desc())
+    return batch.withColumn("_rn", F.row_number().over(w)).where("_rn = 1").drop("_rn", LANDED_AT)
+
+
+def _matches(columns: list[str]) -> str:
+    return " AND ".join(f"t.{quote(c)} <=> s.{quote(c)}" for c in columns)
+
+
+def _merge(spark: SparkSession, changes: DataFrame, name: str, on: list[str], update: bool) -> int:
+    changes = changes.localCheckpoint()  # computed against the table before the MERGE changes it
+    n = changes.count()
+    if n == 0:
+        return 0  # nothing would change: commit nothing
+    changes.createOrReplaceTempView("_silver_changes")
+    matched = "WHEN MATCHED THEN UPDATE SET * " if update else ""
+    spark.sql(
+        f"MERGE INTO {name} t USING _silver_changes s ON {_matches(on)} {matched}WHEN NOT MATCHED THEN INSERT *"
+    )
+    return n
+
+
+def _scd1(spark: SparkSession, cfg: SilverConfig, batch: DataFrame, name: str, columns: list[str]) -> int:
+    """Current state by key. With a cursor, a strictly newer cursor wins; without one, a changed row wins."""
+    key = list(cfg.key)
+    latest = _latest(batch, key, cfg)
+    ensure_table(spark, cfg, name, latest)
+    target = spark.table(name).alias("t")
+    joined = latest.alias("s").join(target, on=[F.col(f"s.{k}") == F.col(f"t.{k}") for k in key], how="left")
+    is_new = F.col(f"t.{key[0]}").isNull()
+    if cfg.cursor:
+        s_cur, t_cur = F.col(f"s.{cfg.cursor}"), F.col(f"t.{cfg.cursor}")
+        newer = s_cur.isNotNull() & (t_cur.isNull() | (s_cur > t_cur))
+    else:
+        newer = F.lit(False)
+        for c in [*columns, "_rescued_data", "_unknown_keys"]:
+            newer = newer | ~F.col(f"s.{c}").eqNullSafe(F.col(f"t.{c}"))
+    changes = joined.where(is_new | newer).select("s.*")
+    return _merge(spark, changes, name, key, update=True)
+
+
+def _append(spark: SparkSession, cfg: SilverConfig, batch: DataFrame, name: str, columns: list[str]) -> int:
+    """Immutable events: one row per key + cursor, inserted once, never updated."""
+    on = [*cfg.key, cfg.cursor]
+    latest = _latest(batch, on, cfg)
+    ensure_table(spark, cfg, name, latest)
+    changes = latest.join(spark.table(name).select(*on), on=on, how="left_anti")
+    return _merge(spark, changes, name, on, update=False)

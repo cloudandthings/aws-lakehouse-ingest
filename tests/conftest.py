@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
+import os
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -210,3 +212,47 @@ def root_cause(exc: BaseException) -> BaseException:
         if type(seen).__name__ == "BrokenPageError":
             return seen
     return seen
+
+
+# --- silver: pyspark 4.1.1 (Glue 6.0's Spark) with a local Iceberg Hadoop catalog ------------------
+
+ICEBERG_JAR = "iceberg-spark-runtime-4.1_2.13-1.11.0.jar"  # Iceberg 1.11.0, as on Glue 6.0
+
+
+@pytest.fixture(scope="session")
+def iceberg_warehouse(tmp_path_factory) -> Path:
+    """One warehouse per Spark session: the catalog keeps the warehouse it was first used with."""
+    return tmp_path_factory.mktemp("warehouse")
+
+
+@pytest.fixture(scope="session")
+def spark(iceberg_warehouse):
+    """Local Spark whose `glue_catalog` is an Iceberg Hadoop catalog, with database `silver` created.
+
+    Skips without pyspark (uv sync --group silver) or without the Iceberg runtime jar, which
+    `mise run test:spark` downloads to .cache/jars (or set ICEBERG_SPARK_RUNTIME_JAR).
+    """
+    pytest.importorskip("pyspark", reason="uv sync --group silver")
+    from pyspark.sql import SparkSession
+
+    from silver_glue.job import CATALOG, DATABASE, ICEBERG_EXTENSIONS
+
+    jar = Path(os.environ.get("ICEBERG_SPARK_RUNTIME_JAR", Path(__file__).parents[1] / ".cache" / "jars" / ICEBERG_JAR))
+    if not jar.is_file():
+        pytest.skip(f"{jar} missing: mise run test:spark downloads it")
+    s = (
+        SparkSession.builder.master("local[1]")
+        .appName("silver-test")
+        .config("spark.jars", str(jar))
+        .config("spark.sql.extensions", ICEBERG_EXTENSIONS)
+        .config(f"spark.sql.catalog.{CATALOG}", "org.apache.iceberg.spark.SparkCatalog")
+        .config(f"spark.sql.catalog.{CATALOG}.type", "hadoop")
+        .config(f"spark.sql.catalog.{CATALOG}.warehouse", iceberg_warehouse.as_uri())
+        .config("spark.sql.shuffle.partitions", "1")
+        .config("spark.ui.enabled", "false")
+        .getOrCreate()
+    )
+    logging.getLogger("py4j").setLevel(logging.WARNING)  # its shutdown INFO hits pytest's closed stream
+    s.sql(f"CREATE NAMESPACE IF NOT EXISTS {CATALOG}.{DATABASE}")  # Terraform owns the database on AWS
+    yield s
+    s.stop()
