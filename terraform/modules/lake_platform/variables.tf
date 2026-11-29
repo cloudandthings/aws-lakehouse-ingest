@@ -94,6 +94,35 @@ variable "existing_maintenance_role_arn" {
   default     = null
 }
 
+variable "create_silver_job" {
+  description = "Create the shared silver Glue job <name_prefix>-silver (create only: it runs this repo's code)."
+  type        = bool
+  default     = true
+}
+
+variable "create_maintenance_job" {
+  description = "Create the iceberg_maintenance Glue job <name_prefix>-iceberg-maintenance (create only)."
+  type        = bool
+  default     = true
+}
+
+variable "glue_artifacts_dir" {
+  description = "Directory holding `mise run silver:package` output (silver_glue.zip, silver_job.py, maintenance_job.py), uploaded to <artifacts_prefix>/glue/. Required while a job is on. Relative paths resolve against the directory Terraform runs in: prefer path.root-based or absolute paths."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.glue_artifacts_dir != null || !(var.create_silver_job || var.create_maintenance_job)
+    error_message = "glue_artifacts_dir is required while create_silver_job or create_maintenance_job is on: run `mise run silver:package` and point it at the output."
+  }
+}
+
+variable "silver_job_max_concurrent_runs" {
+  description = "Concurrent runs of the shared silver job: every pipeline's tables run in parallel through it."
+  type        = number
+  default     = 20
+}
+
 variable "noncurrent_version_days" {
   description = "Days a created bucket keeps noncurrent object versions (the artifacts/ rollback window; elsewhere, objects dlt or Iceberg already deleted)."
   type        = number

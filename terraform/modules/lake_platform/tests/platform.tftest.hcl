@@ -41,7 +41,8 @@ override_resource {
 }
 
 variables {
-  name_prefix = "test"
+  name_prefix        = "test"
+  glue_artifacts_dir = "tests/fixtures/silver" # stands in for `mise run silver:package` output
 }
 
 run "create_all" {
@@ -70,6 +71,69 @@ run "create_all" {
   assert {
     condition     = output.maintenance_role_arn == output.glue_role_arn
     error_message = "The maintenance job shares the silver role by default."
+  }
+
+  assert {
+    condition = (
+      aws_glue_job.silver[0].name == "test-silver" &&
+      aws_glue_job.silver[0].glue_version == "6.0" &&
+      aws_glue_job.silver[0].role_arn == output.glue_role_arn &&
+      aws_glue_job.silver[0].command[0].name == "glueetl" &&
+      aws_glue_job.silver[0].command[0].script_location == "s3://test-lake/artifacts/glue/silver_job.py" &&
+      aws_glue_job.silver[0].execution_property[0].max_concurrent_runs == 20 &&
+      output.silver_job_name == "test-silver"
+    )
+    error_message = "The shared silver job: Glue 6.0, the silver role, the packaged entry script, parallel runs."
+  }
+
+  assert {
+    condition = (
+      aws_glue_job.silver[0].default_arguments["--extra-py-files"] == "s3://test-lake/artifacts/glue/silver_glue.zip" &&
+      aws_glue_job.silver[0].default_arguments["--datalake-formats"] == "iceberg" &&
+      aws_glue_job.silver[0].default_arguments["--bronze_root"] == "s3://test-lake/bronze" &&
+      aws_glue_job.silver[0].default_arguments["--warehouse"] == "s3://test-lake/silver"
+    )
+    error_message = "The silver job gets the zip, Iceberg and the lake roots as default arguments."
+  }
+
+  assert {
+    condition = aws_glue_job.silver[0].default_arguments["--conf"] == join(" --conf ", [
+      "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+      "spark.sql.catalog.glue_catalog=org.apache.iceberg.spark.SparkCatalog",
+      "spark.sql.catalog.glue_catalog.type=glue",
+      "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
+      "spark.sql.catalog.glue_catalog.warehouse=s3://test-lake/silver",
+    ])
+    error_message = "Iceberg conf: the extensions and the glue_catalog silver_glue.job expects."
+  }
+
+  assert {
+    condition = (
+      aws_glue_job.maintenance[0].name == "test-iceberg-maintenance" &&
+      aws_glue_job.maintenance[0].glue_version == "6.0" &&
+      aws_glue_job.maintenance[0].role_arn == output.maintenance_role_arn &&
+      aws_glue_job.maintenance[0].command[0].script_location == "s3://test-lake/artifacts/glue/maintenance_job.py" &&
+      aws_glue_job.maintenance[0].default_arguments["--database"] == "silver" &&
+      aws_glue_job.maintenance[0].default_arguments["--warehouse"] == "s3://test-lake/silver" &&
+      aws_glue_job.maintenance[0].default_arguments["--extra-py-files"] == "s3://test-lake/artifacts/glue/silver_glue.zip" &&
+      aws_glue_job.maintenance[0].default_arguments["--conf"] == aws_glue_job.silver[0].default_arguments["--conf"] &&
+      output.maintenance_job_name == "test-iceberg-maintenance"
+    )
+    error_message = "The maintenance job: Glue 6.0, the maintenance role, --database silver."
+  }
+
+  assert {
+    condition = { for k, o in aws_s3_object.artifact : k => o.key } == {
+      "silver_glue.zip"    = "artifacts/glue/silver_glue.zip"
+      "silver_job.py"      = "artifacts/glue/silver_job.py"
+      "maintenance_job.py" = "artifacts/glue/maintenance_job.py"
+    }
+    error_message = "silver:package output is uploaded under artifacts/glue/."
+  }
+
+  assert {
+    condition     = length(aws_glue_security_configuration.lake) == 0 && aws_glue_job.silver[0].security_configuration == null
+    error_message = "No security configuration without kms_key_arn."
   }
 
   assert {
@@ -193,6 +257,15 @@ run "bring_all" {
       output.lifecycle_rules == run.create_all.lifecycle_rules
     )
     error_message = "Bucket outputs are the same whether the bucket is created or brought in."
+  }
+
+  assert {
+    condition = (
+      output.silver_job_name == run.create_all.silver_job_name &&
+      output.maintenance_job_name == run.create_all.maintenance_job_name &&
+      aws_glue_job.silver[0].role_arn == output.glue_role_arn
+    )
+    error_message = "The jobs are created either way, on the brought-in role."
   }
 }
 
@@ -334,6 +407,17 @@ run "kms_key" {
     condition     = one(aws_s3_bucket_server_side_encryption_configuration.lake[0].rule).apply_server_side_encryption_by_default[0].kms_master_key_id == "arn:aws:kms:eu-west-1:123456789012:key/k"
     error_message = "A created bucket is encrypted with the key."
   }
+
+  assert {
+    condition = (
+      aws_glue_security_configuration.lake[0].name == "test-lake" &&
+      one(aws_glue_security_configuration.lake[0].encryption_configuration[0].s3_encryption).s3_encryption_mode == "SSE-KMS" &&
+      one(aws_glue_security_configuration.lake[0].encryption_configuration[0].s3_encryption).kms_key_arn == "arn:aws:kms:eu-west-1:123456789012:key/k" &&
+      aws_glue_job.silver[0].security_configuration == "test-lake" &&
+      aws_glue_job.maintenance[0].security_configuration == "test-lake"
+    )
+    error_message = "With kms_key_arn, both jobs run under a security configuration that uses the key."
+  }
 }
 
 run "glue_role_both_created_and_existing" {
@@ -365,4 +449,45 @@ run "maintenance_role_both_created_and_existing" {
   }
 
   expect_failures = [var.create_maintenance_role]
+}
+
+run "jobs_off" {
+  command = plan
+
+  variables {
+    create_silver_job      = false
+    create_maintenance_job = false
+    glue_artifacts_dir     = null
+  }
+
+  assert {
+    condition = (
+      length(aws_glue_job.silver) == 0 && length(aws_glue_job.maintenance) == 0 && length(aws_s3_object.artifact) == 0 &&
+      output.silver_job_name == null && output.maintenance_job_name == null
+    )
+    error_message = "Turned-off jobs create nothing and upload nothing."
+  }
+}
+
+run "maintenance_job_only" {
+  command = plan
+
+  variables {
+    create_silver_job = false
+  }
+
+  assert {
+    condition     = length(aws_glue_job.silver) == 0 && length(aws_glue_job.maintenance) == 1 && keys(aws_s3_object.artifact) == ["maintenance_job.py", "silver_glue.zip"]
+    error_message = "Only the artifacts of the jobs that are on are uploaded."
+  }
+}
+
+run "jobs_need_artifacts" {
+  command = plan
+
+  variables {
+    glue_artifacts_dir = null
+  }
+
+  expect_failures = [var.glue_artifacts_dir]
 }

@@ -25,17 +25,17 @@ output "bucket" {
 
 output "bronze_root" {
   description = "s3://<bucket>/<bronze_prefix>: every source's bucket_url and the silver job's --bronze_root."
-  value       = "s3://${local.bucket}/${var.bronze_prefix}"
+  value       = local.bronze_root
 }
 
 output "warehouse" {
   description = "s3://<bucket>/<silver_prefix>: the Iceberg warehouse (--warehouse)."
-  value       = "s3://${local.bucket}/${var.silver_prefix}"
+  value       = local.warehouse
 }
 
 output "artifacts_root" {
   description = "s3://<bucket>/<artifacts_prefix>: Glue job scripts and silver_glue.zip."
-  value       = "s3://${local.bucket}/${var.artifacts_prefix}"
+  value       = local.artifacts_root
 }
 
 output "lifecycle_rules" {
@@ -56,4 +56,29 @@ output "glue_role_arn" {
 output "maintenance_role_arn" {
   description = "Role of the iceberg_maintenance job (the Glue role unless separated)."
   value       = local.maintenance_role_arn
+}
+
+output "silver_job_name" {
+  description = "Shared silver Glue job (null when create_silver_job is false)."
+  value       = one(aws_glue_job.silver[*].name)
+}
+
+output "maintenance_job_name" {
+  description = "iceberg_maintenance Glue job (null when create_maintenance_job is false)."
+  value       = one(aws_glue_job.maintenance[*].name)
+}
+
+output "glue_security_configuration" {
+  description = "Glue security configuration using kms_key_arn, for custom silver jobs (null without a key)."
+  value       = local.security_configuration
+}
+
+output "spark_conf" {
+  description = "The jobs' --conf value (Iceberg extensions and glue_catalog), for custom silver jobs."
+  value       = local.spark_conf
+}
+
+output "silver_glue_zip" {
+  description = "S3 URI of silver_glue.zip (--extra-py-files for custom silver jobs; null when no job is on)."
+  value       = length(local.artifacts) == 0 ? null : local.artifact_uri["silver_glue.zip"]
 }
