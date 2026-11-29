@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "silver.config.schema.json",
+  "title": "silver_glue table config",
+  "description": "One JSON document per silver table (docs/silver/design.md S3), passed base64-encoded to the shared Glue job as --pipeline_config. src/silver_glue/config.py is authoritative; this schema mirrors it for editors and CI. Unknown keys are rejected. config.py also checks that column names are unique and that key, cursor and hash_exclude name configured columns.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["source_id", "table", "kind", "columns", "key"],
+  "properties": {
+    "source_id": {
+      "$ref": "#/$defs/name",
+      "description": "Bronze source: its bronze dataset is <bronze_root>/<source_id>. The silver table is silver.<source_id>__<table>."
+    },
+    "table": {
+      "$ref": "#/$defs/name",
+      "description": "Bronze table: the api resource name or db table name."
+    },
+    "kind": {"enum": ["api", "db"], "description": "Which bronze reader: api (JSON payload) or db (typed columns)."},
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The silver columns. Only listed columns reach silver. api: {name, path, type}; db: {name, source, type?}."
+    },
+    "key": {
+      "$ref": "#/$defs/columnList",
+      "minItems": 1,
+      "description": "The business key: one or more silver column names."
+    },
+    "cursor": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "The silver column holding the source change time. Absent for snapshot-only sources. Required by write_mode append."
+    },
+    "hash_exclude": {
+      "$ref": "#/$defs/columnList",
+      "description": "Columns left out of _row_hash (scd2)."
+    },
+    "soft_delete": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Spark SQL boolean expression marking a row deleted."
+    },
+    "filter": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Spark SQL boolean expression; rows failing it are dropped."
+    },
+    "derived": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/derived"},
+      "description": "Extra columns computed from Spark SQL expressions."
+    },
+    "write_mode": {
+      "enum": ["scd2", "scd1", "append"],
+      "default": "scd2",
+      "description": "scd2: full history. scd1: current state, newer cursor wins. append: immutable events, deduplicated on key + cursor."
+    },
+    "partition_by": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1},
+      "description": "Iceberg partition transforms, e.g. days(updated_at), bucket(16, id)."
+    },
+    "history_partition": {
+      "enum": ["years", "months"],
+      "default": "years",
+      "description": "scd2: the transform on _valid_to."
+    },
+    "snapshot_guard": {
+      "type": "number",
+      "minimum": 0,
+      "maximum": 1,
+      "default": 0.5,
+      "description": "Minimum fraction of current rows a full snapshot must hold before it may tombstone."
+    },
+    "glue": {"$ref": "#/$defs/glue"},
+    "quarantine_retention_days": {
+      "type": ["integer", "null"],
+      "minimum": 1,
+      "description": "Days quarantine rows are kept (maintenance job). Absent: kept indefinitely."
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"kind": {"const": "api"}}, "required": ["kind"]},
+      "then": {"properties": {"columns": {"items": {"$ref": "#/$defs/apiColumn"}}}},
+      "else": {"properties": {"columns": {"items": {"$ref": "#/$defs/dbColumn"}}}}
+    },
+    {
+      "if": {"properties": {"write_mode": {"const": "append"}}, "required": ["write_mode"]},
+      "then": {"required": ["cursor"], "properties": {"cursor": {"type": "string"}}}
+    }
+  ],
+  "$defs": {
+    "name": {
+      "type": "string",
+      "pattern": "^(?!.*__)[a-z][a-z0-9_]*$",
+      "description": "Lower case, starting with a letter, no '__' (so <source_id>__<table> splits unambiguously)."
+    },
+    "column": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "A silver column name. A leading '_' is reserved for metadata columns."
+    },
+    "columnList": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    },
+    "sparkType": {"type": "string", "minLength": 1, "examples": ["string", "decimal(18,2)", "timestamp"]},
+    "apiColumn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "path", "type"],
+      "properties": {
+        "name": {"$ref": "#/$defs/column"},
+        "path": {"type": "string", "pattern": "^\\$\\.", "description": "JSON path into payload, e.g. $.detail.amount.value"},
+        "type": {"$ref": "#/$defs/sparkType", "description": "Spark SQL type; a value failing the cast is null and goes to _rescued_data."}
+      }
+    },
+    "dbColumn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "source"],
+      "properties": {
+        "name": {"$ref": "#/$defs/column"},
+        "source": {"type": "string", "minLength": 1, "description": "The bronze (source) column name."},
+        "type": {"oneOf": [{"$ref": "#/$defs/sparkType"}, {"type": "null"}], "description": "Optional Spark SQL cast."}
+      }
+    },
+    "derived": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "expr"],
+      "properties": {
+        "name": {"$ref": "#/$defs/column"},
+        "expr": {"type": "string", "minLength": 1, "description": "Spark SQL expression over the silver columns."}
+      }
+    },
+    "glue": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Sizing of this table's Glue run.",
+      "properties": {
+        "worker_type": {"type": "string", "pattern": "^[GR]\\.[0-9]+X$", "default": "G.1X"},
+        "workers": {"type": "integer", "minimum": 2, "default": 2},
+        "timeout_min": {"type": "integer", "minimum": 1, "default": 60}
+      }
+    }
+  }
+}

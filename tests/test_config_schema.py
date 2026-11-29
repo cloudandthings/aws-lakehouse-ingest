@@ -19,6 +19,7 @@ from jsonschema import Draft202012Validator
 
 import api_bronze.config as api_config
 import db_bronze.config as db_config
+import silver_glue.config as silver_config
 from db_bronze import dialects
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -34,6 +35,7 @@ def _validator(name: str) -> Draft202012Validator:
 
 API = _validator("api_bronze.config.schema.json")
 DB = _validator("db_bronze.config.schema.json")
+SILVER = _validator("silver.config.schema.json")
 
 
 def schema_ok(validator: Draft202012Validator, data: dict) -> bool:
@@ -41,8 +43,9 @@ def schema_ok(validator: Draft202012Validator, data: dict) -> bool:
 
 
 def python_ok(module: Any, data: dict) -> bool:
+    cls = module.SilverConfig if module is silver_config else module.SourceConfig
     try:
-        module.SourceConfig.from_dict(copy.deepcopy(data))
+        cls.from_dict(copy.deepcopy(data))
     except module.ConfigError:
         return False
     return True
@@ -75,6 +78,11 @@ def _props(validator: Draft202012Validator, ref: str) -> set[str]:
         (DB, "#/$defs/cursor", db_config.CursorConfig),
         (DB, "#/$defs/chunking", db_config.ChunkingConfig),
         (DB, "#/$defs/partition", db_config.PartitionConfig),
+        (SILVER, "#", silver_config.SilverConfig),
+        (SILVER, "#/$defs/apiColumn", silver_config.ApiColumn),
+        (SILVER, "#/$defs/dbColumn", silver_config.DbColumn),
+        (SILVER, "#/$defs/derived", silver_config.Derived),
+        (SILVER, "#/$defs/glue", silver_config.GlueSizing),
     ],
     ids=lambda x: x if isinstance(x, str) else getattr(x, "__qualname__", None),
 )
@@ -106,6 +114,12 @@ def test_schema_enums_match_code():
     assert _enum(DB, "$defs", "isolationLevel") == dialects.ISOLATION_LEVELS
     assert d["name"]["pattern"] == db_config._NAME.pattern
     assert d["connection"]["properties"]["dialect"]["pattern"] == db_config._DIALECT.pattern
+    assert _enum(SILVER, "properties", "kind") == silver_config.KINDS
+    assert _enum(SILVER, "properties", "write_mode") == silver_config.WRITE_MODES
+    assert _enum(SILVER, "properties", "history_partition") == silver_config.HISTORY_PARTITIONS
+    assert SILVER.schema["$defs"]["name"]["pattern"] == silver_config._NAME.pattern
+    assert SILVER.schema["$defs"]["column"]["pattern"] == silver_config._COLUMN.pattern
+    assert SILVER.schema["$defs"]["glue"]["properties"]["worker_type"]["pattern"] == silver_config._WORKER_TYPE.pattern
     not_cx = d["if.dialectNotConnectorx"]["properties"]["connection"]["properties"]["dialect"]["not"]["enum"]
     assert tuple(not_cx) == dialects.CONNECTORX_DIALECTS
 
@@ -117,6 +131,13 @@ def test_schema_enums_match_code():
 def test_api_examples_valid(name):
     data = json.loads((EXAMPLES / name).read_text())
     assert errors(API, data) == []
+
+
+@pytest.mark.parametrize("name", ["silver_vendor_orders.json"])
+def test_silver_examples_valid(name):
+    data = json.loads((EXAMPLES / name).read_text())
+    assert errors(SILVER, data) == []
+    assert python_ok(silver_config, data)
 
 
 def test_db_example_valid():
@@ -351,3 +372,103 @@ def test_db_schema_agrees_with_config_on_backend_rules():
         if py != sc:
             disagreements.append((py, sc, data))
     assert not disagreements, f"{len(disagreements)} disagree; first: {disagreements[0]}"
+
+
+# --- silver_glue: schema and config.py agree ----------------------------------------------------
+
+SILVER_BASE = json.loads((EXAMPLES / "silver_vendor_orders.json").read_text())
+SILVER_DB_BASE = {
+    "source_id": "core_banking",
+    "table": "transactions",
+    "kind": "db",
+    "columns": [
+        {"name": "transaction_id", "source": "TransactionId"},
+        {"name": "amount", "source": "Amount", "type": "decimal(18,2)"},
+    ],
+    "key": ["transaction_id"],
+}
+
+SILVER_CASES = [
+    ("typo_key", 1, False),
+    ("source_id", "Vendor", False),
+    ("source_id", "vendor__x", False),
+    ("source_id", "vendor_x", True),
+    ("source_id", "1vendor", False),
+    ("table", "orders__raw", False),
+    ("table", DEL, False),
+    ("kind", "file", False),
+    ("kind", DEL, False),
+    ("columns", [], False),
+    ("columns", DEL, False),
+    ("columns.0.path", "orderId", False),
+    ("columns.0.path", "$.order.id", True),
+    ("columns.0.type", "", False),
+    ("columns.0.type", DEL, False),
+    ("columns.0.source", "OrderId", False),  # a db column key on an api config
+    ("columns.0.name", "OrderId", False),
+    ("columns.0.name", "_order_id", False),  # "_" is for metadata columns
+    ("columns.1.name", "order_id", PYTHON_ONLY),  # duplicate
+    ("key", [], False),
+    ("key", DEL, False),
+    ("key", ["order_id", "order_id"], False),
+    ("key", ["nope"], PYTHON_ONLY),
+    ("cursor", None, True),
+    ("cursor", "nope", PYTHON_ONLY),
+    ("hash_exclude", ["status"], True),
+    ("hash_exclude", ["nope"], PYTHON_ONLY),
+    ("soft_delete", "status = 'deleted'", True),
+    ("soft_delete", "", False),
+    ("filter", "amount > 0", True),
+    ("filter", None, True),
+    ("derived", [{"name": "amount_cents", "expr": "amount * 100"}], True),
+    ("derived", [{"name": "amount_cents"}], False),
+    ("derived", [{"name": "status", "expr": "upper(status)"}], PYTHON_ONLY),  # duplicates a column
+    ("derived", [{"name": "x", "expr": "1", "type": "int"}], False),
+    ("write_mode", "scd3", False),
+    ("write_mode", "scd1", True),
+    ("write_mode", "append", True),
+    ("partition_by", ["days(updated_at)", "bucket(16, order_id)"], True),
+    ("partition_by", [""], False),
+    ("history_partition", "months", True),
+    ("history_partition", "days", False),
+    ("snapshot_guard", 0, True),
+    ("snapshot_guard", 1.5, False),
+    ("snapshot_guard", True, False),
+    ("glue", {}, True),
+    ("glue", {"worker_type": "G.2X", "workers": 10, "timeout_min": 120}, True),
+    ("glue", {"worker_type": "large"}, False),
+    ("glue", {"workers": 1}, False),
+    ("glue", {"timeout_min": 0}, False),
+    ("glue", {"memory": 4}, False),
+    ("quarantine_retention_days", 30, True),
+    ("quarantine_retention_days", 0, False),
+    ("quarantine_retention_days", None, True),
+]
+
+
+@pytest.mark.parametrize(("path", "value", "valid"), SILVER_CASES, ids=lambda x: repr(x)[:40])
+def test_silver_schema_agrees_with_config(path, value, valid):
+    data = _set(SILVER_BASE, path, value)
+    assert python_ok(silver_config, data) is (valid is True)
+    assert schema_ok(SILVER, data) is (valid is not False), errors(SILVER, data)
+
+
+SILVER_DB_CASES = [
+    ("columns.0.type", None, True),
+    ("columns.0.path", "$.x", False),  # an api column key on a db config
+    ("columns.0.source", "", False),
+    ("write_mode", "append", False),  # append needs a cursor
+    ("cursor", "amount", True),
+]
+
+
+@pytest.mark.parametrize(("path", "value", "valid"), SILVER_DB_CASES, ids=lambda x: repr(x)[:40])
+def test_silver_db_schema_agrees_with_config(path, value, valid):
+    data = _set(SILVER_DB_BASE, path, value)
+    assert python_ok(silver_config, data) is (valid is True)
+    assert schema_ok(SILVER, data) is (valid is not False), errors(SILVER, data)
+
+
+def test_silver_append_with_cursor_is_valid():
+    data = _set(_set(SILVER_DB_BASE, "cursor", "amount"), "write_mode", "append")
+    assert python_ok(silver_config, data) and schema_ok(SILVER, data)

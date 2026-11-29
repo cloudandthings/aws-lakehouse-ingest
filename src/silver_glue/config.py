@@ -1,0 +1,202 @@
+"""Silver config: one document describes one silver table. Strict dataclasses, unknown keys rejected.
+
+Authoritative; schemas/silver.config.schema.json mirrors it. Keys: docs/silver/design.md S3.
+Imports no Spark, so Terraform-side validation (and the tests) can use it without a JVM.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from bronze_common.config import strict_builder
+
+KINDS = ("api", "db")
+WRITE_MODES = ("scd2", "scd1", "append")
+HISTORY_PARTITIONS = ("years", "months")
+MODES = ("incremental", "full", "backfill")
+# source_id and table: `<source_id>__<table>` must split unambiguously and be a Glue name (no "__" inside)
+_NAME = re.compile(r"^(?!.*__)[a-z][a-z0-9_]*$")
+# silver column names: lower case (Glue and Athena fold case); a leading "_" is reserved for metadata columns
+_COLUMN = re.compile(r"^[a-z][a-z0-9_]*$")
+_WORKER_TYPE = re.compile(r"^[GR]\.[0-9]+X$")
+
+
+class ConfigError(ValueError):
+    pass
+
+
+_build = strict_builder(ConfigError)
+
+
+@dataclass(frozen=True)
+class ApiColumn:
+    name: str  # silver column
+    path: str  # JSON path into `payload`, e.g. "$.detail.amount.value"
+    type: str  # Spark SQL type, e.g. "decimal(18,2)"
+
+    @property
+    def top_key(self) -> str:
+        return self.path.removeprefix("$.").split(".")[0].split("[")[0]
+
+
+@dataclass(frozen=True)
+class DbColumn:
+    name: str  # silver column
+    source: str  # bronze (source) column name
+    type: str | None = None  # optional Spark SQL cast
+
+
+@dataclass(frozen=True)
+class Derived:
+    name: str
+    expr: str  # Spark SQL expression over the silver columns
+
+
+@dataclass(frozen=True)
+class GlueSizing:
+    worker_type: str = "G.1X"
+    workers: int = 2
+    timeout_min: int = 60
+
+
+@dataclass(frozen=True)
+class SilverConfig:
+    source_id: str
+    table: str
+    kind: str
+    columns: tuple[ApiColumn, ...] | tuple[DbColumn, ...]
+    key: tuple[str, ...]
+    cursor: str | None = None
+    hash_exclude: tuple[str, ...] = ()
+    soft_delete: str | None = None
+    filter: str | None = None
+    derived: tuple[Derived, ...] = ()
+    write_mode: str = "scd2"
+    partition_by: tuple[str, ...] = ()
+    history_partition: str = "years"
+    snapshot_guard: float = 0.5
+    glue: GlueSizing = field(default_factory=GlueSizing)
+    quarantine_retention_days: int | None = None
+
+    @property
+    def silver_table(self) -> str:
+        """`<source_id>__<table>`: the table's name in the `silver` database."""
+        return f"{self.source_id}__{self.table}"
+
+    @classmethod
+    def from_json(cls, text: str | bytes) -> SilverConfig:
+        try:
+            data = json.loads(text)
+        except ValueError as e:
+            raise ConfigError(f"silver config is not valid JSON: {e}") from e
+        return cls.from_dict(data)
+
+    @classmethod
+    def from_dict(cls, data: Any) -> SilverConfig:
+        if not isinstance(data, dict):
+            raise ConfigError(f"silver config: expected an object, got {type(data).__name__}")
+        kind = data.get("kind")
+        if kind not in KINDS:
+            raise ConfigError(f"kind must be one of {KINDS}, got {kind!r}")
+        column_cls = ApiColumn if kind == "api" else DbColumn
+        columns = data.get("columns")
+        if not isinstance(columns, list) or not columns:
+            raise ConfigError("columns: a non-empty list is required (only listed columns reach silver)")
+        derived = data.get("derived", [])
+        if not isinstance(derived, list):
+            raise ConfigError("derived: expected a list")
+        glue = data.get("glue", {})
+        cfg = _build(
+            cls,
+            data,
+            "silver config",
+            columns=tuple(_build(column_cls, c, f"columns[{i}]") for i, c in enumerate(columns)),
+            derived=tuple(_build(Derived, d, f"derived[{i}]") for i, d in enumerate(derived)),
+            glue=_build(GlueSizing, glue, "glue"),
+            key=_names(data.get("key"), "key", required=True),
+            hash_exclude=_names(data.get("hash_exclude", []), "hash_exclude"),
+            partition_by=_names(data.get("partition_by", []), "partition_by"),
+        )
+        cfg._validate()
+        return cfg
+
+    def _validate(self) -> None:
+        for where, value in (("source_id", self.source_id), ("table", self.table)):
+            if not isinstance(value, str) or not _NAME.match(value):
+                raise ConfigError(f"{where} must match {_NAME.pattern} (lower case, no '__'): {value!r}")
+        names: list[str] = []
+        for i, c in enumerate(self.columns):
+            _text(c.name, f"columns[{i}].name")
+            if not _COLUMN.match(c.name):
+                raise ConfigError(f"columns[{i}].name must match {_COLUMN.pattern}: {c.name!r}")
+            if isinstance(c, ApiColumn):
+                _text(c.type, f"columns[{i}].type")
+                if not isinstance(c.path, str) or not c.path.startswith("$."):
+                    raise ConfigError(f'columns[{i}].path must be a JSON path starting with "$.": {c.path!r}')
+            else:
+                _text(c.source, f"columns[{i}].source")
+                if c.type is not None:
+                    _text(c.type, f"columns[{i}].type")
+            names.append(c.name)
+        for i, d in enumerate(self.derived):
+            _text(d.expr, f"derived[{i}].expr")
+            if not isinstance(d.name, str) or not _COLUMN.match(d.name):
+                raise ConfigError(f"derived[{i}].name must match {_COLUMN.pattern}: {d.name!r}")
+            names.append(d.name)
+        duplicates = sorted({n for n in names if names.count(n) > 1})
+        if duplicates:
+            raise ConfigError(f"column names must be unique across columns and derived: {duplicates}")
+        known = set(names)
+        for where, used in (("key", self.key), ("hash_exclude", self.hash_exclude)):
+            unknown = [n for n in used if n not in known]
+            if unknown:
+                raise ConfigError(f"{where} names columns that are not configured: {unknown}")
+        if self.cursor is not None and self.cursor not in known:
+            raise ConfigError(f"cursor {self.cursor!r} is not a configured column")
+        for where, value in (("soft_delete", self.soft_delete), ("filter", self.filter)):
+            if value is not None:
+                _text(value, where)
+        if self.write_mode not in WRITE_MODES:
+            raise ConfigError(f"write_mode must be one of {WRITE_MODES}, got {self.write_mode!r}")
+        if self.write_mode == "append" and self.cursor is None:
+            raise ConfigError("write_mode append deduplicates on key + cursor: cursor is required")
+        if self.history_partition not in HISTORY_PARTITIONS:
+            raise ConfigError(f"history_partition must be one of {HISTORY_PARTITIONS}, got {self.history_partition!r}")
+        if not _number(self.snapshot_guard) or not 0 <= self.snapshot_guard <= 1:
+            raise ConfigError(f"snapshot_guard must be a fraction between 0 and 1, got {self.snapshot_guard!r}")
+        g = self.glue
+        if not isinstance(g.worker_type, str) or not _WORKER_TYPE.match(g.worker_type):
+            raise ConfigError(f"glue.worker_type must look like G.1X or R.2X, got {g.worker_type!r}")
+        if not _integer(g.workers) or g.workers < 2:
+            raise ConfigError(f"glue.workers must be an integer >= 2, got {g.workers!r}")
+        if not _integer(g.timeout_min) or g.timeout_min < 1:
+            raise ConfigError(f"glue.timeout_min must be an integer >= 1, got {g.timeout_min!r}")
+        days = self.quarantine_retention_days
+        if days is not None and (not _integer(days) or days < 1):
+            raise ConfigError(f"quarantine_retention_days must be an integer >= 1, got {days!r}")
+
+
+def _names(value: Any, where: str, required: bool = False) -> tuple[str, ...]:
+    if not isinstance(value, list) or (required and not value):
+        raise ConfigError(f"{where}: expected a {'non-empty ' if required else ''}list of strings, got {value!r}")
+    for v in value:
+        _text(v, where)
+    if len(set(value)) != len(value):
+        raise ConfigError(f"{where}: duplicate entries {value}")
+    return tuple(value)
+
+
+def _text(value: Any, where: str) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{where}: expected a non-empty string, got {value!r}")
+
+
+def _integer(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _number(value: Any) -> bool:
+    return isinstance(value, int | float) and not isinstance(value, bool)

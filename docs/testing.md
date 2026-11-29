@@ -8,7 +8,7 @@ backends.
 |---|---|
 | Lint + every unit test | `mise run check` |
 | Unit tests without Spark/Java | `mise run test:unit` |
-| Spark (silver) tests | `mise run test:spark` |
+| Spark (silver) tests: pyspark 4.1.1 with a local Iceberg Hadoop catalog (fetches the Iceberg 1.11.0 runtime jar into `.cache/jars/`, checksum-verified) | `mise run test:spark` |
 | One test | `mise run test tests/test_modes.py::test_name` |
 | db integration in docker-compose: Postgres, MySQL and SQL Server by default (Oracle with `--image`/`--inside`, Db2 with `--inside` or on x86_64 Linux; `--engines` picks) | `mise run test:integration [--engines a,b] [--keep]` |
 | The same suite through the Lambda emulator in the db image | `mise run test:integration --image` |
@@ -23,10 +23,11 @@ SQL Server needs Rosetta on arm64; Db2 runs on x86_64 only (see [db integration 
 
 ## Config schemas
 
-`schemas/api_bronze.config.schema.json` and `schemas/db_bronze.config.schema.json`
-(JSON Schema draft 2020-12) describe the two config documents for editors and CI.
-`mise run config:validate <file>...` checks files against them, picking the schema by
-the document's `client` (API) or `connection` (database) key. `config.py` stays
+`schemas/api_bronze.config.schema.json`, `schemas/db_bronze.config.schema.json` and
+`schemas/silver.config.schema.json` (JSON Schema draft 2020-12) describe the config
+documents for editors and CI. `mise run config:validate <file>...` checks files against
+them, picking the schema by the document's `client` (API), `connection` (database) or
+`kind` (silver) key. `config.py` stays
 authoritative: the Lambda never reads the schemas. A config must not carry a
 `"$schema"` key (unknown keys are rejected); map the schema to config files in the
 editor instead (VS Code: `json.schemas` with `fileMatch`).
@@ -47,6 +48,9 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
 ## What the tests cover
 
 - api: the per-file table in [api/design.md](api/design.md#9-what-the-tests-prove).
+- silver: `tests/test_silver_glue.py` runs bronze written by the api handler through
+  `silver_glue.job.main` into a local Iceberg Hadoop catalog and asserts on table contents
+  and snapshots; `tests/test_config_schema.py` covers the silver schema.
 - db: the layers below. The landed type matrix the integration suite pins is in
   [db/types.md](db/types.md).
 
