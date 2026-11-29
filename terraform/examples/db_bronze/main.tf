@@ -7,6 +7,7 @@
 #                          paged-snapshot state machine (plan -> Map over pages -> finalize).
 #                          Start it by hand: {"source_id": "core_banking_snapshot",
 #                          "table": "transactions", "page_size": 500000}
+#                          (optional "partition_date": "YYYY-MM-DD", default today UTC)
 #
 # A function needs its image in ECR, so the first apply is two-phase (see terraform/README.md).
 

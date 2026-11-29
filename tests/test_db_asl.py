@@ -2,8 +2,9 @@
 
 A small interpreter runs the ASL against the handler with a SQLite source:
 only the subset the example uses (Task on `lambda:invoke`, Map, Pass, Succeed,
-JSONPath `Parameters`/`ItemSelector`/`ResultSelector`/`ResultPath`, and
-`States.Array`). Retry and Catch are not simulated. Because every Lambda
+Choice on `IsPresent`, JSONPath `Parameters`/`ItemSelector`/`ResultSelector`/`ResultPath`,
+`$$.Execution.StartTime`, and the intrinsics `States.Array`, `States.StringSplit` and
+`States.ArrayGetItem`, nested). Retry and Catch are not simulated. Because every Lambda
 payload goes through the handler, the ASL can only use event shapes the
 handler accepts.
 """
@@ -12,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pyarrow.parquet as pq
@@ -35,21 +37,74 @@ def resolve(path: str, data, context: dict):
     return values if many else values[0]
 
 
+INTRINSICS = {
+    "States.Array": lambda *values: list(values),
+    "States.StringSplit": lambda text, delimiters: [s for s in re.split(f"[{re.escape(delimiters)}]", text) if s],
+    "States.ArrayGetItem": lambda array, index: array[index],
+}
+
+
+def arguments(text: str) -> list[str]:
+    """Split intrinsic arguments on top-level commas (not inside quotes or nested calls)."""
+    args, depth, quoted, start = [], 0, False, 0
+    for i, char in enumerate(text):
+        if char == "'":
+            quoted = not quoted
+        elif not quoted and char in "()":
+            depth += 1 if char == "(" else -1
+        elif not quoted and char == "," and depth == 0:
+            args.append(text[start:i])
+            start = i + 1
+    return [*args, text[start:]] if text.strip() else args
+
+
+def expression(text: str, data, context: dict):
+    """A `.$` value: a path, an intrinsic call (arguments evaluated first), a 'string' or a number."""
+    text = text.strip()
+    call = re.fullmatch(r"(States\.\w+)\((.*)\)", text, re.DOTALL)
+    if call:
+        name, args = call.groups()
+        assert name in INTRINSICS, f"intrinsic {name} is not simulated"
+        return INTRINSICS[name](*(expression(a, data, context) for a in arguments(args)))
+    if text.startswith("'"):
+        return text[1:-1]
+    if text.startswith("$"):
+        return resolve(text, data, context)
+    return json.loads(text)
+
+
 def evaluate(template, data, context: dict):
-    """Apply a Parameters-style template: keys ending in `.$` take a path or `States.Array(...)` of paths."""
+    """Apply a Parameters-style template: keys ending in `.$` take a path or an intrinsic."""
     if not isinstance(template, dict):
         return template
     out = {}
     for key, value in template.items():
         if key.endswith(".$"):
-            array = re.fullmatch(r"States\.Array\((.*)\)", value)
-            if array:
-                out[key[:-2]] = [resolve(p.strip(), data, context) for p in array.group(1).split(",")]
-            else:
-                out[key[:-2]] = resolve(value, data, context)
+            out[key[:-2]] = expression(value, data, context)
         else:
             out[key] = evaluate(value, data, context)
     return out
+
+
+def execution_context(start_time: str | None = None) -> dict:
+    """The `$$` context object of an execution started at `start_time` (now, by default)."""
+    return {"Execution": {"StartTime": start_time or f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%S.%f}"[:-3] + "Z"}}
+
+
+def is_present(path: str, data) -> bool:
+    try:
+        resolve(path, data, {})
+    except (KeyError, TypeError):
+        return False
+    return True
+
+
+def choose(state: dict, data) -> str:
+    for rule in state["Choices"]:
+        assert set(rule) == {"Variable", "IsPresent", "Next"}, f"choice rule {rule} is not simulated"
+        if is_present(rule["Variable"], data) == rule["IsPresent"]:
+            return rule["Next"]
+    return state["Default"]
 
 
 def with_result(data, result, result_path: str | None):
@@ -60,7 +115,7 @@ def with_result(data, result, result_path: str | None):
 
 
 def run_states(machine: dict, data, invoke, context: dict | None = None):
-    context = context or {}
+    context = context or execution_context()
     name = machine["StartAt"]
     while True:
         state = machine["States"][name]
@@ -77,12 +132,15 @@ def run_states(machine: dict, data, invoke, context: dict | None = None):
             items = resolve(state["ItemsPath"], data, context)
             results = []
             for index, item in enumerate(items):
-                item_context = {"Map": {"Item": {"Index": index, "Value": item}}}
+                item_context = context | {"Map": {"Item": {"Index": index, "Value": item}}}
                 item_input = evaluate(state["ItemSelector"], data, item_context) if "ItemSelector" in state else item
                 results.append(run_states(state["ItemProcessor"], item_input, invoke, item_context))
             data = with_result(data, results, state.get("ResultPath"))
         elif kind == "Pass":
             data = evaluate(state["Parameters"], data, context) if "Parameters" in state else data
+        elif kind == "Choice":
+            name = choose(state, data)
+            continue
         elif kind == "Succeed":
             return data
         else:
@@ -123,6 +181,29 @@ def test_example_asl_is_valid_json_with_plan_map_finalize():
     states = machine["States"]
     assert [states[n]["Type"] for n in ("Plan", "Pages", "Finalize")] == ["Task", "Map", "Task"]
     assert states["Pages"]["MaxConcurrency"] > 0
+
+
+def partitions(bucket: Path) -> set[str]:
+    return {f.parent.relative_to(bucket / "core_banking" / "transactions").as_posix() for f in files(bucket)}
+
+
+def test_example_asl_passes_the_partition_date_to_plan_and_every_page(bucket, lambda_invoke):
+    machine = json.loads(ASL.read_text())
+    execution_input = {
+        "source_id": "core_banking_snapshot", "table": "transactions", "page_size": 3, "partition_date": "2026-11-02"
+    }
+    run_states(machine, execution_input, lambda_invoke, execution_context())
+    dated = [e["mode"] for e in lambda_invoke.events if e.get("partition_date") == "2026-11-02"]
+    assert dated == ["plan", "full", "full", "full"]
+    assert partitions(bucket) == {"year=2026/month=11/day=02/mode=full"}
+
+
+def test_example_asl_without_a_partition_date_dates_the_run_by_the_execution_start(bucket, lambda_invoke):
+    machine = json.loads(ASL.read_text())
+    execution_input = {"source_id": "core_banking_snapshot", "table": "transactions", "page_size": 3}
+    run_states(machine, execution_input, lambda_invoke, execution_context("2026-11-03T23:59:59.123Z"))
+    assert {e.get("partition_date") for e in lambda_invoke.events if e["mode"] != "finalize"} == {"2026-11-03"}
+    assert partitions(bucket) == {"year=2026/month=11/day=03/mode=full"}
 
 
 def test_example_asl_snapshots_a_table_through_the_handler(bucket, lambda_invoke):
