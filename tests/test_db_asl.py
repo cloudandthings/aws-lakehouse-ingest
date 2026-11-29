@@ -166,6 +166,10 @@ def lambda_invoke(tmp_path: Path, bucket: Path, pipelines_dir: str, monkeypatch)
         "connection": {"dialect": "sqlite", "path": str(db.path)},
         "tables": [{"name": "transactions", "table": "Transactions", "primary_key": ["TransactionId"]}],
     }))
+    backfill = json.loads((config_dir / "core_banking_snapshot.json").read_text())
+    backfill["pipeline_name"] = "core_banking_backfill"
+    backfill["tables"][0]["cursor"] = {"column": "TransactionId", "type": "integer", "initial_value": 1}
+    (config_dir / "core_banking_backfill.json").write_text(json.dumps(backfill))
     events = []
 
     def invoke(event: dict) -> dict:
@@ -219,3 +223,33 @@ def test_example_asl_snapshots_a_table_through_the_handler(bucket, lambda_invoke
     manifest = json.loads(manifest_file.read_text())
     assert sorted(manifest["load_ids"]) == sorted({f.name.rsplit(".", 2)[0] for f in files(bucket)})
     assert output["manifest"].endswith(f"/_manifests/transactions/{manifest_file.name}")
+
+
+BACKFILL_ASL = Path(__file__).resolve().parents[1] / "examples" / "db_backfill.asl.json"
+
+
+def test_backfill_asl_is_plan_then_map_over_windows():
+    states = json.loads(BACKFILL_ASL.read_text())["States"]
+    assert [states[n]["Type"] for n in ("Plan", "Windows")] == ["Task", "Map"]
+    assert states["Windows"]["MaxConcurrency"] > 0
+
+
+def test_backfill_asl_lands_every_window_once_under_the_run_date(bucket, lambda_invoke):
+    machine = json.loads(BACKFILL_ASL.read_text())
+    execution_input = {"source_id": "core_banking_backfill", "table": "transactions", "windows": 3,
+                       "partition_date": "2026-11-02"}
+    run_states(machine, execution_input, lambda_invoke, execution_context())
+
+    assert [e["mode"] for e in lambda_invoke.events] == ["plan", "backfill", "backfill", "backfill"]
+    assert {e["partition_date"] for e in lambda_invoke.events} == {"2026-11-02"}
+    landed = [r for f in files(bucket) for r in pq.read_table(f).to_pylist()]
+    assert ids(landed) == [1, 2, 3, 4, 5, 6, 7]
+    assert partitions(bucket) == {"year=2026/month=11/day=02/mode=backfill"}
+
+
+def test_backfill_asl_without_a_partition_date_dates_the_run_by_the_execution_start(bucket, lambda_invoke):
+    machine = json.loads(BACKFILL_ASL.read_text())
+    execution_input = {"source_id": "core_banking_backfill", "table": "transactions", "windows": 2}
+    run_states(machine, execution_input, lambda_invoke, execution_context("2026-11-03T23:59:59.123Z"))
+    assert {e["partition_date"] for e in lambda_invoke.events} == {"2026-11-03"}
+    assert partitions(bucket) == {"year=2026/month=11/day=03/mode=backfill"}
