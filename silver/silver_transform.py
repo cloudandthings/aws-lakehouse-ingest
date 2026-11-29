@@ -61,7 +61,7 @@ def _exists(spark: SparkSession, path: str) -> bool:
 
 def bronze_paths(dataset_root: str, table: str, mode: str, dates: Iterable[date]) -> list[str]:
     root = dataset_root.rstrip("/")
-    return [f"{root}/{table}/mode={mode}/year={d:%Y}/month={d:%m}/day={d:%d}" for d in dates]
+    return [f"{root}/{table}/year={d:%Y}/month={d:%m}/day={d:%d}/mode={mode}" for d in dates]
 
 
 def completed_load_ids(spark: SparkSession, dataset_root: str) -> DataFrame:
