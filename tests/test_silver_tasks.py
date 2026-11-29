@@ -41,6 +41,9 @@ def test_package_zip_is_importable(tmp_path):
     assert "silver_glue/job.py" in names and "bronze_common/__init__.py" in names
     assert not any("__pycache__" in n for n in names)
     assert (out / "silver_job.py").exists()
+    maint = (out / "maintenance_job.py").read_text()
+    assert "from silver_glue.maintenance import main" in maint
+    assert "silver_glue/maintenance.py" in names
     cmd = [sys.executable, "-I", "-c", "import silver_glue"]
     ok = subprocess.run(cmd, env={"PYTHONPATH": str(z)}, capture_output=True, text=True)
     assert ok.returncode == 0, ok.stderr

@@ -23,7 +23,7 @@ docs/
   README.md               this guide
   bronze-contract.md      what bronze looks like; what silver can rely on (both packages)
   deployment.md           running on Lambda (both packages)
-  silver/                 config-driven silver on Glue: configuration.md, scd2.md, design.md
+  silver/                 config-driven silver on Glue: configuration.md, scd2.md, maintenance.md, design.md
   orchestration/          Airflow, run dates, Step Functions, lake platform (design, not built yet)
   testing.md              tests, config schemas, the db integration harness
   open-items.md           what has not been validated yet
@@ -69,6 +69,7 @@ docs/
 
 | Document | Contents |
 |---|---|
+| [silver/maintenance.md](silver/maintenance.md) | The `iceberg_maintenance` Glue job: arguments, per-table steps, retention overrides |
 | [silver/design.md](silver/design.md) | Shared config-driven Glue job and custom jobs, config keys, SCD2 (`_valid_from`/`_valid_to`, tombstones, late arrivals), Iceberg layout, quarantine, maintenance job, spike SP1 |
 | [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, `CONFIG_JSON`, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lake_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
 

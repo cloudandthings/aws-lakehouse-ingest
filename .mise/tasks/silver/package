@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build the Glue artifacts: silver_glue.zip (silver_glue + bronze_common) and silver_job.py (entry script)"
+#MISE description="Build the Glue artifacts: silver_glue.zip (silver_glue + bronze_common) and the entry scripts silver_job.py and maintenance_job.py"
 #USAGE flag "--out <dir>" default="build/silver" help="Build directory (relative to the project root unless absolute)"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
@@ -20,5 +20,13 @@ from silver_glue.job import main
 
 main(sys.argv[1:])
 PY
+cat > "$out/maintenance_job.py" <<'PY'
+import sys
+
+from silver_glue.maintenance import main
+
+main(sys.argv[1:])
+PY
 echo "$out/silver_glue.zip"
 echo "$out/silver_job.py"
+echo "$out/maintenance_job.py"
