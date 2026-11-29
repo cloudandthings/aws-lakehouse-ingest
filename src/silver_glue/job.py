@@ -26,7 +26,7 @@ from bronze_common.config import partition_date
 
 from .config import MODES, ConfigError, SilverConfig
 from .readers import read_api
-from .scd2 import write_scd2
+from .scd2 import current_view, write_scd2
 from .write import write
 
 CATALOG = "glue_catalog"
@@ -90,8 +90,11 @@ def main(argv: Sequence[str] | None = None) -> dict:
     summary["rejects"] = batch.rejects.count()
     if summary["rejects"]:
         log.warning("%s: %d rows cannot reach silver (bronze error, bad payload, null key)", name, summary["rejects"])
-    writer = write_scd2 if cfg.write_mode == "scd2" else write
-    summary["rows"] = writer(spark, cfg, batch.rows, name)
+    if cfg.write_mode == "scd2":
+        summary["rows"] = write_scd2(spark, cfg, batch.rows, name)
+        summary["current_view"] = current_view(spark, name)
+    else:
+        summary["rows"] = write(spark, cfg, batch.rows, name)
     log.info("silver done %s", summary)
     return summary
 

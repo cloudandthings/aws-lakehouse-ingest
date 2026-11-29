@@ -57,6 +57,7 @@ def test_updates_close_the_previous_version_and_open_a_current_one(lake):
     assert len({r["_row_hash"] for r in df.collect() if r["id"] == "EV-1"}) == 3
     assert all(r["_bronze_load_id"] for r in df.collect())
     assert "_landed_at" not in df.columns
+    assert summary["current_view"] is None  # the Hadoop catalog, like Iceberg's GlueCatalog, has no views
 
 
 def test_relanded_identical_records_open_no_version_and_rerun_is_a_no_op(lake):
@@ -107,3 +108,43 @@ def test_late_records_are_inserted_into_history_and_neighbours_valid_to_fixed(la
     lake.silver(cfg, mode="backfill")
     lake.silver(cfg)
     assert lake.snapshots() == snapshots
+
+
+@pytest.fixture
+def view_lake(request, spark, bucket, api, tmp_path, tmp_path_factory, monkeypatch):
+    """A Lake whose `glue_catalog` supports views: Iceberg's in-memory catalog in a second session.
+
+    job.session() takes the session from SparkSession.builder.getOrCreate(), which returns
+    `_instantiatedSession`; pointing it at the second session for this test makes the job use it.
+    """
+    from pyspark.sql import SparkSession
+
+    from silver_glue.job import CATALOG, DATABASE
+
+    warehouse = tmp_path_factory.mktemp("view_warehouse")
+    views = spark.newSession()
+    views.conf.set(f"spark.sql.catalog.{CATALOG}", "org.apache.iceberg.spark.SparkCatalog")
+    views.conf.unset(f"spark.sql.catalog.{CATALOG}.type")  # the session fixture's `hadoop`
+    views.conf.set(f"spark.sql.catalog.{CATALOG}.catalog-impl", "org.apache.iceberg.inmemory.InMemoryCatalog")
+    views.conf.set(f"spark.sql.catalog.{CATALOG}.warehouse", warehouse.as_uri())
+    views.sql(f"CREATE NAMESPACE IF NOT EXISTS {CATALOG}.{DATABASE}")
+    monkeypatch.setattr(SparkSession, "_instantiatedSession", views)
+    source_id = "scd2_" + request.node.name.removeprefix("test_")[:20].lower().rstrip("_")
+    return Lake(views, bucket, warehouse, api, tmp_path, monkeypatch, source_id)
+
+
+def test_current_view_returns_exactly_one_row_per_live_key(view_lake):
+    lake = view_lake
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), rec(3, "2026-11-20T08:00:00Z"))
+    lake.land(rec(1, "2026-11-20T09:00:00Z", amount='"20.00"'), rec(3, "2026-11-20T09:30:00Z", amount='"7.00"'))
+
+    summary = lake.silver(scd2_config(lake.source_id))
+
+    assert summary["current_view"] == f"{lake.name}_current"
+    assert len(versions(lake)) == 5
+    assert versions(lake, f"{lake.name}_current") == [
+        ("EV-1", "20.00", "2026-11-20T09:00Z", None, False),
+        ("EV-2", "10.00", "2026-11-20T08:00Z", None, False),
+        ("EV-3", "7.00", "2026-11-20T09:30Z", None, False),
+    ]
+    lake.silver(scd2_config(lake.source_id))  # an existing view is kept
