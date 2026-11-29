@@ -20,6 +20,7 @@ of that package. A source is a config document in S3 plus a function.
 
 | Variable | Meaning |
 |---|---|
+| `CONFIG_JSON` | The source config as inline JSON. Read first: it wins over the event's `config` and over `CONFIG_URI`, and `source_id` is then optional. Invalid JSON fails with `ConfigError` naming the variable. |
 | `CONFIG_URI` | Where `source_id` configs live (fsspec URL, e.g. `s3://config-bucket/sources`); config is read from `${CONFIG_URI}/${source_id}.json`. Required with `source_id`. |
 | `SAFETY_MARGIN_S` | Seconds kept free before the Lambda timeout. Default 120; the budget is never under 60 s. |
 | `LOG_LEVEL` | Default `INFO`. |
