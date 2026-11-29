@@ -20,6 +20,16 @@ variable "architecture" {
   default     = "arm64"
 }
 
+variable "glue_artifacts_dir" {
+  description = "`mise run silver:package` output (default build/silver in the repo root): silver_glue.zip and the job scripts."
+  type        = string
+}
+
+variable "dag_bucket" {
+  description = "Bucket your Airflow DAG sync reads; the YAML lands at dags/<source_id>.yaml."
+  type        = string
+}
+
 variable "alarm_email" {
   description = "Subscribe this address to the alarm topic (confirm the email AWS sends). Null: topic without subscribers."
   type        = string

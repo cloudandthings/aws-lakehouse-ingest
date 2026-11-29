@@ -98,7 +98,7 @@ variable "kms_key_arns" {
 }
 
 variable "schedules" {
-  description = "EventBridge Scheduler schedules: { name = { expression, event (JSON string; default {\"source_id\": ...}), loop, timezone, enabled } }. loop=true needs every resource sorted_ascending (split loading)."
+  description = "EventBridge Scheduler schedules: { name = { expression, event (JSON string; default {\"source_id\": ...}), loop, timezone, enabled } }. loop=true needs every resource the event runs (its tables, else all) sorted_ascending (split loading)."
   type = map(object({
     expression = string
     event      = optional(string)
@@ -109,10 +109,14 @@ variable "schedules" {
   default = {}
 
   validation {
-    condition = !anytrue([for s in values(var.schedules) : s.loop]) || alltrue([
-      for r in try(var.config.resources, []) : try(r.incremental.sorted_ascending, false)
+    # Split loading applies when every resource of the run is sorted: the event's tables, else all.
+    condition = alltrue([
+      for s in values(var.schedules) : !s.loop || alltrue([
+        for r in try(var.config.resources, []) : try(r.incremental.sorted_ascending, false)
+        if try(contains(jsondecode(s.event).tables, r.name), true)
+      ])
     ])
-    error_message = "loop=true needs every resource to be incremental with sorted_ascending=true: split loading is off otherwise, and one run must finish inside the timeout."
+    error_message = "loop=true needs every resource the event runs (its tables, else all) to be incremental with sorted_ascending=true: split loading is off otherwise, and one run must finish inside the timeout."
   }
 }
 

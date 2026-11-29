@@ -1,0 +1,10 @@
+{
+  "source_id": "core_banking",
+  "table": "branches",
+  "kind": "db",
+  "columns": [
+    {"name": "branch_code", "source": "BranchCode"},
+    {"name": "branch_name", "source": "BranchName"}
+  ],
+  "key": ["branch_code"]
+}

@@ -11,7 +11,7 @@ terraform {
   # Keep state remote and locked in real use, e.g.:
   # backend "s3" {
   #   bucket       = "my-terraform-state"
-  #   key          = "bronze/api_bronze.tfstate"
+  #   key          = "lake/api_pipeline.tfstate"
   #   region       = "eu-west-1"
   #   use_lockfile = true
   # }

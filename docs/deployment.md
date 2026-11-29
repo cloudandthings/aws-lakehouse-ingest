@@ -77,10 +77,15 @@ real table has **not** been measured yet.
 
 ## Orchestration
 
-- **Who triggers runs:** each source module has `orchestrator = "aws"` (default: its
-  schedules become EventBridge Scheduler schedules) or `"airflow"` (no schedules are
-  created, so two orchestrators never both run a source; the state machines still exist
-  for Airflow to start).
+- **Who triggers runs:** each pipeline (and source) module has `orchestrator`:
+  `"airflow"` (the pipeline modules' default: generated DAGs run ingestion and silver; no
+  EventBridge schedules are created, so two orchestrators never both run a source; the state
+  machines still exist for Airflow to start) or `"aws"` (the source modules' default: the
+  schedules become EventBridge Scheduler schedules, ingestion only).
+- **Airflow:** `api_pipeline` / `db_pipeline` render one dag-factory DAG per schedule group
+  (`ingest_needed` → ingest → one Glue task per silver table) plus `<source_id>__manual`,
+  and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-api_pipeline-and-db_pipeline)).
+  Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
 - **Steady state:** schedule `{"source_id": ...}`. With split loading, a Step Function
   loops while `is_empty` is false. It fixes the run date once (the event's
   `partition_date`, else the UTC date the execution started) and passes it to every
@@ -88,8 +93,8 @@ real table has **not** been measured yet.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
   the same function execute one at a time. To run windows in parallel, or to run a db
   paged snapshot, deploy a second function with a copy of the config whose
-  `pipeline_name` differs (e.g. `vendor_orders_backfill`, `core_banking_snapshot`) and
-  no reserved concurrency. Backfills never write the cursor, but they still write dlt
+  `pipeline_name` differs and no reserved concurrency (`db_pipeline` does this for you:
+  `<pipeline_name>_parallel`). Backfills never write the cursor, but they still write dlt
   state rows, so they must never share a pipeline name with a concurrently running
   incremental.
 - **db paged snapshots** run `plan`, a `Map` over the pages, then `finalize`:
@@ -100,8 +105,9 @@ real table has **not** been measured yet.
   Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
   the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
   `mode=backfill` partition before re-running a failed execution. Enable it with
-  `backfill_state_machine = true` on `db_bronze_source` (own `pipeline_name`, no reserved
-  concurrency).
+  `backfill_state_machine = true` on `db_pipeline` (or on a `db_bronze_source` with its own
+  `pipeline_name` and no reserved concurrency). After it finishes, trigger the manual DAG
+  with `mode` `backfill` and that `run_date` to run silver.
 - **Every invocation is a cold start** by design: the local working directory is dropped
   and state is restored from S3 each time. A warm container behaves exactly like a cold
   one.
@@ -119,11 +125,13 @@ real table has **not** been measured yet.
 
 ## Terraform
 
-`terraform/modules/api_bronze_source` and `terraform/modules/db_bronze_source` encode
+`terraform/modules/api_pipeline` and `terraform/modules/db_pipeline` author a whole
+pipeline: the source, each table's silver config and the Airflow DAGs. They are built from
+`terraform/modules/api_bronze_source` and `terraform/modules/db_bronze_source`, which encode
 this section (function with the config in `CONFIG_JSON`, IAM derived from the config,
 schedules, the split-loading loop, alarms; for db also the VPC security group and the
-paged-snapshot state machine), and
-`terraform/examples/` deploys the sample sources. `terraform/modules/lake_platform` holds
+paged-snapshot and windowed-backfill state machines), and
+`terraform/examples/` deploys the sample pipelines. `terraform/modules/lake_platform` holds
 what they share ([Lake platform](#lake-platform)). See
 [terraform/README.md](../terraform/README.md).
 
@@ -232,6 +240,12 @@ must trust `states.amazonaws.com` and allow `lambda:InvokeFunction` on the funct
 and `<arn>:*`. With `orchestrator = "aws"` the module still creates the EventBridge
 Scheduler role for the schedules.
 
+The **Airflow role** lives outside this repo. Each pipeline module outputs the policy it
+needs, `airflow_policy_json` ([terraform/README.md](../terraform/README.md#the-airflow-role)):
+`lambda:InvokeFunction` on the function, `states:StartExecution` on the state machines and
+`states:DescribeExecution` on their executions, and `glue:StartJobRun`, `GetJobRun`,
+`GetJobRuns`, `GetJob`, `BatchStopJobRun` on the silver jobs.
+
 ## Operations
 
 - **Re-run a period:** run a `backfill` window. It is append-only, and silver dedups.
@@ -239,8 +253,9 @@ Scheduler role for the schedules.
   starts from `initial_value`. Do not delete `_dlt_loads/` objects: silver uses them to
   decide which data files are complete. Never delete bronze data prefixes to do this
   either: dlt also wipes local state when its dataset disappears.
-- **Adding a source:** a source module block with the config (it becomes `CONFIG_JSON`),
-  the image and its schedules. For a database, run `{"mode": "validate"}` first.
+- **Adding a source:** a pipeline module block (`api_pipeline` / `db_pipeline`) with the
+  config (it becomes `CONFIG_JSON`), the image, a silver config per table and its schedule
+  groups; then create its Airflow pool (1 slot) and attach its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
 - **Upgrading dlt** (pinned at 1.32.0 on purpose): the api envelope relies on
   RESTClient internals (the response hook replacing the default `raise_for_status`,
   and every paginator parsing through `response.json()`), and both packages rely on
