@@ -165,7 +165,8 @@ def _files(lake):
 
 def test_scd1_newer_cursor_wins_across_runs(lake):
     cfg = silver_config(lake.source_id)
-    lake.land(rec(1, "2026-11-21T10:00:00Z", amount='"20.00"'), rec(2, "2026-11-21T10:00:00Z"), partition_date="2026-11-21")
+    day = "2026-11-21"
+    lake.land(rec(1, "2026-11-21T10:00:00Z", amount='"20.00"'), rec(2, "2026-11-21T10:00:00Z"), partition_date=day)
     lake.silver(cfg, partition_date="2026-11-21")
     # a later backfill re-lands an older EV-1 and a newer EV-2
     window = {"window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-30T00:00:00Z"}
@@ -191,7 +192,8 @@ def test_append_keeps_every_version_once_and_rerun_changes_nothing(lake):
     lake.silver(cfg)
     # backfill overlap: re-lands EV-1@08:00 (already in silver) and brings an older EV-1@07:00
     window = {"window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-30T00:00:00Z"}
-    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(1, "2026-11-20T07:00:00Z", amount='"5.00"'), mode="backfill", **window)
+    older = rec(1, "2026-11-20T07:00:00Z", amount='"5.00"')
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), older, mode="backfill", **window)
     lake.silver(cfg, mode="backfill")
 
     df = lake.spark.table(lake.name)
