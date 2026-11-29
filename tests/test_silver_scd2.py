@@ -79,3 +79,31 @@ def test_relanded_identical_records_open_no_version_and_rerun_is_a_no_op(lake):
     lake.silver(cfg)  # the same {table, partition_date, mode} again
     lake.silver(cfg, mode="backfill")
     assert lake.snapshots() == snapshots
+
+
+def test_late_records_are_inserted_into_history_and_neighbours_valid_to_fixed(lake):
+    cfg = scd2_config(lake.source_id, hash_exclude=["updated_at"])
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), rec(1, "2026-11-20T10:00:00Z", amount='"30.00"'))
+    lake.silver(cfg)
+    assert [v[0] for v in versions(lake)] == ["EV-1", "EV-1", "EV-2"]
+
+    # a backfill brings EV-1 between and before its versions, and EV-2 earlier with the same values
+    lake.land(
+        rec(1, "2026-11-20T09:00:00Z", amount='"20.00"'),
+        rec(1, "2026-11-20T07:00:00Z", amount='"5.00"'),
+        rec(2, "2026-11-20T07:30:00Z"),
+        **BACKFILL,
+    )
+    lake.silver(cfg, mode="backfill")
+
+    assert versions(lake) == [
+        ("EV-1", "5.00", "2026-11-20T07:00Z", "2026-11-20T08:00Z", False),
+        ("EV-1", "10.00", "2026-11-20T08:00Z", "2026-11-20T09:00Z", False),
+        ("EV-1", "20.00", "2026-11-20T09:00Z", "2026-11-20T10:00Z", False),
+        ("EV-1", "30.00", "2026-11-20T10:00Z", None, False),
+        ("EV-2", "10.00", "2026-11-20T07:30Z", None, False),  # the same state since 07:30: one version
+    ]
+    snapshots = lake.snapshots()
+    lake.silver(cfg, mode="backfill")
+    lake.silver(cfg)
+    assert lake.snapshots() == snapshots
