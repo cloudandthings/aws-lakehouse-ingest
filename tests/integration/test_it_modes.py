@@ -100,17 +100,17 @@ def test_tables_subset_runs_only_the_named_tables(source, run, tx, branches):
     assert source.files("branches") == []
 
 
-def test_backfill_timestamp_window_lands_the_window_dated_by_window_start(source, run, tx):
+def test_backfill_timestamp_window_lands_the_window_dated_by_the_run_date(source, run, tx):
     source.transactions(
         (1, "2026-02-28 23:59:59", "JHB", 100),
         (2, "2026-03-01 00:00:00", "CPT", 200),  # the start is inclusive
         (3, "2026-03-31 23:59:59", "DBN", 300),
         (4, "2026-04-01 00:00:00", "PTA", 400),  # the end is exclusive
     )
-    result = run({"source_id": "core", "mode": "backfill", **WINDOW}, tx)
+    result = run({"source_id": "core", "mode": "backfill", **WINDOW, "partition_date": "2026-05-10"}, tx)
     assert result["mode"] == "backfill"
     assert ids(source) == [2, 3]
-    assert source.partitions("transactions") == {"mode=backfill/year=2026/month=03/day=01"}
+    assert source.partitions("transactions") == {"year=2026/month=05/day=10/mode=backfill"}  # the run date
 
 
 def test_backfill_integer_window_lands_the_window(source, run, tx):

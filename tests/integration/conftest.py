@@ -431,7 +431,7 @@ class SourceDB:
 
 def today_partition(mode: str) -> str:
     today = datetime.now(UTC)
-    return f"mode={mode}/year={today:%Y}/month={today:%m}/day={today:%d}"
+    return f"year={today:%Y}/month={today:%m}/day={today:%d}/mode={mode}"
 
 
 @contextmanager
