@@ -1,0 +1,242 @@
+# Offline: mocked AWS provider, plan only. The sample source: transactions incremental (drain
+# loop), branches (a snapshot table) daily full, and transactions as a weekly paged snapshot.
+
+mock_provider "aws" {
+  override_during = plan
+
+  mock_data "aws_region" {
+    defaults = { region = "eu-west-1" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/created" }
+  }
+  mock_resource "aws_sfn_state_machine" {
+    defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:sm" }
+  }
+}
+
+override_resource {
+  target          = module.source.module.function.aws_lambda_function.this
+  override_during = plan
+  values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking" }
+}
+
+override_resource {
+  target          = module.source.module.function.aws_sfn_state_machine.loop[0]
+  override_during = plan
+  values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:db-bronze-core-banking-loop" }
+}
+
+override_resource {
+  target          = module.parallel[0].module.function.aws_lambda_function.this
+  override_during = plan
+  values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-parallel" }
+}
+
+override_resource {
+  target          = module.parallel[0].aws_sfn_state_machine.snapshot[0]
+  override_during = plan
+  values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:db-bronze-core-banking-parallel-snapshot" }
+}
+
+variables {
+  source_id      = "core_banking"
+  config         = jsondecode(file("../../../examples/core_banking.json"))
+  image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
+  vpc_id         = "vpc-1"
+  subnet_ids     = ["subnet-1"]
+  db_cidr_blocks = ["10.0.0.10/32"]
+
+  lake = {
+    bucket                      = "lake"
+    bronze_root                 = "s3://lake/bronze"
+    warehouse                   = "s3://lake/silver"
+    artifacts_root              = "s3://lake/artifacts"
+    silver_job_name             = "acme-silver"
+    glue_role_arn               = "arn:aws:iam::123456789012:role/acme-silver-glue"
+    silver_glue_zip             = "s3://lake/artifacts/glue/silver_glue.zip"
+    spark_conf                  = "spark.sql.extensions=x"
+    glue_security_configuration = null
+  }
+
+  silver = {
+    transactions = { config = jsondecode(file("../../../examples/silver_core_banking_transactions.json")) }
+    branches     = { config = jsondecode(file("../../../examples/silver_core_banking_branches.json")) }
+  }
+
+  schedules = {
+    incremental   = { mode = "incremental", tables = ["transactions"], schedule = "*/30 * * * *", loop = true }
+    branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *", timezone = "Africa/Johannesburg" }
+    weekly_full   = { mode = "full", tables = ["transactions"], schedule = "0 4 * * 0", page_size = 500000 }
+  }
+}
+
+run "dags" {
+  command = plan
+
+  assert {
+    condition     = jsonencode(output.dag_ids) == jsonencode(["core_banking__branches_full", "core_banking__incremental", "core_banking__manual", "core_banking__weekly_full"])
+    error_message = "One DAG per group plus the manual DAG."
+  }
+
+  assert {
+    condition     = jsondecode(yamldecode(output.dag_yaml).core_banking__incremental.tasks[1].state_machine_input).event.tables == ["transactions"]
+    error_message = "The incremental group drains the loop with its own tables."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).core_banking__branches_full.timezone == "Africa/Johannesburg"
+      && jsondecode(yamldecode(output.dag_yaml).core_banking__branches_full.tasks[1].payload).tables == ["branches"]
+      && yamldecode(output.dag_yaml).core_banking__branches_full.tasks[1].function_name == output.function_arn
+    )
+    error_message = "The snapshot table's daily full invokes the function with tables = [branches], in its timezone."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).core_banking__weekly_full.tasks[1].state_machine_arn == output.snapshot_state_machine_arn
+      && jsondecode(yamldecode(output.dag_yaml).core_banking__weekly_full.tasks[1].state_machine_input) == {
+        source_id      = "core_banking"
+        table          = "transactions"
+        page_size      = 500000
+        partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+      }
+    )
+    error_message = "A group with page_size runs the paged-snapshot state machine with the run date."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__weekly_full.tasks[2].script_args["--mode"] == "full"
+    error_message = "Silver reads the full folder after a paged snapshot."
+  }
+
+  assert {
+    condition     = jsondecode(output.silver_configs.transactions).kind == "db"
+    error_message = "db pipelines render kind = db."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__weekly_full.tasks[2].run_job_kwargs == { WorkerType = "G.2X", NumberOfWorkers = 4, Timeout = 120 }
+    error_message = "The config's glue sizing goes into run_job_kwargs."
+  }
+}
+
+run "parallel_function" {
+  command = plan
+
+  assert {
+    condition     = jsondecode(output.parallel_config_json).pipeline_name == "core_banking_parallel" && jsondecode(output.parallel_config_json).dataset_name == "core_banking"
+    error_message = "Paged snapshots run on their own function with their own pipeline_name, same dataset."
+  }
+
+  assert {
+    condition     = jsondecode(output.config_json).bucket_url == "s3://lake/bronze" && jsondecode(output.config_json).pipeline_name == "core_banking"
+    error_message = "The main function lands under the lake's bronze root."
+  }
+
+  assert {
+    condition = toset(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource])) == toset([
+      output.function_arn,
+      output.loop_state_machine_arn,
+      output.snapshot_state_machine_arn,
+      "arn:aws:states:eu-west-1:123456789012:execution:db-bronze-core-banking-loop:*",
+      "arn:aws:states:eu-west-1:123456789012:execution:db-bronze-core-banking-parallel-snapshot:*",
+      "arn:aws:glue:eu-west-1:123456789012:job/acme-silver",
+    ])
+    error_message = "The Airflow policy covers exactly the function, both state machines and the silver job; never the parallel function (only its state machine invokes it)."
+  }
+}
+
+run "manual_defaults_to_cursor_tables" {
+  command = plan
+
+  assert {
+    condition     = strcontains(yamldecode(output.dag_yaml).core_banking__manual.tasks[1].payload, "params.tables or ([\"transactions\"] if params.mode != \"full\" else none)")
+    error_message = "Manual incremental and backfill runs default to the cursor tables: a snapshot table cannot run them."
+  }
+}
+
+run "no_parallel_function_unless_needed" {
+  command = plan
+
+  variables {
+    schedules = {
+      incremental = { mode = "incremental", tables = ["transactions"], schedule = "*/30 * * * *", loop = true }
+    }
+  }
+
+  assert {
+    condition     = output.parallel_config_json == null && output.snapshot_state_machine_arn == null
+    error_message = "No paged snapshot, no windowed backfill: no second function."
+  }
+}
+
+run "windowed_backfill" {
+  command = plan
+
+  variables {
+    backfill_state_machine = true
+    schedules              = {}
+  }
+
+  assert {
+    condition     = output.backfill_state_machine_arn != null && output.parallel_config_json != null
+    error_message = "The windowed backfill runs on the parallel function."
+  }
+}
+
+# --- Validation ------------------------------------------------------------------------
+
+run "incremental_group_with_snapshot_table" {
+  command = plan
+  variables {
+    schedules = { incremental = { mode = "incremental", tables = ["branches"], schedule = "@hourly" } }
+  }
+  expect_failures = [var.schedules]
+}
+
+run "page_size_needs_one_full_table" {
+  command = plan
+  variables {
+    schedules = { weekly_full = { mode = "full", tables = ["transactions", "branches"], schedule = "@weekly", page_size = 1000 } }
+  }
+  expect_failures = [var.schedules]
+}
+
+run "table_name_with_double_underscore" {
+  command = plan
+  variables {
+    config = merge(jsondecode(file("../../../examples/core_banking.json")), {
+      tables = [merge(jsondecode(file("../../../examples/core_banking.json")).tables[1], { name = "bran__ches" })]
+    })
+    silver    = {}
+    schedules = {}
+  }
+  expect_failures = [var.config]
+}
+
+run "silver_kind_must_be_db" {
+  command = plan
+  variables {
+    silver = { branches = { config = merge(jsondecode(file("../../../examples/silver_core_banking_branches.json")), { kind = "api" }) } }
+  }
+  expect_failures = [var.silver]
+}
+
+run "source_id_with_double_underscore" {
+  command = plan
+  variables {
+    source_id = "core__banking"
+  }
+  expect_failures = [var.source_id]
+}
