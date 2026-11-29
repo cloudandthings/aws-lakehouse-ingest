@@ -47,3 +47,23 @@ run "create_all" {
     error_message = "Prefix roots are s3://<bucket>/<prefix>."
   }
 }
+
+run "bucket_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_bucket_name = "other"
+  }
+
+  expect_failures = [var.create_bucket]
+}
+
+run "bucket_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_bucket = false
+  }
+
+  expect_failures = [var.create_bucket]
+}

@@ -7,6 +7,11 @@ variable "create_bucket" {
   description = "Create the lake bucket <name_prefix>-lake. False: set existing_bucket_name."
   type        = bool
   default     = true
+
+  validation {
+    condition     = var.create_bucket != (var.existing_bucket_name != null)
+    error_message = "Set exactly one of create_bucket = true or existing_bucket_name."
+  }
 }
 
 variable "existing_bucket_name" {
