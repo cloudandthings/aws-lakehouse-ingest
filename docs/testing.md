@@ -49,7 +49,8 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
 
 - api: the per-file table in [api/design.md](api/design.md#9-what-the-tests-prove).
 - silver: `tests/test_silver_glue.py` (`scd1`, `append`, reader) and
-  `tests/test_silver_scd2.py` (`scd2` history, late records, re-runs, partitioning) run
+  `tests/test_silver_scd2.py` (`scd2` history, late records, re-runs, partitioning) and
+  `tests/test_silver_deletes.py` (tombstones on api and db snapshots, snapshot guard, `soft_delete`) run
   bronze written by the api handler through `silver_glue.job.main` into a local Iceberg
   Hadoop catalog and assert on table contents and snapshots. The `_current` view test runs
   in a second Spark session whose `glue_catalog` is Iceberg's in-memory catalog (the Hadoop
