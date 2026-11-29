@@ -13,8 +13,8 @@ There are three kinds of document:
   does the same for silver config keys.
 - **Design docs** (`api/design.md`, `db/design.md`, `db/engines.md`) explain why it is
   built this way, what else was considered, and the evidence. Read them before changing
-  behaviour. `silver/design.md` explains the built `silver_glue`; `orchestration/design.md` is a design **not built
-  yet**: Airflow orchestration and the lake platform.
+  behaviour. `silver/design.md` explains the built `silver_glue`; `orchestration/design.md` explains the built
+  Airflow orchestration, Step Functions and lake platform.
 - **Background** (`background/`) is the earlier feasibility study. It is kept for
   history and is not maintained.
 
@@ -45,6 +45,7 @@ docs/
 | Write or run a silver job | [bronze-contract.md](bronze-contract.md), then [silver/configuration.md](silver/configuration.md) and [silver/scd2.md](silver/scd2.md) |
 | Know what type a database column lands as | [db/types.md](db/types.md) |
 | Size a function's memory or timeout | [deployment.md](deployment.md#function-settings), [deployment.md](deployment.md#memory-sizing) |
+| Onboard a source end to end (bronze, silver, DAGs) | `api_pipeline` / `db_pipeline` in [../terraform/README.md](../terraform/README.md#pipelines-api_pipeline-and-db_pipeline), render with `mise run tf:configs`, then [orchestration/airflow.md](orchestration/airflow.md) |
 | Deploy with Terraform | [../terraform/README.md](../terraform/README.md), with [deployment.md](deployment.md) |
 | Deploy the Airflow scaffolding, re-run a date | [orchestration/airflow.md](orchestration/airflow.md) |
 | Run or add tests | [testing.md](testing.md) |
@@ -66,7 +67,7 @@ docs/
 | [testing.md](testing.md) | Test commands, config JSON Schemas, what the tests cover, the docker-compose integration harness |
 | [open-items.md](open-items.md) | Not yet validated: real S3 and Lambda, Glue, memory on real data, older database versions |
 
-**Silver design and orchestration (design)**
+**Silver and orchestration**
 
 | Document | Contents |
 |---|---|

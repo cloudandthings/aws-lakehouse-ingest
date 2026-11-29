@@ -35,7 +35,7 @@ The most used documents:
 | `src/db_bronze` (library + Lambda handler) | Tested end to end on SQLite on both backends; integration suite passed on Postgres, MySQL, SQL Server, Oracle and Db2 in docker-compose, in-process and through the image (exceptions in [open items](docs/open-items.md)) |
 | `docker/Dockerfile.api`, `docker/Dockerfile.db` | Built and smoke-tested through the Lambda Runtime Interface Emulator (`scripts/smoke_image.py`, `scripts/smoke_db_image.py`) |
 | `src/silver_glue`: api and db readers, `scd2` (history), `scd1` and `append` into Iceberg v2, Glue entry point | Tested locally with pyspark 4.1.1 and a local Iceberg 1.11.0 Hadoop catalog on bronze written by the `api_bronze` and `db_bronze` handlers. `derived`/`filter`, quarantine, schema evolution and deletes (tombstones, `soft_delete`, snapshot guard) are built ([docs/silver/configuration.md](docs/silver/configuration.md), [docs/silver/scd2.md](docs/silver/scd2.md)) |
-| `terraform/` | Planned against a mocked AWS provider only; never applied to a real account |
+| `terraform/` (lake platform, source and pipeline modules) and `airflow/` (DAG loader, `ingest_needed`) | Planned against a mocked AWS provider and loaded into a local Airflow `DagBag` only; never applied to a real account or run in Airflow ([open items](docs/open-items.md)) |
 | Kerberos database auth | **Placeholder**: parses, fails at run start ([docs/db/kerberos.md](docs/db/kerberos.md)) |
 | Real S3, real Lambda, Glue 6.0, Iceberg write, memory on real data | **Not yet validated**: see [open items](docs/open-items.md) |
 

@@ -1,10 +1,10 @@
 # Design: orchestration, run dates and the lake platform
 
-**Status:** designed, not built (27 November 2026). The build is tracked in
-`.scratch/silver-orchestration/` (gitignored). Until it lands, the operator docs
-([../bronze-contract.md](../bronze-contract.md), [../deployment.md](../deployment.md),
-[../../terraform/README.md](../../terraform/README.md)) describe the code as it is; each
-build ticket updates them in the same change as the code.
+**Status:** built, not yet applied to a real account or Airflow (spikes SP1 and SP2 are open:
+[../open-items.md](../open-items.md)). The operator docs ([airflow.md](airflow.md),
+[../bronze-contract.md](../bronze-contract.md), [../deployment.md](../deployment.md),
+[../../terraform/README.md](../../terraform/README.md)) describe what the code accepts; this
+document records why.
 
 The silver job itself is designed in [../silver/design.md](../silver/design.md).
 
