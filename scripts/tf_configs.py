@@ -28,6 +28,33 @@ SCAFFOLDING = ROOT / "airflow"
 NOT_DAGS = ("default", "task_groups")
 
 
+def check_outputs(outputs: dict[str, Any], dags_folder: Path) -> list[str]:
+    """Every problem in one example's rendered `configs`, `silver_configs` and `dags`, each prefixed by where it is."""
+    from api_bronze.config import SourceConfig as ApiConfig
+    from db_bronze.config import SourceConfig as DbConfig
+    from silver_glue.config import SilverConfig
+
+    errors = []
+    for name, text in (outputs.get("configs") or {}).items():
+        if text is not None:
+            errors += _check(f"configs.{name}", text, lambda d: (DbConfig if "connection" in d else ApiConfig).from_dict(d))
+    for source, tables in (outputs.get("silver_configs") or {}).items():
+        for table, text in (tables or {}).items():
+            errors += _check(f"silver_configs.{source}.{table}", text, SilverConfig.from_dict)
+    dag_yamls = {name: text for name, text in (outputs.get("dags") or {}).items() if text is not None}
+    if dag_yamls:
+        errors += load_dags(dag_yamls, dags_folder)[1]
+    return errors
+
+
+def _check(where: str, text: str, validate) -> list[str]:
+    try:
+        validate(json.loads(text))
+    except (ValueError, TypeError) as e:  # every ConfigError is a ValueError, as is a JSONDecodeError
+        return [f"{where}: {e}"]
+    return []
+
+
 def load_dags(dag_yamls: dict[str, str], dags_folder: Path) -> tuple[dict[str, Any], list[str]]:
     """Deploy the scaffolding and `{name: yaml}` as `<name>.yaml` into `dags_folder`, load it as Airflow does.
 

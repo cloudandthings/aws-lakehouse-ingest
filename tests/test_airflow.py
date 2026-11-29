@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -15,6 +16,9 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "airflow"))
 
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import tf_configs  # noqa: E402
 from lake_airflow import ingest_needed  # noqa: E402
 
 
@@ -72,20 +76,17 @@ demo__incremental:
 
 
 @pytest.fixture
-def tf_configs(tmp_path, monkeypatch):
+def with_airflow(tmp_path, monkeypatch):
     pytest.importorskip("airflow")
     pytest.importorskip("dagfactory")
     # Never read the developer's ~/airflow; the script does the same for itself.
     monkeypatch.setenv("AIRFLOW_HOME", str(tmp_path / "airflow_home"))
-    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
-    import tf_configs
-
     return tf_configs
 
 
 @pytest.mark.airflow
-def test_scaffolding_loads_a_pipeline_dag(tf_configs, tmp_path):
-    dags, errors = tf_configs.load_dags({"demo": DEMO_DAG}, tmp_path / "dags")
+def test_scaffolding_loads_a_pipeline_dag(with_airflow, tmp_path):
+    dags, errors = with_airflow.load_dags({"demo": DEMO_DAG}, tmp_path / "dags")
 
     assert errors == []
     assert set(dags) == {"demo__incremental"}
@@ -96,11 +97,53 @@ def test_scaffolding_loads_a_pipeline_dag(tf_configs, tmp_path):
 
 
 @pytest.mark.airflow
-def test_a_dag_dag_factory_cannot_build_is_an_error(tf_configs, tmp_path):
+def test_a_dag_dag_factory_cannot_build_is_an_error(with_airflow, tmp_path):
     """dag-factory logs a DAG it cannot build and carries on, so the DagBag alone has no import error."""
     broken = DEMO_DAG.replace("operators.empty.EmptyOperator", "operators.empty.NoSuchOperator")
 
-    dags, errors = tf_configs.load_dags({"demo": broken}, tmp_path / "dags")
+    dags, errors = with_airflow.load_dags({"demo": broken}, tmp_path / "dags")
 
     assert dags == {}
     assert len(errors) == 1 and "demo__incremental" in errors[0]
+
+
+# --- The examples' rendered configs ----------------------------------------------------------
+
+
+def example(name: str) -> str:
+    return (ROOT / "examples" / name).read_text()
+
+
+def outputs(**changes) -> dict:
+    """The example outputs as tf:configs reads them: strings of JSON, as Terraform renders them."""
+    out = {
+        "configs": {"vendor": example("vendor.json"), "core_banking": example("core_banking.json")},
+        "silver_configs": {
+            "vendor": {"orders_raw": example("silver_vendor_orders.json")},
+            "core_banking": {"transactions": example("silver_core_banking_transactions.json")},
+        },
+        "dags": {"vendor": None},  # orchestrator = "aws" renders no DAG
+    }
+    return out | changes
+
+
+def test_valid_example_configs_pass(tmp_path):
+    assert tf_configs.check_outputs(outputs(), tmp_path / "dags") == []
+
+
+def test_an_invalid_bronze_config_names_its_source(tmp_path):
+    bad = json.loads(example("core_banking.json")) | {"surprise": 1}
+    configs = {"vendor": example("vendor.json"), "core_banking": json.dumps(bad)}
+
+    [error] = tf_configs.check_outputs(outputs(configs=configs), tmp_path / "dags")
+
+    assert error.startswith("configs.core_banking: ") and "surprise" in error
+
+
+def test_an_invalid_silver_config_names_its_table(tmp_path):
+    bad = json.loads(example("silver_vendor_orders.json")) | {"key": []}
+    silver = {"vendor": {"orders_raw": json.dumps(bad)}}
+
+    [error] = tf_configs.check_outputs(outputs(silver_configs=silver), tmp_path / "dags")
+
+    assert error.startswith("silver_configs.vendor.orders_raw: ")
