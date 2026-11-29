@@ -1,0 +1,59 @@
+"""silver_glue `write_mode: scd2` end to end: api bronze -> `job.main(argv)` -> SCD2 Iceberg history.
+
+Needs pyspark 4.1.1, Java 17+ and the Iceberg runtime jar: `mise run test:spark`.
+"""
+
+from __future__ import annotations
+
+import pytest
+from test_silver_glue import Lake, rec, silver_config
+
+pytestmark = pytest.mark.spark
+BACKFILL = {"mode": "backfill", "window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-30T00:00:00Z"}
+
+
+def scd2_config(source_id: str, **overrides) -> dict:
+    cfg = silver_config(source_id, **overrides)
+    if "write_mode" not in overrides:
+        del cfg["write_mode"]  # scd2 is the default
+    return cfg
+
+
+@pytest.fixture
+def lake(request, spark, iceberg_warehouse, bucket, api, tmp_path, monkeypatch):
+    source_id = ("scd2_" + request.node.name.removeprefix("test_")[:35].lower()).rstrip("_")
+    return Lake(spark, bucket, iceberg_warehouse, api, tmp_path, monkeypatch, source_id)
+
+
+def versions(lake: Lake, table: str | None = None) -> list[tuple]:
+    """(id, amount, _valid_from, _valid_to, _is_deleted) in UTC, ordered by id then _valid_from."""
+    from pyspark.sql import functions as F
+
+    def utc(c):
+        return F.date_format(c, "yyyy-MM-dd'T'HH:mm'Z'")
+
+    df = lake.spark.table(table or lake.name)
+    rows = df.select(
+        "id", F.col("amount").cast("string"), utc("_valid_from"), utc("_valid_to"), "_is_deleted"
+    ).orderBy("id", "_valid_from")
+    return [tuple(r) for r in rows.collect()]
+
+
+def test_updates_close_the_previous_version_and_open_a_current_one(lake):
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"))
+    lake.land(rec(1, "2026-11-20T09:00:00Z", amount='"20.00"'))
+    lake.land(rec(1, "2026-11-20T10:00:00Z", amount='"30.00"'))
+
+    summary = lake.silver(scd2_config(lake.source_id))
+
+    assert versions(lake) == [
+        ("EV-1", "10.00", "2026-11-20T08:00Z", "2026-11-20T09:00Z", False),
+        ("EV-1", "20.00", "2026-11-20T09:00Z", "2026-11-20T10:00Z", False),
+        ("EV-1", "30.00", "2026-11-20T10:00Z", None, False),
+        ("EV-2", "10.00", "2026-11-20T08:00Z", None, False),
+    ]
+    assert summary["rows"] == 4
+    df = lake.spark.table(lake.name)
+    assert len({r["_row_hash"] for r in df.collect() if r["id"] == "EV-1"}) == 3
+    assert all(r["_bronze_load_id"] for r in df.collect())
+    assert "_landed_at" not in df.columns

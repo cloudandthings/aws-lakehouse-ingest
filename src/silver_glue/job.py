@@ -26,6 +26,7 @@ from bronze_common.config import partition_date
 
 from .config import MODES, ConfigError, SilverConfig
 from .readers import read_api
+from .scd2 import write_scd2
 from .write import write
 
 CATALOG = "glue_catalog"
@@ -77,7 +78,6 @@ def main(argv: Sequence[str] | None = None) -> dict:
     cfg: SilverConfig = args.config
     unbuilt = [k for k in NOT_BUILT if getattr(cfg, k)]
     unbuilt += [f"kind {cfg.kind}"] if cfg.kind != "api" else []
-    unbuilt += [f"write_mode {cfg.write_mode}"] if cfg.write_mode == "scd2" else []
     if unbuilt:
         raise NotImplementedError(f"not built yet: {', '.join(unbuilt)}")
     spark = session(args.warehouse)
@@ -90,7 +90,8 @@ def main(argv: Sequence[str] | None = None) -> dict:
     summary["rejects"] = batch.rejects.count()
     if summary["rejects"]:
         log.warning("%s: %d rows cannot reach silver (bronze error, bad payload, null key)", name, summary["rejects"])
-    summary["rows"] = write(spark, cfg, batch.rows, name)
+    writer = write_scd2 if cfg.write_mode == "scd2" else write
+    summary["rows"] = writer(spark, cfg, batch.rows, name)
     log.info("silver done %s", summary)
     return summary
 

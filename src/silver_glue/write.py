@@ -1,4 +1,5 @@
 """Write a batch into its Iceberg v2 table: `scd1` (current state) and `append` (immutable events).
+`scd2` (history) is in scd2.py.
 
 Both are idempotent: the batch is first reduced to the rows that would change the table, and when none
 would, nothing is committed (re-running a partition leaves the table and its snapshots alone).
@@ -7,6 +8,7 @@ would, nothing is committed (re-running a partition leaves the table and its sna
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
@@ -26,12 +28,16 @@ def quote(name: str) -> str:
     return f"`{name}`"
 
 
-def ensure_table(spark: SparkSession, cfg: SilverConfig, name: str, df: DataFrame) -> None:
-    """Create the table from the batch's columns on its first run."""
+def ensure_table(
+    spark: SparkSession, cfg: SilverConfig, name: str, df: DataFrame, partitions: Sequence[str] | None = None
+) -> None:
+    """Create the table from the batch's columns on its first run, partitioned by `partitions`
+    (default: the config's `partition_by`)."""
     if spark.catalog.tableExists(name):
         return
     columns = ", ".join(f"{quote(f.name)} {f.dataType.simpleString()}" for f in df.schema.fields)
-    partitioned = f" PARTITIONED BY ({', '.join(cfg.partition_by)})" if cfg.partition_by else ""
+    partitions = cfg.partition_by if partitions is None else partitions
+    partitioned = f" PARTITIONED BY ({', '.join(partitions)})" if partitions else ""
     props = ", ".join(f"'{k}'='{v}'" for k, v in TABLE_PROPERTIES.items())
     spark.sql(f"CREATE TABLE IF NOT EXISTS {name} ({columns}) USING iceberg{partitioned} TBLPROPERTIES ({props})")
     log.info("created %s", name)
@@ -45,7 +51,7 @@ def write(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: str) ->
         return _scd1(spark, cfg, batch, name, columns)
     if cfg.write_mode == "append":
         return _append(spark, cfg, batch, name, columns)
-    raise NotImplementedError(f"write_mode {cfg.write_mode} is not built yet")
+    raise ValueError(f"write_mode {cfg.write_mode} is written by scd2.write_scd2")
 
 
 def _latest(batch: DataFrame, partition: list[str], cfg: SilverConfig) -> DataFrame:
