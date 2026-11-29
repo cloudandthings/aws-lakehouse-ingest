@@ -16,19 +16,21 @@ from typing import Any
 import dlt
 from dlt.destinations import filesystem
 
+from bronze_common.config import partition_datetime
+
 from .config import ConfigError, RunRequest, SourceConfig
 from .source import make_resource
 
 log = logging.getLogger(__name__)
 
-LAYOUT = "{table_name}/mode={mode}/year={YYYY}/month={MM}/day={DD}/{load_id}.{file_id}.{ext}"
+LAYOUT = "{table_name}/year={YYYY}/month={MM}/day={DD}/mode={mode}/{load_id}.{file_id}.{ext}"
 
 
 def bronze_destination(cfg: SourceConfig, req: RunRequest):
     """Filesystem destination with the bronze layout.
 
-    The date in the path is the load date, except for backfills, where it is the
-    window start so a backfill window is self-describing and re-runnable.
+    The date in the path is the run date (`partition_date`) in every mode,
+    backfills included, so a run that crosses midnight lands in one folder.
     `{table_name}` must come first: dlt rejects anything but `{schema_name}`
     before it.
     """
@@ -36,7 +38,7 @@ def bronze_destination(cfg: SourceConfig, req: RunRequest):
         bucket_url=cfg.bucket_url,
         layout=LAYOUT,
         extra_placeholders={"mode": req.mode},
-        current_datetime=req.window_start if req.mode == "backfill" else None,
+        current_datetime=partition_datetime(req.partition_date),
     )
 
 

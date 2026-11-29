@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from conftest import bronze_rows, event, make_config
+from conftest import bronze_rows, data_files, event, make_config
 
 from api_bronze import BrokenPageError, ConfigError, RunRequest, SourceConfig
 from api_bronze.handler import handler
@@ -45,6 +45,14 @@ def test_handler_inline_config_backfill(bucket, api, tmp_path, monkeypatch):
         None,
     )
     assert result["window_start"] == "2025-03-01T00:00:00+00:00" and result["rows"] == {"events_raw": 1}
+
+
+def test_handler_lands_under_the_given_partition_date(bucket, api, tmp_path, monkeypatch):
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    api.upsert(event(1, "2026-11-20T08:00:00Z"))
+    handler({"config": make_config(bucket, api.base_url), "partition_date": "2026-03-07"}, FakeContext())
+    [f] = data_files(bucket)
+    assert f.parent.relative_to(bucket).as_posix() == "vendor/events_raw/year=2026/month=03/day=07/mode=incremental"
 
 
 def test_handler_raises_broken_page_error_itself(bucket, api, tmp_path, monkeypatch):
