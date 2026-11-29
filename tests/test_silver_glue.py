@@ -236,8 +236,7 @@ def test_bad_arguments_fail_before_spark(argv, message):
 
 @pytest.mark.parametrize(
     "overrides",
-    [{"kind": "db", "columns": [{"name": "id", "source": "Id"}], "cursor": None},
-     {"filter": "status = 'open'"}],
+    [{"filter": "status = 'open'"}],
 )
 def test_features_not_built_yet_fail_clearly(overrides):
     pytest.importorskip("pyspark", reason="uv sync --group silver")

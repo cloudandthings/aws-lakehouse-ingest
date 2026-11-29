@@ -25,7 +25,7 @@ from pyspark.sql import SparkSession
 from bronze_common.config import partition_date
 
 from .config import MODES, ConfigError, SilverConfig
-from .readers import read_api
+from .readers import read_api, read_db
 from .scd2 import current_view, write_scd2
 from .write import write
 
@@ -77,13 +77,12 @@ def main(argv: Sequence[str] | None = None) -> dict:
     args = parse_args(argv)
     cfg: SilverConfig = args.config
     unbuilt = [k for k in NOT_BUILT if getattr(cfg, k)]
-    unbuilt += [f"kind {cfg.kind}"] if cfg.kind != "api" else []
     if unbuilt:
         raise NotImplementedError(f"not built yet: {', '.join(unbuilt)}")
     spark = session(args.warehouse)
     name = f"{CATALOG}.{DATABASE}.{cfg.silver_table}"
     summary = {"table": name, "mode": args.mode, "partition_date": args.day.isoformat(), "rows": 0, "rejects": 0}
-    batch = read_api(spark, args.bronze_root, cfg, args.mode, args.day)
+    batch = (read_db if cfg.kind == "db" else read_api)(spark, args.bronze_root, cfg, args.mode, args.day)
     if batch is None:
         log.info("no bronze for %s: nothing to do", summary)
         return summary

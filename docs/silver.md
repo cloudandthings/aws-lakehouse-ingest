@@ -4,9 +4,9 @@
 ([silver/design.md](silver/design.md)). One run turns one bronze table's
 `{partition_date, mode}` folder into one Iceberg v2 table, `silver.<source_id>__<table>`.
 
-**Built so far:** the api reader and the `scd2` (default), `scd1` and `append` write modes.
-Not built yet, and rejected with `NotImplementedError` before any Spark work: `kind: db`,
-`derived`, `filter` and `soft_delete`. Tombstones from `full` snapshots and schema evolution
+**Built so far:** the api and db readers and the `scd2` (default), `scd1` and `append` write
+modes. Not built yet, and rejected with `NotImplementedError` before any Spark work: `derived`,
+`filter` and `soft_delete`. Tombstones from `full` snapshots and schema evolution
 (`ALTER TABLE ADD COLUMN`) are not built either. Rejected rows are counted and logged but not
 yet written to a quarantine table.
 
@@ -27,8 +27,11 @@ versions inserted, changed or removed), plus `current_view` for `scd2` (see belo
 
 The job reads exactly `<bronze_root>/<source_id>/<table>/year=/month=/day=/mode=<mode>/`, so a
 pipeline's bronze `dataset_name` must be its `source_id`. A missing folder is nothing to do (no
-table is created). Only files whose load id has a `status = 0` row in `_dlt_loads` are read
-([bronze-contract.md](bronze-contract.md#completeness)).
+table is created). Only complete loads are read ([bronze-contract.md](bronze-contract.md#completeness)):
+files whose load id has a `status = 0` row in `_dlt_loads`; for a db `full` run, only loads listed
+in a snapshot manifest `<bronze_root>/<source_id>/_manifests/<table>/*.json` (a single full run
+writes its own; a paged snapshot gets one from `finalize`, listing every page's load). A `full`
+load with no manifest is ignored, so an unfinished snapshot never reaches silver.
 
 The session runs with `spark.sql.session.timeZone=UTC` and the Iceberg SQL extensions. The
 table lives in catalog `glue_catalog`, database `silver`: the Glue Data Catalog
@@ -49,6 +52,17 @@ are rejected.
   a letter (a leading `_` is for metadata columns) and are unique.
 - `key`, `cursor` and `hash_exclude` name configured columns. `append` needs a `cursor`.
 - `glue`: `worker_type` (`G.1X`, `G.2X`, `R.1X`, ...), `workers` (at least 2), `timeout_min`.
+
+## What a run writes (db)
+
+`kind: db` reads typed db bronze. `table` is the db_bronze table `name` (the folder name).
+Every silver column is the bronze column `source` renamed to `name` (source names may contain
+spaces or capitals); with `type` it is cast with `try_cast`. Bronze columns not listed (including
+`_extracted_at` and the `_dlt_*` columns) do not reach silver. A value whose cast fails becomes
+null and is kept in `_rescued_data` (`{"<name>": "<source value>"}`); `_unknown_keys` is always null
+(it exists so api and db tables share one layout). A row with a null `key`, or (for `append` and
+`scd2` with a `cursor`) a null cursor, is a reject. The landing time used for tie-breaks (and
+scd2's `_valid_from` when there is no `cursor`) is `_extracted_at`. Write modes behave as for api.
 
 ## What a run writes (api)
 
@@ -78,7 +92,7 @@ Columns written after the configured ones and `_rescued_data`, `_unknown_keys`:
 
 | Column | Meaning |
 |---|---|
-| `_valid_from` | The row's `cursor` (cast to `timestamp`); without a `cursor`, its landing time (`fetched_at`) |
+| `_valid_from` | The row's `cursor` (cast to `timestamp`); without a `cursor`, its landing time (api `fetched_at`, db `_extracted_at`) |
 | `_valid_to` | `_valid_from` of the key's next version; **null for the current version** |
 | `_is_deleted` | Always `false` for now (tombstones and `soft_delete` are not built) |
 | `_row_hash` | sha256 of the configured columns minus `hash_exclude`, as JSON with sorted names. Metadata columns are never hashed. |
