@@ -35,7 +35,7 @@ dev = [
     "pytest>=8",
     "ruff>=0.8",
 ]
-# Runs the silver reference transform test locally (needs Java 17+).
+# Runs the silver_glue tests locally (needs Java 17+ and the Iceberg jar: mise run test:spark).
 silver = ["pyspark==4.1.1"]
 
 [build-system]

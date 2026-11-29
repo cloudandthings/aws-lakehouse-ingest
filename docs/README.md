@@ -22,7 +22,7 @@ docs/
   README.md               this guide
   bronze-contract.md      what bronze looks like; what silver can rely on (both packages)
   deployment.md           running on Lambda (both packages)
-  silver.md               the Spark / Glue silver transform (reference, until silver/ is built)
+  silver.md               the silver Glue job (silver_glue): arguments, config, what is built
   silver/                 config-driven silver on Glue (design, not built yet)
   orchestration/          Airflow, run dates, Step Functions, lake platform (design, not built yet)
   testing.md              tests, config schemas, the db integration harness
@@ -60,7 +60,7 @@ docs/
 |---|---|
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
 | [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, day-to-day operations |
-| [silver.md](silver.md) | The reference Spark transform for API bronze; what a database silver job must follow |
+| [silver.md](silver.md) | The silver Glue job `silver_glue`: job arguments, config, what a run reads and writes, what is built so far |
 | [testing.md](testing.md) | Test commands, config JSON Schemas, what the tests cover, the docker-compose integration harness |
 | [open-items.md](open-items.md) | Not yet validated: real S3 and Lambda, Glue, memory on real data, older database versions |
 
