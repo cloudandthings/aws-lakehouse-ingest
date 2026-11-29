@@ -30,3 +30,12 @@ output "vendor_orders_loop_arn" {
   description = "Split-loading state machine of vendor_orders."
   value       = module.vendor_orders.loop_state_machine_arn
 }
+
+output "configs" {
+  description = "Rendered config per source, as each function receives it in CONFIG_JSON."
+  value = {
+    vendor_orders          = module.vendor_orders.config_json
+    vendor_countries       = module.vendor_countries.config_json
+    vendor_orders_backfill = module.vendor_orders_backfill.config_json
+  }
+}

@@ -6,29 +6,9 @@ variable "function_name" {
   type        = string
 }
 
-variable "source_id" {
-  description = "The config is uploaded to <config_prefix>/<source_id>.json and events carry this source_id."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]*$", var.source_id))
-    error_message = "source_id must be a plain name: no '/', not starting with '.'."
-  }
-}
-
 variable "config" {
-  description = "The source config document (decoded JSON). Uploaded as-is; the handler validates it."
+  description = "The source config document (decoded JSON). Passed as-is in CONFIG_JSON; the handler validates it. With the other variables it must fit Lambda's 4 KB environment."
   type        = any
-}
-
-variable "config_bucket" {
-  description = "Bucket holding the configs."
-  type        = string
-}
-
-variable "config_prefix" {
-  description = "Key prefix of the configs in config_bucket (CONFIG_URI = s3://<bucket>/<prefix>)."
-  type        = string
 }
 
 variable "image_uri" {
@@ -122,6 +102,23 @@ variable "secret_ids" {
   type        = list(string)
 }
 
+variable "create_function_role" {
+  description = "Create the function role <function_name>-function with exactly the grants derived from the config. False: set existing_function_role_arn."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.create_function_role != (var.existing_function_role_arn != null)
+    error_message = "Set exactly one of create_function_role = true or existing_function_role_arn."
+  }
+}
+
+variable "existing_function_role_arn" {
+  description = "Existing Lambda execution role (with create_function_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
+}
+
 variable "kms_key_arns" {
   description = "KMS keys the function may use (bucket CMK, secrets CMK)."
   type        = list(string)
@@ -148,6 +145,39 @@ variable "schedules" {
     ])
     error_message = "Only incremental events may loop: a full or backfill run returns is_empty=false whenever it lands rows, so the loop would re-run it."
   }
+}
+
+variable "orchestrator" {
+  description = "Who triggers runs: aws (the schedules become EventBridge Scheduler schedules) or airflow (no schedules are created, so two orchestrators never both run the source; a looping schedule still creates the drain-loop state machine, which Airflow starts)."
+  type        = string
+
+  validation {
+    condition     = contains(["airflow", "aws"], var.orchestrator)
+    error_message = "orchestrator must be airflow or aws."
+  }
+}
+
+variable "create_state_machine_role" {
+  description = "Create the role <function_name>-states for this source's state machines (drain loop, db snapshot), allowed to invoke the function. False: set existing_state_machine_role_arn."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.create_state_machine_role != (var.existing_state_machine_role_arn != null)
+    error_message = "Set exactly one of create_state_machine_role = true or existing_state_machine_role_arn."
+  }
+}
+
+variable "existing_state_machine_role_arn" {
+  description = "Existing Step Functions role for this source's state machines (with create_state_machine_role = false). Nothing is attached to it."
+  type        = string
+  default     = null
+}
+
+variable "state_machine_role_needed" {
+  description = "The caller creates a state machine of its own (db snapshot) that runs under the state machine role."
+  type        = bool
+  default     = false
 }
 
 variable "max_loop_iterations" {

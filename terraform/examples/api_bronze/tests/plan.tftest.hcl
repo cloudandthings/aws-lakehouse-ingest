@@ -55,4 +55,9 @@ run "plan" {
     condition     = jsonencode(output.grants.vendor_countries.secret_ids) == jsonencode(["ingest/vendor"])
     error_message = "The api_key secret reference must be granted."
   }
+
+  assert {
+    condition     = jsondecode(output.configs.vendor_orders).bucket_url == "s3://test-lake/bronze"
+    error_message = "The rendered config points bucket_url at the lake's bronze/."
+  }
 }

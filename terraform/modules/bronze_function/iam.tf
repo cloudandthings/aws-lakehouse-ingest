@@ -1,4 +1,4 @@
-# Function role. The S3 grants are scoped to the prefixes the wrapper derives from the
+# Function role, when the module creates it (an existing role gets nothing attached). The S3 grants are scoped to the prefixes the wrapper derives from the
 # config; confirm the minimal action set on the first real-S3 run (docs/open-items.md item 1:
 # s3fs and dlt's filesystem destination have only run against file:// so far).
 
@@ -27,6 +27,8 @@ data "aws_iam_policy_document" "lambda_assume" {
 }
 
 resource "aws_iam_role" "function" {
+  count = var.create_function_role ? 1 : 0
+
   name               = "${var.function_name}-function"
   assume_role_policy = data.aws_iam_policy_document.lambda_assume.json
   tags               = var.tags
@@ -37,12 +39,6 @@ data "aws_iam_policy_document" "function" {
     sid       = "Logs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
     resources = ["${aws_cloudwatch_log_group.this.arn}:*"]
-  }
-
-  statement {
-    sid       = "ReadConfig"
-    actions   = ["s3:GetObject"]
-    resources = ["arn:${local.partition}:s3:::${var.config_bucket}/${local.config_key}"]
   }
 
   dynamic "statement" {
@@ -97,14 +93,16 @@ data "aws_iam_policy_document" "function" {
 }
 
 resource "aws_iam_role_policy" "function" {
+  count = var.create_function_role ? 1 : 0
+
   name   = "bronze"
-  role   = aws_iam_role.function.id
+  role   = aws_iam_role.function[0].id
   policy = data.aws_iam_policy_document.function.json
 }
 
 resource "aws_iam_role_policy_attachment" "vpc" {
-  count = var.vpc_config == null ? 0 : 1
+  count = var.create_function_role && var.vpc_config != null ? 1 : 0
 
-  role       = aws_iam_role.function.name
+  role       = aws_iam_role.function[0].name
   policy_arn = "arn:${local.partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
 }

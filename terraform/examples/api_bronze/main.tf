@@ -21,10 +21,6 @@ locals {
   vendor_orders_backfill = merge(local.vendor_orders, { pipeline_name = "vendor_orders_backfill" })
 
   common = {
-    # Until the functions take their config as CONFIG_JSON, the configs live in the lake
-    # bucket next to the Glue artifacts.
-    config_bucket = module.platform.bucket
-    config_prefix = "artifacts/configs"
     image_uri     = local.image_uri
     architecture  = var.architecture
     alarm_actions = [aws_sns_topic.alarms.arn]
@@ -58,8 +54,6 @@ module "vendor_orders" {
 
   source_id     = "vendor_orders"
   config        = local.vendor_orders
-  config_bucket = local.common.config_bucket
-  config_prefix = local.common.config_prefix
   image_uri     = local.common.image_uri
   architecture  = local.common.architecture
   alarm_actions = local.common.alarm_actions
@@ -74,8 +68,6 @@ module "vendor_countries" {
 
   source_id     = "vendor_countries"
   config        = local.vendor_countries
-  config_bucket = local.common.config_bucket
-  config_prefix = local.common.config_prefix
   image_uri     = local.common.image_uri
   architecture  = local.common.architecture
   alarm_actions = local.common.alarm_actions
@@ -95,8 +87,6 @@ module "vendor_orders_backfill" {
 
   source_id     = "vendor_orders_backfill"
   config        = local.vendor_orders_backfill
-  config_bucket = local.common.config_bucket
-  config_prefix = local.common.config_prefix
   image_uri     = local.common.image_uri
   architecture  = local.common.architecture
   alarm_actions = local.common.alarm_actions

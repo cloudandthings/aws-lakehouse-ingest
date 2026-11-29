@@ -1,6 +1,11 @@
 variable "source_id" {
-  description = "Source id: the config lands at <config_prefix>/<source_id>.json and scheduled events carry it."
+  description = "Source id: names the function and is carried by the default scheduled event."
   type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]*$", var.source_id))
+    error_message = "source_id must be a plain name: no '/', not starting with '.'."
+  }
 }
 
 variable "config" {
@@ -24,16 +29,6 @@ variable "function_name" {
   description = "Lambda function name. Default: db-bronze-<source_id>, underscores as dashes."
   type        = string
   default     = null
-}
-
-variable "config_bucket" {
-  description = "Bucket the config object is written to (e.g. lake_platform output bucket)."
-  type        = string
-}
-
-variable "config_prefix" {
-  description = "Key prefix of the config object in config_bucket (CONFIG_URI = s3://<config_bucket>/<config_prefix>)."
-  type        = string
 }
 
 variable "image_uri" {
@@ -157,6 +152,12 @@ variable "schedules" {
   default = {}
 }
 
+variable "orchestrator" {
+  description = "Who triggers runs: aws (schedules become EventBridge Scheduler schedules) or airflow (no schedules are created; a looping schedule still creates the drain-loop state machine, which Airflow starts)."
+  type        = string
+  default     = "aws"
+}
+
 variable "max_loop_iterations" {
   description = "Split-loading loop cap."
   type        = number
@@ -178,6 +179,32 @@ variable "snapshot_max_concurrency" {
   description = "Pages in flight at once. Bounds the load on the source database: deep OFFSETs get slower."
   type        = number
   default     = 4
+}
+
+# --- Roles: created, or brought in ----------------------------------------------------
+
+variable "create_function_role" {
+  description = "Create the function role <function_name>-function with exactly the grants derived from the config. False: set existing_function_role_arn."
+  type        = bool
+  default     = true
+}
+
+variable "existing_function_role_arn" {
+  description = "Existing Lambda execution role (with create_function_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
+}
+
+variable "create_state_machine_role" {
+  description = "Create the role <function_name>-states for this source's state machines when one exists. False: set existing_state_machine_role_arn."
+  type        = bool
+  default     = true
+}
+
+variable "existing_state_machine_role_arn" {
+  description = "Existing Step Functions role for this source's state machines (with create_state_machine_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
 }
 
 variable "alarm_actions" {

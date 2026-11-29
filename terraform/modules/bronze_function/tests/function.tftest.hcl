@@ -25,10 +25,7 @@ mock_provider "aws" {
 
 variables {
   function_name        = "fn"
-  source_id            = "orders"
   config               = { pipeline_name = "orders" }
-  config_bucket        = "cfg"
-  config_prefix        = "sources/"
   image_uri            = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
   architecture         = "arm64"
   memory_mb            = 1024
@@ -42,6 +39,7 @@ variables {
   secret_ids           = ["ingest/vendor", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:other-AbCdEf"]
   kms_key_arns         = []
   max_loop_iterations  = 10
+  orchestrator         = "aws"
   alarm_actions        = []
   tags                 = {}
   schedules = {
@@ -54,13 +52,13 @@ run "function" {
   command = plan
 
   assert {
-    condition     = aws_s3_object.config.key == "sources/orders.json" && jsondecode(aws_s3_object.config.content) == var.config
-    error_message = "The config lands verbatim at <prefix>/<source_id>.json."
+    condition     = aws_lambda_function.this.environment[0].variables == tomap({ CONFIG_JSON = "{\"pipeline_name\":\"orders\"}", SAFETY_MARGIN_S = "120", LOG_LEVEL = "INFO" })
+    error_message = "Environment must carry the config as CONFIG_JSON, SAFETY_MARGIN_S and LOG_LEVEL."
   }
 
   assert {
-    condition     = aws_lambda_function.this.environment[0].variables == tomap({ CONFIG_URI = "s3://cfg/sources", SAFETY_MARGIN_S = "120", LOG_LEVEL = "INFO" })
-    error_message = "Environment must carry CONFIG_URI, SAFETY_MARGIN_S and LOG_LEVEL."
+    condition     = output.config_json == "{\"pipeline_name\":\"orders\"}"
+    error_message = "The rendered config is an output, for validation before apply."
   }
 
   assert {
@@ -101,6 +99,26 @@ run "function" {
   assert {
     condition     = jsondecode(aws_sfn_state_machine.loop[0].definition).States.Drained.Choices[0] == { Variable = "$.result.is_empty", BooleanEquals = true, Next = "Done" }
     error_message = "The loop stops when a run lands nothing."
+  }
+
+  assert {
+    condition = jsondecode(aws_sfn_state_machine.loop[0].definition).States.RunDate == {
+      Type       = "Pass"
+      Parameters = { "partition_date.$" = "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)" }
+      ResultPath = "$.default"
+      Next       = "Init"
+    }
+    error_message = "The loop's run date defaults to the UTC date the execution started."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_sfn_state_machine.loop[0].definition).StartAt == "RunDate"
+      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Init.Parameters["event.$"] == "States.JsonMerge($.default, $.event, false)"
+      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Again.Parameters["event.$"] == "$.event"
+      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Run.Parameters["Payload.$"] == "$.event"
+    )
+    error_message = "Every invocation gets the same partition_date: the event's own, else the default merged in once at the start."
   }
 
   assert {
@@ -154,4 +172,114 @@ run "timeout_leaves_a_budget" {
   }
 
   expect_failures = [var.safety_margin_s]
+}
+
+run "config_fits_the_environment" {
+  command = plan
+
+  variables {
+    # Lambda allows 4 KB of environment variables in total.
+    config            = { pipeline_name = "orders", padding = format("%4000s", "") }
+    extra_environment = { PAD = format("%100s", "") }
+  }
+
+  expect_failures = [aws_lambda_function.this]
+}
+
+run "airflow_plans_no_schedules" {
+  command = plan
+
+  variables {
+    orchestrator = "airflow"
+  }
+
+  assert {
+    condition     = length(aws_scheduler_schedule.this) == 0 && length(aws_iam_role.scheduler) == 0
+    error_message = "With orchestrator = airflow, EventBridge triggers nothing: no schedules, no scheduler role."
+  }
+
+  assert {
+    condition     = length(aws_sfn_state_machine.loop) == 1
+    error_message = "The drain loop is still needed: Airflow starts it."
+  }
+
+  assert {
+    condition     = toset([for a in aws_cloudwatch_metric_alarm.loop_failed : a.metric_name]) == toset(["ExecutionsFailed", "ExecutionsTimedOut"])
+    error_message = "The drain loop alarms on failure whoever starts it."
+  }
+}
+
+run "orchestrator_is_airflow_or_aws" {
+  command = plan
+
+  variables {
+    orchestrator = "cron"
+  }
+
+  expect_failures = [var.orchestrator]
+}
+
+run "existing_roles" {
+  command = plan
+
+  variables {
+    create_function_role            = false
+    existing_function_role_arn      = "arn:aws:iam::123456789012:role/platform/bronze-fn"
+    create_state_machine_role       = false
+    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-states"
+    orchestrator                    = "airflow"
+    vpc_config                      = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role.function) + length(aws_iam_role.states) + length(aws_iam_role.scheduler) == 0
+      && length(aws_iam_role_policy.function) + length(aws_iam_role_policy.states) + length(aws_iam_role_policy_attachment.vpc) == 0
+    )
+    error_message = "Existing roles: no role is created and nothing is attached to the ones brought in."
+  }
+
+  assert {
+    condition     = aws_lambda_function.this.role == var.existing_function_role_arn && aws_sfn_state_machine.loop[0].role_arn == var.existing_state_machine_role_arn
+    error_message = "The function and the drain loop run under the roles brought in."
+  }
+
+  assert {
+    condition     = output.role_name == "bronze-fn" && output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    error_message = "Role outputs are the same shape either way."
+  }
+}
+
+run "state_machine_role_for_the_caller" {
+  command = plan
+
+  variables {
+    schedules                 = {}
+    state_machine_role_needed = true
+  }
+
+  assert {
+    condition     = length(aws_iam_role.states) == 1 && length(aws_sfn_state_machine.loop) == 0
+    error_message = "A caller's own state machine (db snapshot) gets the created role without a loop."
+  }
+}
+
+run "function_role_create_xor_existing" {
+  command = plan
+
+  variables {
+    existing_function_role_arn = "arn:aws:iam::123456789012:role/bronze-fn"
+  }
+
+  expect_failures = [var.create_function_role]
+}
+
+run "state_machine_role_create_xor_existing" {
+  command = plan
+
+  variables {
+    create_state_machine_role = false
+  }
+
+  expect_failures = [var.create_state_machine_role]
 }
