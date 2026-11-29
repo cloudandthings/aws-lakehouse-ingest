@@ -18,17 +18,11 @@ mock_provider "aws" {
   }
 }
 
-# Bucket names are computed; give the mocks the names the platform would create.
+# Bucket names are computed; give the mock the name the platform would create.
 override_resource {
-  target          = module.platform.aws_s3_bucket.this["bronze"]
+  target          = module.platform.aws_s3_bucket.lake[0]
   override_during = plan
-  values          = { id = "test-bronze", arn = "arn:aws:s3:::test-bronze" }
-}
-
-override_resource {
-  target          = module.platform.aws_s3_bucket.this["config"]
-  override_during = plan
-  values          = { id = "test-config", arn = "arn:aws:s3:::test-config" }
+  values          = { id = "test-lake", arn = "arn:aws:s3:::test-lake" }
 }
 
 variables {
@@ -43,12 +37,12 @@ run "plan" {
   command = plan
 
   assert {
-    condition     = output.config_uri == "s3://test-config/sources"
-    error_message = "CONFIG_URI must be the platform's config bucket and prefix."
+    condition     = output.bronze_root == "s3://test-lake/bronze"
+    error_message = "Sources land under the lake bucket's bronze/ prefix."
   }
 
   assert {
-    condition     = jsonencode(output.grants.core_banking.s3_data_urls) == jsonencode(["s3://test-bronze/bronze/core_banking"])
+    condition     = jsonencode(output.grants.core_banking.s3_data_urls) == jsonencode(["s3://test-lake/bronze/core_banking"])
     error_message = "core_banking must be granted its dataset under the platform bucket."
   }
 }

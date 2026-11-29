@@ -27,12 +27,12 @@ variable "function_name" {
 }
 
 variable "config_bucket" {
-  description = "Config bucket (bronze_platform output config_bucket)."
+  description = "Bucket the config object is written to (e.g. lake_platform output bucket)."
   type        = string
 }
 
 variable "config_prefix" {
-  description = "Config key prefix (bronze_platform output config_prefix)."
+  description = "Key prefix of the config object in config_bucket (CONFIG_URI = s3://<config_bucket>/<config_prefix>)."
   type        = string
 }
 
