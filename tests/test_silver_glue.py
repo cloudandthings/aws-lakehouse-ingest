@@ -182,3 +182,23 @@ def test_scd1_newer_cursor_wins_across_runs(lake):
     assert (rows["EV-1"]["amount"], rows["EV-1"]["updated_at"]) == (Decimal("20.00"), "2026-11-21T10:00:00Z")
     assert (rows["EV-2"]["amount"], rows["EV-2"]["updated_at"]) == (Decimal("30.00"), "2026-11-22T08:00:00Z")
     assert len(rows) == 2
+
+
+def test_append_keeps_every_version_once_and_rerun_changes_nothing(lake):
+    cfg = silver_config(lake.source_id, write_mode="append")
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"))
+    lake.land(rec(1, "2026-11-20T09:00:00Z", amount='"20.00"'))
+    lake.silver(cfg)
+    # backfill overlap: re-lands EV-1@08:00 (already in silver) and brings an older EV-1@07:00
+    window = {"window_start": "2026-11-01T00:00:00Z", "window_end": "2026-11-30T00:00:00Z"}
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(1, "2026-11-20T07:00:00Z", amount='"5.00"'), mode="backfill", **window)
+    lake.silver(cfg, mode="backfill")
+
+    df = lake.spark.table(lake.name)
+    versions = sorted((r["id"], str(r["amount"])) for r in df.collect())
+    assert versions == [("EV-1", "10.00"), ("EV-1", "20.00"), ("EV-1", "5.00"), ("EV-2", "10.00")]
+
+    snapshots = lake.snapshots()
+    lake.silver(cfg)
+    lake.silver(cfg, mode="backfill")
+    assert lake.snapshots() == snapshots and df.count() == 4
