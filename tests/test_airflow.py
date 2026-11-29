@@ -32,3 +32,16 @@ def test_ingest_skips_a_past_run_date():
 
 def test_force_ingest_runs_a_past_run_date():
     assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=True) is True
+
+
+@pytest.mark.parametrize(("rendered", "runs"), [("True", True), ("False", False), ("true", True), ("false", False)])
+def test_force_ingest_rendered_by_jinja(rendered, runs):
+    """The manual DAG passes `{{ params.force_ingest }}`: Jinja renders the boolean param as text."""
+    assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=rendered) is runs
+
+
+@pytest.mark.parametrize(("run_date", "force_ingest"), [("2026-13-01", False), ("", False), ("2026-11-01", "yes")])
+def test_unreadable_arguments_fail_the_task(run_date, force_ingest):
+    """A typo must fail the run, not silently skip (or force) ingestion."""
+    with pytest.raises(ValueError):
+        ingest_needed(run_date, force_ingest=force_ingest)

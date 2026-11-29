@@ -15,8 +15,15 @@ def ingest_needed(run_date: str, force_ingest: bool | str = False) -> bool:
     A past `run_date` re-runs silver only: an incremental ingest now would land today's changes
     under the old date. False skips `ingest`; the silver tasks still run (`trigger_rule: none_failed`).
     """
-    return _flag(force_ingest) or date.fromisoformat(run_date) == datetime.now(UTC).date()
+    is_today = date.fromisoformat(run_date) == datetime.now(UTC).date()
+    return _flag(force_ingest) or is_today
 
 
 def _flag(value: bool | str) -> bool:
-    return bool(value)
+    """A boolean param, or the text Jinja renders it as (`{{ params.force_ingest }}` gives "True")."""
+    if isinstance(value, bool):
+        return value
+    text = str(value).strip().lower()
+    if text not in ("true", "false"):
+        raise ValueError(f"force_ingest must be true or false, got {value!r}")
+    return text == "true"
