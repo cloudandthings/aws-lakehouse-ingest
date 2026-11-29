@@ -18,8 +18,8 @@ from __future__ import annotations
 
 import argparse
 import logging
-from datetime import datetime, timedelta, timezone
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 
 from pyspark.sql import SparkSession
 
@@ -58,7 +58,7 @@ def properties(spark: SparkSession, full: str) -> dict[str, str]:
 
 def ago(**delta: int) -> str:
     """A UTC timestamp literal for `now - delta` (the session time zone is UTC)."""
-    return (datetime.now(timezone.utc) - timedelta(**delta)).strftime("%Y-%m-%d %H:%M:%S.%f")
+    return (datetime.now(UTC) - timedelta(**delta)).strftime("%Y-%m-%d %H:%M:%S.%f")
 
 
 def maintain_table(spark: SparkSession, database: str, table: str, args: argparse.Namespace) -> None:
@@ -68,10 +68,8 @@ def maintain_table(spark: SparkSession, database: str, table: str, args: argpars
     max_age_ms = int(props.get(MAX_AGE_PROPERTY, args.retain_days * DAY_MS))
     min_snapshots = int(props.get(MIN_SNAPSHOTS_PROPERTY, args.min_snapshots))
     retention = props.get(QUARANTINE_RETENTION_PROPERTY, args.quarantine_retention_days)
-    if table.endswith(QUARANTINE_SUFFIX) and retention is not None:
-        days = int(retention)  # validated first: a bad value fails before any rewrite
-    else:
-        days = None
+    # parsed first: a bad value fails before any rewrite
+    days = int(retention) if table.endswith(QUARANTINE_SUFFIX) and retention is not None else None
 
     system = f"{CATALOG}.system"
     spark.sql(
@@ -108,11 +106,12 @@ def main(argv: Sequence[str] | None = None, spark: SparkSession | None = None) -
             maintain_table(spark, args.database, table, args)
             done.append(ident)
             log.info("maintained %s", ident)
-        except Exception as e:  # noqa: BLE001 - one table must not stop the others
+        except Exception as e:  # one table must not stop the others
             failed[ident] = f"{type(e).__name__}: {str(e).splitlines()[0] if str(e) else ''}"
             log.error("maintenance failed for %s: %s", ident, failed[ident])
     if failed:
-        raise MaintenanceFailed(f"{len(failed)} of {len(tables)} tables failed: " + "; ".join(f"{k} ({v})" for k, v in failed.items()))
+        listing = "; ".join(f"{k} ({v})" for k, v in failed.items())
+        raise MaintenanceFailed(f"{len(failed)} of {len(tables)} tables failed: {listing}")
     return {"tables": done, "failed": []}
 
 

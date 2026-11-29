@@ -26,3 +26,16 @@ def test_every_config_key_is_documented(cls):
 def test_every_write_mode_and_kind_is_documented():
     values = (*config.KINDS, *config.WRITE_MODES, *config.HISTORY_PARTITIONS, *config.MODES)
     assert not [v for v in values if f"`{v}`" not in DOC]
+
+
+def test_every_maintenance_argument_and_property_is_documented():
+    pytest.importorskip("pyspark")  # maintenance imports Spark
+    from silver_glue import maintenance
+
+    doc = (Path(__file__).resolve().parent.parent / "docs" / "silver" / "maintenance.md").read_text()
+    args = maintenance.parse_args(["--database", "d", "--warehouse", "w"])
+    missing = [f"--{k}" for k in vars(args) if f"`--{k}`" not in doc]
+    m = maintenance
+    props = (m.MAX_AGE_PROPERTY, m.MIN_SNAPSHOTS_PROPERTY, m.QUARANTINE_RETENTION_PROPERTY)
+    missing += [p for p in props if f"`{p}`" not in doc]
+    assert not missing, f"missing from docs/silver/maintenance.md: {missing}"

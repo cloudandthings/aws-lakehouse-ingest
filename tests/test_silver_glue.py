@@ -139,6 +139,13 @@ def test_scd1_api_bronze_to_typed_iceberg_and_rerun_changes_nothing(lake):
     assert lake.snapshots() == snapshots and lake.rows() == rows
 
 
+def test_quarantine_retention_is_recorded_for_the_maintenance_job(lake):
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), b'{"id": "EV-5"}')
+    lake.silver(silver_config(lake.source_id, quarantine_retention_days=30))
+    props = {r["key"]: r["value"] for r in lake.spark.sql(f"SHOW TBLPROPERTIES {lake.name}__quarantine").collect()}
+    assert props["silver.quarantine-retention-days"] == "30"
+
+
 def test_incomplete_loads_are_not_read(lake):
     lake.land(rec(1, "2026-11-20T08:00:00Z"))
     # a file of a load that never completed (in flight or failed): same folder, load id absent from _dlt_loads

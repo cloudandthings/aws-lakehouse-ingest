@@ -73,7 +73,7 @@ are rejected.
 | `history_partition` | `years` (default) or `months`: the transform on `_valid_to` |
 | `snapshot_guard` | Minimum fraction of live keys a `full` snapshot must hold (default 0.5) |
 | `glue` | Sizing: `worker_type`, `workers`, `timeout_min` (default `G.1X`, 2, 60) |
-| `quarantine_retention_days` | Optional; applied by the maintenance job, not built yet |
+| `quarantine_retention_days` | Optional; recorded on the quarantine table and applied by the [maintenance job](maintenance.md) |
 
 **Name rules.** `source_id` and `table` match `^[a-z][a-z0-9_]*$` with no `__`. Column and
 `derived` names are lower case, start with a letter and are unique.
@@ -104,8 +104,8 @@ one. Columns: `reason`, `record_id` (api), `payload` (the api payload text, or f
 bronze row as JSON), `payload_raw` (api, undecodable bodies), `_bronze_load_id`, `_landed_at`,
 `mode`, `partition_date` (the run's bronze folder), `_reject_id` (hash that makes a re-run not
 duplicate a row) and `_quarantined_at`. The job summary has `quarantined`, the rows added this
-run, next to `rejects`. Rows are kept indefinitely (`quarantine_retention_days` is applied by
-the maintenance job, not built yet). `_rescued_data` and `_unknown_keys` stay columns of the
+run, next to `rejects`. Rows are kept indefinitely unless `quarantine_retention_days` is set (applied by
+the [maintenance job](maintenance.md)). `_rescued_data` and `_unknown_keys` stay columns of the
 silver table; they are not quarantine.
 
 ## Schema evolution
