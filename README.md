@@ -34,7 +34,7 @@ The most used documents:
 | `src/api_bronze` (library + Lambda handler) | Tested against an in-process fake API, local filesystem as the bucket |
 | `src/db_bronze` (library + Lambda handler) | Tested end to end on SQLite on both backends; integration suite passed on Postgres, MySQL, SQL Server, Oracle and Db2 in docker-compose, in-process and through the image (exceptions in [open items](docs/open-items.md)) |
 | `docker/Dockerfile.api`, `docker/Dockerfile.db` | Built and smoke-tested through the Lambda Runtime Interface Emulator (`scripts/smoke_image.py`, `scripts/smoke_db_image.py`) |
-| `src/silver_glue`: api and db readers, `scd2` (history), `scd1` and `append` into Iceberg v2, Glue entry point | Tested locally with pyspark 4.1.1 and a local Iceberg 1.11.0 Hadoop catalog on bronze written by the `api_bronze` and `db_bronze` handlers. `derived`/`filter`, quarantine, schema evolution and deletes (tombstones, `soft_delete`, snapshot guard) are built ([docs/silver.md](docs/silver.md)) |
+| `src/silver_glue`: api and db readers, `scd2` (history), `scd1` and `append` into Iceberg v2, Glue entry point | Tested locally with pyspark 4.1.1 and a local Iceberg 1.11.0 Hadoop catalog on bronze written by the `api_bronze` and `db_bronze` handlers. `derived`/`filter`, quarantine, schema evolution and deletes (tombstones, `soft_delete`, snapshot guard) are built ([docs/silver/configuration.md](docs/silver/configuration.md), [docs/silver/scd2.md](docs/silver/scd2.md)) |
 | `terraform/` | Planned against a mocked AWS provider only; never applied to a real account |
 | Kerberos database auth | **Placeholder**: parses, fails at run start ([docs/db/kerberos.md](docs/db/kerberos.md)) |
 | Real S3, real Lambda, Glue 6.0, Iceberg write, memory on real data | **Not yet validated**: see [open items](docs/open-items.md) |
@@ -84,6 +84,8 @@ mise run setup                  # both packages, db drivers, pytest, ruff (--sil
 mise run check                  # lint + every unit test (Spark tests skip without pyspark)
 mise run test:spark             # installs pyspark, fetches the Iceberg jar, runs the Spark tests
 mise run test:integration       # db_bronze against docker-compose engines (see docs/testing.md)
+mise run silver:package         # build/silver/silver_glue.zip + silver_job.py for Glue (--extra-py-files)
+mise run silver:args <config.json> --mode full --partition-date 2026-01-02   # print the Glue job arguments
 
 mise run docker:smoke           # api image, invoked through the Lambda emulator (-p linux/amd64 for x86_64)
 mise run docker:smoke --db      # db image (x86_64 only): drivers, Instant Client, SQLite on both backends

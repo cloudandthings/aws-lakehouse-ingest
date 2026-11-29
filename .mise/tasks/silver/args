@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+#MISE description="Print the Glue job arguments for one silver config (for a manual run)"
+#USAGE arg "<config>" help="Silver config JSON file"
+#USAGE flag "--mode <mode>" default="incremental" help="incremental | full | backfill"
+#USAGE flag "--partition-date <date>" help="YYYY-MM-DD run date (default: today, UTC)"
+#USAGE flag "--bronze-root <uri>" default="s3://lake/bronze" help="Bronze root"
+#USAGE flag "--warehouse <uri>" default="s3://lake/silver" help="Iceberg warehouse"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+
+date="${usage_partition_date:-$(date -u +%F)}"
+cfg="$(base64 < "$usage_config" | tr -d '\n')"
+echo "--pipeline_config $cfg --mode $usage_mode --partition_date $date --bronze_root $usage_bronze_root --warehouse $usage_warehouse"
