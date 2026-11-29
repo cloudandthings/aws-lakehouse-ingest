@@ -9,7 +9,7 @@
 # Point the downloads at internal mirrors without editing this file (spike S8):
 #   docker build -f docker/Dockerfile.db --platform linux/amd64 \
 #     --build-arg MSSQL_REPO_URL=... --build-arg ORACLE_IC_URL=... --build-arg ORACLE_IC_SHA256=... .
-FROM public.ecr.aws/lambda/python:3.12
+FROM public.ecr.aws/lambda/python:3.13
 
 # Microsoft's RHEL 9 repo definition: msodbcsql18 (with unixODBC) for pyodbc
 ARG MSSQL_REPO_URL=https://packages.microsoft.com/config/rhel/9/prod.repo

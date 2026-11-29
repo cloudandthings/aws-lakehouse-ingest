@@ -75,7 +75,7 @@ docs/             all other documentation; start at docs/README.md
 
 ## Quick start
 
-Tools (Python 3.12, [uv](https://docs.astral.sh/uv/), Java 21 for Spark) and tasks are
+Tools (Python 3.13, [uv](https://docs.astral.sh/uv/), Java 21 for Spark) and tasks are
 managed with [mise](https://mise.jdx.dev/). `mise tasks` lists them; each is a bash
 script under `.mise/tasks/`.
 

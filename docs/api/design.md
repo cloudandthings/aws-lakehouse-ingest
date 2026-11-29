@@ -3,7 +3,7 @@
 This records why `api_bronze` works the way it does: the requirement, what dlt
 does by default, the options that were compared, the chosen design, and the
 evidence behind each choice. Everything marked *verified* was checked by
-running code against dlt 1.32.0, pyarrow 26.0.1, Python 3.12 (November 2026).
+running code against dlt 1.32.0, pyarrow 26.0.1, Python 3.13 (November 2026).
 Most of it is covered by this package's own tests; the rest was measured in a
 separate evaluation workspace, and the numbers are reproduced here.
 
