@@ -123,6 +123,32 @@ variable "max_loop_iterations" {
   default     = 48
 }
 
+# --- Roles: created, or brought in ----------------------------------------------------
+
+variable "create_function_role" {
+  description = "Create the function role <function_name>-function with exactly the grants derived from the config. False: set existing_function_role_arn."
+  type        = bool
+  default     = true
+}
+
+variable "existing_function_role_arn" {
+  description = "Existing Lambda execution role (with create_function_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
+}
+
+variable "create_state_machine_role" {
+  description = "Create the role <function_name>-states for this source's state machines when one exists. False: set existing_state_machine_role_arn."
+  type        = bool
+  default     = true
+}
+
+variable "existing_state_machine_role_arn" {
+  description = "Existing Step Functions role for this source's state machines (with create_state_machine_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
+}
+
 variable "alarm_actions" {
   description = "SNS topic ARNs notified by the alarms."
   type        = list(string)

@@ -9,13 +9,18 @@ output "function_arn" {
 }
 
 output "role_name" {
-  description = "Function execution role name (attach extra policies here)."
-  value       = aws_iam_role.function.name
+  description = "Function execution role name, created or brought in (attach extra policies here)."
+  value       = var.create_function_role ? aws_iam_role.function[0].name : element(split("/", var.existing_function_role_arn), length(split("/", var.existing_function_role_arn)) - 1)
 }
 
 output "role_arn" {
-  description = "Function execution role ARN."
-  value       = aws_iam_role.function.arn
+  description = "Function execution role ARN, created or brought in."
+  value       = local.function_role_arn
+}
+
+output "state_machine_role_arn" {
+  description = "Role of the source's state machines, created or brought in (null when the module creates it and no state machine needs it)."
+  value       = local.state_machine_role_arn
 }
 
 output "log_group_name" {

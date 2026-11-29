@@ -52,6 +52,11 @@ module "function" {
   secret_ids   = local.secret_ids
   kms_key_arns = var.kms_key_arns
 
+  create_function_role            = var.create_function_role
+  existing_function_role_arn      = var.existing_function_role_arn
+  create_state_machine_role       = var.create_state_machine_role
+  existing_state_machine_role_arn = var.existing_state_machine_role_arn
+
   schedules           = local.schedules
   orchestrator        = var.orchestrator
   max_loop_iterations = var.max_loop_iterations

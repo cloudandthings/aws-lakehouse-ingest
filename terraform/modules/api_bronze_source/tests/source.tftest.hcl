@@ -96,3 +96,21 @@ run "airflow_plans_no_schedules" {
     error_message = "The drain loop state machine stays for Airflow to start."
   }
 }
+
+run "existing_roles" {
+  command = plan
+
+  variables {
+    create_function_role            = false
+    existing_function_role_arn      = "arn:aws:iam::123456789012:role/api-bronze-fn"
+    create_state_machine_role       = false
+    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/api-bronze-states"
+    orchestrator                    = "airflow"
+    schedules                       = { incremental = { expression = "rate(15 minutes)", loop = true } }
+  }
+
+  assert {
+    condition     = output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    error_message = "The function and its drain loop run under the roles brought in."
+  }
+}

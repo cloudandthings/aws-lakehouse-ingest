@@ -71,7 +71,7 @@ locals {
   }
 }
 
-# --- Split-loading state machine ----------------------------------------------------
+# --- State machine role and the split-loading state machine ------------------------
 
 data "aws_iam_policy_document" "states_assume" {
   statement {
@@ -83,10 +83,10 @@ data "aws_iam_policy_document" "states_assume" {
   }
 }
 
-resource "aws_iam_role" "loop" {
-  count = local.loop_enabled ? 1 : 0
+resource "aws_iam_role" "states" {
+  count = local.create_states_role ? 1 : 0
 
-  name               = "${var.function_name}-loop"
+  name               = "${var.function_name}-states"
   assume_role_policy = data.aws_iam_policy_document.states_assume.json
   tags               = var.tags
 }
@@ -98,11 +98,11 @@ data "aws_iam_policy_document" "invoke_function" {
   }
 }
 
-resource "aws_iam_role_policy" "loop" {
-  count = local.loop_enabled ? 1 : 0
+resource "aws_iam_role_policy" "states" {
+  count = local.create_states_role ? 1 : 0
 
   name   = "invoke-function"
-  role   = aws_iam_role.loop[0].id
+  role   = aws_iam_role.states[0].id
   policy = data.aws_iam_policy_document.invoke_function.json
 }
 
@@ -110,7 +110,7 @@ resource "aws_sfn_state_machine" "loop" {
   count = local.loop_enabled ? 1 : 0
 
   name       = "${var.function_name}-loop"
-  role_arn   = aws_iam_role.loop[0].arn
+  role_arn   = local.state_machine_role_arn
   definition = jsonencode(local.loop_definition)
   tags       = var.tags
 }

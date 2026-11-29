@@ -25,6 +25,12 @@ locals {
 
   loop_enabled = anytrue([for s in values(var.schedules) : s.loop])
 
+  function_role_arn = var.create_function_role ? aws_iam_role.function[0].arn : var.existing_function_role_arn
+
+  # One role for every state machine of the source; created only when one exists.
+  create_states_role     = var.create_state_machine_role && (local.loop_enabled || var.state_machine_role_needed)
+  state_machine_role_arn = var.create_state_machine_role ? try(aws_iam_role.states[0].arn, null) : var.existing_state_machine_role_arn
+
   # EventBridge runs the schedules only when AWS orchestrates (docs/orchestration/design.md O7).
   scheduled = var.orchestrator == "aws" ? var.schedules : {}
 }
@@ -39,7 +45,7 @@ resource "aws_cloudwatch_log_group" "this" {
 
 resource "aws_lambda_function" "this" {
   function_name = var.function_name
-  role          = aws_iam_role.function.arn
+  role          = local.function_role_arn
   package_type  = "Image"
   image_uri     = var.image_uri
   architectures = [var.architecture]

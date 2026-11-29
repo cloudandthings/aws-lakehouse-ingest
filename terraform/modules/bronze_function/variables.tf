@@ -112,6 +112,23 @@ variable "secret_ids" {
   type        = list(string)
 }
 
+variable "create_function_role" {
+  description = "Create the function role <function_name>-function with exactly the grants derived from the config. False: set existing_function_role_arn."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.create_function_role != (var.existing_function_role_arn != null)
+    error_message = "Set exactly one of create_function_role = true or existing_function_role_arn."
+  }
+}
+
+variable "existing_function_role_arn" {
+  description = "Existing Lambda execution role (with create_function_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
+}
+
 variable "kms_key_arns" {
   description = "KMS keys the function may use (bucket CMK, secrets CMK)."
   type        = list(string)
@@ -148,6 +165,29 @@ variable "orchestrator" {
     condition     = contains(["airflow", "aws"], var.orchestrator)
     error_message = "orchestrator must be airflow or aws."
   }
+}
+
+variable "create_state_machine_role" {
+  description = "Create the role <function_name>-states for this source's state machines (drain loop, db snapshot), allowed to invoke the function. False: set existing_state_machine_role_arn."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.create_state_machine_role != (var.existing_state_machine_role_arn != null)
+    error_message = "Set exactly one of create_state_machine_role = true or existing_state_machine_role_arn."
+  }
+}
+
+variable "existing_state_machine_role_arn" {
+  description = "Existing Step Functions role for this source's state machines (with create_state_machine_role = false). Nothing is attached to it."
+  type        = string
+  default     = null
+}
+
+variable "state_machine_role_needed" {
+  description = "The caller creates a state machine of its own (db snapshot) that runs under the state machine role."
+  type        = bool
+  default     = false
 }
 
 variable "max_loop_iterations" {

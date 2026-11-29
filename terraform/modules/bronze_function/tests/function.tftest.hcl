@@ -194,3 +194,68 @@ run "orchestrator_is_airflow_or_aws" {
 
   expect_failures = [var.orchestrator]
 }
+
+run "existing_roles" {
+  command = plan
+
+  variables {
+    create_function_role            = false
+    existing_function_role_arn      = "arn:aws:iam::123456789012:role/platform/bronze-fn"
+    create_state_machine_role       = false
+    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-states"
+    orchestrator                    = "airflow"
+    vpc_config                      = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role.function) + length(aws_iam_role.states) + length(aws_iam_role.scheduler) == 0
+      && length(aws_iam_role_policy.function) + length(aws_iam_role_policy.states) + length(aws_iam_role_policy_attachment.vpc) == 0
+    )
+    error_message = "Existing roles: no role is created and nothing is attached to the ones brought in."
+  }
+
+  assert {
+    condition     = aws_lambda_function.this.role == var.existing_function_role_arn && aws_sfn_state_machine.loop[0].role_arn == var.existing_state_machine_role_arn
+    error_message = "The function and the drain loop run under the roles brought in."
+  }
+
+  assert {
+    condition     = output.role_name == "bronze-fn" && output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    error_message = "Role outputs are the same shape either way."
+  }
+}
+
+run "state_machine_role_for_the_caller" {
+  command = plan
+
+  variables {
+    schedules                 = {}
+    state_machine_role_needed = true
+  }
+
+  assert {
+    condition     = length(aws_iam_role.states) == 1 && length(aws_sfn_state_machine.loop) == 0
+    error_message = "A caller's own state machine (db snapshot) gets the created role without a loop."
+  }
+}
+
+run "function_role_create_xor_existing" {
+  command = plan
+
+  variables {
+    existing_function_role_arn = "arn:aws:iam::123456789012:role/bronze-fn"
+  }
+
+  expect_failures = [var.create_function_role]
+}
+
+run "state_machine_role_create_xor_existing" {
+  command = plan
+
+  variables {
+    create_state_machine_role = false
+  }
+
+  expect_failures = [var.create_state_machine_role]
+}

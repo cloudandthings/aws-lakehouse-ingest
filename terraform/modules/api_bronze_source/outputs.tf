@@ -9,8 +9,18 @@ output "function_arn" {
 }
 
 output "role_name" {
-  description = "Function execution role name."
+  description = "Function execution role name, created or brought in."
   value       = module.function.role_name
+}
+
+output "role_arn" {
+  description = "Function execution role ARN, created or brought in."
+  value       = module.function.role_arn
+}
+
+output "state_machine_role_arn" {
+  description = "Role of the source's state machines, created or brought in (null when created and no state machine exists)."
+  value       = module.function.state_machine_role_arn
 }
 
 output "schedule_arns" {
