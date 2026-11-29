@@ -28,6 +28,11 @@ db = [
 ]
 
 [dependency-groups]
+airflow = [
+    "apache-airflow>=3.2,<3.3",
+    "apache-airflow-providers-amazon>=9.41.0",
+    "dag-factory==1.1.0",
+]
 # The tests cover both packages, so dev pulls in the db extra.
 dev = [
     "api-bronze[db]",
