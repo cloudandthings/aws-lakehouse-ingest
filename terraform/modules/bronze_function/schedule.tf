@@ -1,6 +1,7 @@
 # Schedules, and the split-loading loop. An incremental run that stops at its time budget
 # returns is_empty=false; the state machine re-invokes until a run lands nothing
-# (docs/api/runs.md, docs/db/modes.md "Time budget and re-invocation").
+# (docs/api/runs.md, docs/db/modes.md "Time budget and re-invocation"). The loop fixes the
+# run date once, so a drain that crosses midnight lands in one year/month/day folder.
 
 locals {
   # Transient Lambda service errors only. A handler error (BrokenPageError, ConfigError,
@@ -24,12 +25,19 @@ locals {
   ]
 
   loop_definition = {
-    Comment = "Split loading for ${var.function_name}: invoke while is_empty is false. Input: {\"event\": <incremental Lambda event>}."
-    StartAt = "Init"
+    Comment = "Split loading for ${var.function_name}: invoke while is_empty is false. Input: {\"event\": <incremental Lambda event>}. Every invocation gets the same partition_date: the event's own, else the UTC date the execution started."
+    StartAt = "RunDate"
     States = {
-      Init = {
+      RunDate = {
         Type       = "Pass"
-        Parameters = { "event.$" = "$.event", iteration = 1 }
+        Parameters = { "partition_date.$" = "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)" }
+        ResultPath = "$.default"
+        Next       = "Init"
+      }
+      Init = {
+        # The event's own partition_date wins (the second object of JsonMerge overrides the first).
+        Type       = "Pass"
+        Parameters = { "event.$" = "States.JsonMerge($.default, $.event, false)", iteration = 1 }
         Next       = "Run"
       }
       Run = {

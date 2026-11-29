@@ -74,6 +74,11 @@ run "snapshot" {
     condition     = jsondecode(aws_sfn_state_machine.snapshot[0].definition) == jsondecode(file("../../../examples/db_snapshot.asl.json"))
     error_message = "The rendered state machine must equal examples/db_snapshot.asl.json (same ARN, MaxConcurrency 4)."
   }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.snapshot_failed[0].metric_name == "ExecutionsFailed" && aws_cloudwatch_metric_alarm.snapshot_failed[0].namespace == "AWS/States"
+    error_message = "The snapshot state machine alarms on a failed execution."
+  }
 }
 
 run "snapshot_needs_concurrency" {

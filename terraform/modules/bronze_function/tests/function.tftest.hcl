@@ -103,6 +103,26 @@ run "function" {
   }
 
   assert {
+    condition = jsondecode(aws_sfn_state_machine.loop[0].definition).States.RunDate == {
+      Type       = "Pass"
+      Parameters = { "partition_date.$" = "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)" }
+      ResultPath = "$.default"
+      Next       = "Init"
+    }
+    error_message = "The loop's run date defaults to the UTC date the execution started."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_sfn_state_machine.loop[0].definition).StartAt == "RunDate"
+      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Init.Parameters["event.$"] == "States.JsonMerge($.default, $.event, false)"
+      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Again.Parameters["event.$"] == "$.event"
+      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Run.Parameters["Payload.$"] == "$.event"
+    )
+    error_message = "Every invocation gets the same partition_date: the event's own, else the default merged in once at the start."
+  }
+
+  assert {
     condition     = jsondecode(aws_scheduler_schedule.this["incremental"].target[0].input) == { event = { source_id = "orders" } }
     error_message = "A looping schedule wraps the event for the state machine."
   }
@@ -182,6 +202,11 @@ run "airflow_plans_no_schedules" {
   assert {
     condition     = length(aws_sfn_state_machine.loop) == 1
     error_message = "The drain loop is still needed: Airflow starts it."
+  }
+
+  assert {
+    condition     = toset([for a in aws_cloudwatch_metric_alarm.loop_failed : a.metric_name]) == toset(["ExecutionsFailed", "ExecutionsTimedOut"])
+    error_message = "The drain loop alarms on failure whoever starts it."
   }
 }
 
