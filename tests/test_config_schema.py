@@ -127,17 +127,33 @@ def test_schema_enums_match_code():
 # --- shipped examples --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["vendor_orders.json", "vendor_countries.json"])
+@pytest.mark.parametrize("name", ["vendor_orders.json", "vendor_countries.json", "vendor.json"])
 def test_api_examples_valid(name):
     data = json.loads((EXAMPLES / name).read_text())
     assert errors(API, data) == []
+    assert python_ok(api_config, data)
 
 
-@pytest.mark.parametrize("name", ["silver_vendor_orders.json"])
+@pytest.mark.parametrize("name", sorted(p.name for p in EXAMPLES.glob("silver_*.json")))
 def test_silver_examples_valid(name):
     data = json.loads((EXAMPLES / name).read_text())
     assert errors(SILVER, data) == []
     assert python_ok(silver_config, data)
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in EXAMPLES.glob("silver_*.json")))
+def test_silver_examples_name_a_bronze_example_table(name):
+    """The pipeline examples pair them: silver reads <bronze_root>/<source_id>/<table>, so source_id is the
+    bronze dataset_name and table one of its resources/tables."""
+    silver = json.loads((EXAMPLES / name).read_text())
+    bronze = [json.loads(p.read_text()) for p in EXAMPLES.glob("*.json") if not p.name.startswith("silver_")]
+    tables = {
+        t["name"]
+        for b in bronze
+        if isinstance(b, dict) and b.get("dataset_name") == silver["source_id"]
+        for t in b.get("resources", b.get("tables", []))
+    }
+    assert silver["table"] in tables
 
 
 def test_db_example_valid():
