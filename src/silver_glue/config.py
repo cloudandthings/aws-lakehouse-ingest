@@ -86,6 +86,11 @@ class SilverConfig:
         """`<source_id>__<table>`: the table's name in the `silver` database."""
         return f"{self.source_id}__{self.table}"
 
+    @property
+    def column_names(self) -> list[str]:
+        """The silver data columns: the configured `columns`, then the `derived` ones."""
+        return [*(c.name for c in self.columns), *(d.name for d in self.derived)]
+
     @classmethod
     def from_json(cls, text: str | bytes) -> SilverConfig:
         try:
@@ -156,6 +161,12 @@ class SilverConfig:
                 raise ConfigError(f"{where} names columns that are not configured: {unknown}")
         if self.cursor is not None and self.cursor not in known:
             raise ConfigError(f"cursor {self.cursor!r} is not a configured column")
+        derived = {d.name for d in self.derived}
+        # rows with a null key or cursor are rejected while reading, before `derived` is computed
+        for where, used in (("key", self.key), ("cursor", (self.cursor,) if self.cursor else ())):
+            clash = sorted(derived.intersection(used))
+            if clash:
+                raise ConfigError(f"{where} names derived columns, which are computed after rows are read: {clash}")
         for where, value in (("soft_delete", self.soft_delete), ("filter", self.filter)):
             if value is not None:
                 _text(value, where)

@@ -4,11 +4,9 @@
 ([silver/design.md](silver/design.md)). One run turns one bronze table's
 `{partition_date, mode}` folder into one Iceberg v2 table, `silver.<source_id>__<table>`.
 
-**Built so far:** the api and db readers and the `scd2` (default), `scd1` and `append` write
-modes, and deletes for `scd2` (tombstones from `full` snapshots, `soft_delete`, the snapshot guard).
-Not built yet, and rejected with `NotImplementedError` before any Spark work: `derived` and
-`filter`. Schema evolution (`ALTER TABLE ADD COLUMN`) is not built either. Rejected rows are counted and logged but not
-yet written to a quarantine table.
+**Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
+modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
+(tombstones from `full` snapshots, `soft_delete`, the snapshot guard).
 
 ## Job arguments
 
@@ -51,7 +49,47 @@ are rejected.
   db `columns`: `{name, source, type?}`. Column and `derived` names are lower case, start with
   a letter (a leading `_` is for metadata columns) and are unique.
 - `key`, `cursor` and `hash_exclude` name configured columns. `append` needs a `cursor`.
+  `key` and `cursor` cannot name a `derived` column (rows are checked for a null key or cursor
+  while reading, before `derived` is computed).
 - `glue`: `worker_type` (`G.1X`, `G.2X`, `R.1X`, ...), `workers` (at least 2), `timeout_min`.
+
+## Expressions: `derived` and `filter`
+
+Both are Spark SQL expressions over the silver columns (the configured `columns`, plus
+earlier `derived` entries). The job runs with **ANSI mode on**, so a bad cast, overflow or
+divide by zero in an expression **fails the run** and nothing is written. Use `try_cast` and
+the other `try_*` functions where dirty data is expected.
+
+1. Each `derived` entry (`{name, expr}`) adds a column, in list order; a later entry may use an
+   earlier one. Derived columns are written to the table and, for `scd2`, are part of
+   `_row_hash` unless listed in `hash_exclude`.
+2. `filter` then keeps only the rows for which it is true (a null result drops the row). Dropped
+   rows are not quarantined and not counted; they never reach silver.
+
+## Quarantine
+
+Rows that cannot reach silver (a bronze `error`, an api payload Spark cannot parse, a null
+`key`, a null `cursor` for `append`/`scd2`) are written to `silver.<source_id>__<table>__quarantine`.
+The table is **created only by a run that has such a row**; a table with clean data never gets
+one. Columns: `reason`, `record_id` (api), `payload` (the api payload text, or for db the
+bronze row as JSON), `payload_raw` (api, undecodable bodies), `_bronze_load_id`, `_landed_at`,
+`mode`, `partition_date` (the run's bronze folder), `_reject_id` (hash that makes a re-run not
+duplicate a row) and `_quarantined_at`. The job summary has `quarantined`, the rows added this
+run, next to `rejects`. Rows are kept indefinitely (`quarantine_retention_days` is applied by
+the maintenance job, not built yet). `_rescued_data` and `_unknown_keys` stay columns of the
+silver table; they are not quarantine.
+
+## Schema evolution
+
+The job creates the table on its first run and afterwards compares the table with the config
+on every run:
+
+- A newly configured column (a `columns` or `derived` entry) is added with
+  `ALTER TABLE ADD COLUMN`. Existing rows read null (and, for `scd2`, keep their `_row_hash`,
+  because nulls are not hashed). The `<table>_current` view is replaced each run so it gains
+  the column too.
+- A column whose type changed, or a column removed from the config, **fails the run**
+  (`SchemaChangeError`), as bronze does. Start a new `table` name to change either.
 
 ## What a run writes (db)
 
@@ -112,7 +150,7 @@ Columns written after the configured ones and `_rescued_data`, `_unknown_keys`:
   changes nothing, not even `_bronze_load_id`.
 - Current rows: `WHERE _valid_to IS NULL` (they all sit in the null partition of the
   `_valid_to` transform). The job also creates the view `<table>_current`
-  (`WHERE _valid_to IS NULL AND NOT _is_deleted`, one row per live key) if it does not exist,
+  (`WHERE _valid_to IS NULL AND NOT _is_deleted`, one row per live key; replaced every run),
   **but only on a catalog that supports Iceberg views**. Iceberg 1.11's Glue catalog (and the
   Hadoop catalog the tests use) has none: there the view is skipped with a warning and
   `current_view` is null ([open-items.md](open-items.md)).
@@ -138,6 +176,8 @@ Only `scd2` has `_is_deleted`; `soft_delete` with another `write_mode` fails wit
   snapshot has no rows (a missing bronze partition counts as empty), or fewer distinct keys than
   `snapshot_guard` (default 0.5) times the table's live keys. Exactly at the limit passes. A table
   with no live keys has nothing to protect, so an empty snapshot there does nothing.
+- `filter` runs before the snapshot is compared: a key whose record the filter drops is absent
+  from the snapshot and is tombstoned. Quarantine rows of a failed guard run are still written.
 - Known limits: a key whose only record in the snapshot is a reject (bronze error, bad payload)
   is absent and so tombstoned until a good snapshot brings it back. Tombstones are dated by
   landing time and versions by source time; clock skew between vendor and AWS can misorder the

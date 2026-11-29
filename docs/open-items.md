@@ -14,9 +14,7 @@ What has not been validated yet, across both packages.
    Top-level response fields (`pagination`, totals) and the whitespace between records
    are not kept. If exact response bytes are ever needed for a dispute, add a separate
    raw zone for those vendors only (see [api/design.md](api/design.md#8-limitations-and-risks)).
-5. Silver: quarantine, `derived`/`filter` and schema
-   evolution are decided in [silver/design.md](silver/design.md) but not built yet
-   ([silver.md](silver.md)). The `scd2` view `<table>_current` (S5) needs a catalog with
+5. Silver: the `scd2` view `<table>_current` (S5) needs a catalog with
    Iceberg views: Iceberg 1.11.0's `GlueCatalog` implements none, so on Glue the job skips
    it. Options (Glue Data Catalog multi-dialect views, an Athena view, the Glue Iceberg REST
    endpoint) are to be settled with SP1.

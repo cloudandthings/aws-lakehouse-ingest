@@ -232,15 +232,3 @@ def test_bad_arguments_fail_before_spark(argv, message):
 
     with pytest.raises(ConfigError, match=message):
         main(argv)
-
-
-@pytest.mark.parametrize(
-    "overrides",
-    [{"filter": "status = 'open'"}],
-)
-def test_features_not_built_yet_fail_clearly(overrides):
-    pytest.importorskip("pyspark", reason="uv sync --group silver")
-    from silver_glue.job import main
-
-    with pytest.raises(NotImplementedError, match="not built yet"):
-        main(args(silver_config("vendor", **overrides)))
