@@ -37,7 +37,7 @@ def row_hash(columns: list[str]) -> Column:
 
 
 def table_columns(cfg: SilverConfig) -> list[str]:
-    return [*(c.name for c in cfg.columns), *TRACKED, VALID_FROM, VALID_TO, IS_DELETED, ROW_HASH, BRONZE_LOAD_ID]
+    return [*cfg.column_names, *TRACKED, VALID_FROM, VALID_TO, IS_DELETED, ROW_HASH, BRONZE_LOAD_ID]
 
 
 def partitioning(cfg: SilverConfig) -> list[str]:
@@ -46,7 +46,7 @@ def partitioning(cfg: SilverConfig) -> list[str]:
 
 def candidates(cfg: SilverConfig, rows: DataFrame) -> DataFrame:
     """The batch as versions: `_valid_from` from `cursor` (landing time without one), hash, no `_valid_to`."""
-    columns = [c.name for c in cfg.columns]
+    columns = cfg.column_names
     valid_from = F.col(cfg.cursor).cast("timestamp") if cfg.cursor else F.col(LANDED_AT)
     hashed = [c for c in columns if c not in cfg.hash_exclude]
     return rows.select(
@@ -133,7 +133,9 @@ def write_scd2(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: st
 
 
 def current_view(spark: SparkSession, name: str) -> str | None:
-    """Create `<name>_current` (live versions: `_valid_to IS NULL AND NOT _is_deleted`) unless it exists.
+    """Create or replace `<name>_current` (live versions: `_valid_to IS NULL AND NOT _is_deleted`).
+
+    Replaced every run, so a column added to the table reaches the view.
 
     Returns the view's name, or None when the catalog cannot hold views: Iceberg 1.11's GlueCatalog
     and Hadoop catalog implement no views (docs/open-items.md). The table is written either way.
@@ -141,7 +143,7 @@ def current_view(spark: SparkSession, name: str) -> str | None:
     view = f"{name}_current"
     try:
         spark.sql(
-            f"CREATE VIEW IF NOT EXISTS {view} AS SELECT * FROM {name} "
+            f"CREATE OR REPLACE VIEW {view} AS SELECT * FROM {name} "
             f"WHERE {VALID_TO} IS NULL AND NOT {IS_DELETED}"
         )
     except UnsupportedOperationException as e:

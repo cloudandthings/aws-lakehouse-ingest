@@ -20,11 +20,13 @@ import binascii
 import logging
 from collections.abc import Sequence
 
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
 
 from bronze_common.config import partition_date
 
 from .config import MODES, ConfigError, SilverConfig
+from .quarantine import quarantine
 from .readers import read_api, read_db
 from .scd2 import current_view, write_scd2
 from .write import write
@@ -37,7 +39,7 @@ GLUE_CATALOG = {
     f"spark.sql.catalog.{CATALOG}.type": "glue",
     f"spark.sql.catalog.{CATALOG}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
 }
-NOT_BUILT = ("derived", "filter", "soft_delete")
+NOT_BUILT = ("soft_delete",)
 
 log = logging.getLogger("silver_glue")
 
@@ -65,11 +67,22 @@ def session(warehouse: str) -> SparkSession:
         .getOrCreate()
     )
     spark.conf.set("spark.sql.session.timeZone", "UTC")
+    spark.conf.set("spark.sql.ansi.enabled", "true")  # S3: a bad cast in `derived` or `filter` fails the run
     if spark.conf.get(f"spark.sql.catalog.{CATALOG}", None) is None:
         for k, v in GLUE_CATALOG.items():
             spark.conf.set(k, v)
     spark.conf.set(f"spark.sql.catalog.{CATALOG}.warehouse", warehouse)
     return spark
+
+
+def apply_expressions(cfg: SilverConfig, rows: DataFrame) -> DataFrame:
+    """`derived` columns in order (each may use the ones before it), then `filter` over all silver columns.
+    ANSI mode is on: a failing expression fails the run (use try_* in the expression to tolerate bad data)."""
+    for d in cfg.derived:
+        rows = rows.withColumn(d.name, F.expr(d.expr))
+    if cfg.filter:
+        rows = rows.where(F.expr(cfg.filter))
+    return rows
 
 
 def main(argv: Sequence[str] | None = None) -> dict:
@@ -89,11 +102,13 @@ def main(argv: Sequence[str] | None = None) -> dict:
     summary["rejects"] = batch.rejects.count()
     if summary["rejects"]:
         log.warning("%s: %d rows cannot reach silver (bronze error, bad payload, null key)", name, summary["rejects"])
+        summary["quarantined"] = quarantine(spark, batch.rejects, name, args.mode, args.day.isoformat())
+    rows = apply_expressions(cfg, batch.rows)
     if cfg.write_mode == "scd2":
-        summary["rows"] = write_scd2(spark, cfg, batch.rows, name)
+        summary["rows"] = write_scd2(spark, cfg, rows, name)
         summary["current_view"] = current_view(spark, name)
     else:
-        summary["rows"] = write(spark, cfg, batch.rows, name)
+        summary["rows"] = write(spark, cfg, rows, name)
     log.info("silver done %s", summary)
     return summary
 

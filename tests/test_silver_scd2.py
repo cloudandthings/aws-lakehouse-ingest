@@ -152,6 +152,17 @@ def test_current_view_returns_exactly_one_row_per_live_key(view_lake):
     lake.silver(scd2_config(lake.source_id))  # an existing view is kept
 
 
+def test_current_view_gains_a_column_the_table_gains(view_lake):
+    lake = view_lake
+    lake.land(rec(1, "2026-11-20T08:00:00Z"))
+    lake.silver(scd2_config(lake.source_id))
+    cfg = scd2_config(lake.source_id, derived=[{"name": "double", "expr": "amount * 2"}])
+
+    lake.silver(cfg)
+
+    assert "double" in lake.spark.table(f"{lake.name}_current").columns
+
+
 @pytest.mark.parametrize(
     ("overrides", "spec", "closed"),
     [
