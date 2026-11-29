@@ -52,8 +52,9 @@ def run_pipeline(
     only when every resource is `sorted_ascending`. Callers loop while the
     result's `is_empty` is false.
     """
+    selected = cfg.resources_for(req)
     if req.mode in ("incremental", "backfill"):
-        missing = [r.name for r in cfg.resources if r.incremental is None]
+        missing = [r.name for r in selected if r.incremental is None]
         if missing:
             raise ConfigError(
                 f"mode={req.mode} needs `incremental` on every resource; missing on {missing}. "
@@ -70,12 +71,12 @@ def run_pipeline(
         pipelines_dir=pipelines_dir,
     )
     pipe = pipe.drop()  # every invocation is a cold start: state comes from bronze
-    resources = [make_resource(cfg, rc, req, run_started) for rc in cfg.resources]
+    resources = [make_resource(cfg, rc, req, run_started) for rc in selected]
 
     limits = [x for x in (max_time_s, cfg.max_time_s) if x is not None]
     limited = False
     if limits and req.mode == "incremental":
-        if all(rc.incremental.sorted_ascending for rc in cfg.resources):
+        if all(rc.incremental.sorted_ascending for rc in selected):
             resources = [r.add_limit(max_time=min(limits)) for r in resources]
             limited = True
         elif cfg.max_time_s is not None:

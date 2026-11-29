@@ -16,6 +16,10 @@ as `year=YYYY/month=MM/day=DD` in the path, in every mode. Absent, it is the UTC
 the invocation starts. A future date fails with `ConfigError`; a past date is allowed. The
 whole run lands under that one date, even if it crosses midnight.
 
+Every event may also carry **`tables`**: a non-empty list of resource `name`s. Only those
+resources run (in every mode); the other resources are not read and their cursors are left
+untouched. An empty list, a non-list or an unknown name fails with `ConfigError`.
+
 Sample events: `examples/events.json`.
 
 - Endpoints without `incremental` can only run as `mode=full`.

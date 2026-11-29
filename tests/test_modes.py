@@ -209,3 +209,35 @@ def test_auth_header_from_secret_ref(bucket, api, pipelines_dir, monkeypatch):
     run_pipeline(SourceConfig.from_dict(cfg), RunRequest(), pipelines_dir=pipelines_dir)
     assert ids(bucket) == ["EV-001"]
     assert "s3cr3t" not in json.dumps(cfg)  # the config document itself holds only the reference
+
+
+def two_resource_cfg(bucket, api) -> SourceConfig:
+    data = make_config(bucket, api.base_url)
+    second = json.loads(json.dumps(data["resources"][0]))
+    second["name"] = "events_b"
+    data["resources"].append(second)
+    return SourceConfig.from_dict(data)
+
+
+def test_tables_runs_only_the_named_resources_and_leaves_other_cursors(bucket, api, pipelines_dir):
+    cfg = two_resource_cfg(bucket, api)
+    api.upsert(event(1, "2026-11-20T10:00:00Z"))
+    req = RunRequest.from_event({"tables": ["events_b"]})
+    result = run_pipeline(cfg, req, pipelines_dir=pipelines_dir)
+    assert result["rows"] == {"events_b": 1}
+    assert cursor_state(bucket, pipelines_dir, table="events_b") == datetime(2026, 11, 20, 10, tzinfo=UTC)
+    assert cursor_state(bucket, pipelines_dir, table="events_raw") is None
+    assert bronze_rows(bucket, "events_raw") == []
+
+
+@pytest.mark.parametrize("tables", [[], "events_b", [1], ["events_b", 3]])
+def test_tables_must_be_a_non_empty_list_of_names(tables):
+    with pytest.raises(ConfigError, match="tables"):
+        RunRequest.from_event({"tables": tables})
+
+
+def test_unknown_table_name_is_a_config_error(bucket, api, pipelines_dir):
+    cfg = two_resource_cfg(bucket, api)
+    with pytest.raises(ConfigError, match="nope"):
+        run_pipeline(cfg, RunRequest.from_event({"tables": ["nope"]}), pipelines_dir=pipelines_dir)
+    assert bronze_rows(bucket, "events_raw") == []
