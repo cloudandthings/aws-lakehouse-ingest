@@ -116,3 +116,104 @@ run "scheduled_dags" {
     error_message = "The snapshot DAG passes its own tables, mode=full and the run date."
   }
 }
+
+run "silver_tasks" {
+  command = plan
+
+  assert {
+    condition     = jsondecode(output.silver_configs.orders_raw) == jsondecode(file("../../../examples/silver_vendor_orders.json"))
+    error_message = "The rendered silver config is the table's config with source_id, table and kind (here already given)."
+  }
+
+  assert {
+    condition = jsondecode(base64decode(yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].script_args["--pipeline_config"])) == merge(
+      jsondecode(file("../../../examples/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" }
+    )
+    error_message = "The Glue task carries the rendered config base64 in --pipeline_config."
+  }
+
+  assert {
+    condition = yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].script_args == {
+      "--pipeline_config" = base64encode(output.silver_configs.countries_raw)
+      "--mode"            = "full"
+      "--partition_date"  = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+      "--bronze_root"     = "s3://lake/bronze"
+      "--warehouse"       = "s3://lake/silver"
+    }
+    error_message = "Silver reads the group's mode folder for the run date (docs/silver/design.md S9)."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].operator == "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
+      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].job_name == "acme-silver"
+      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].trigger_rule == "none_failed"
+      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].pool == "silver__vendor"
+      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].dependencies == ["ingest"]
+    )
+    error_message = "One shared-job Glue task per table, none_failed behind ingest, in the source's pool."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].run_job_kwargs == { WorkerType = "G.1X", NumberOfWorkers = 2, Timeout = 60 }
+    error_message = "Sizing goes into run_job_kwargs (defaults when the config has no glue)."
+  }
+
+  assert {
+    condition = yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].outlets == [{
+      __type__ = "airflow.sdk.Asset"
+      name     = "silver.vendor__countries_raw"
+      uri      = "iceberg://glue_catalog/silver/vendor__countries_raw"
+    }]
+    error_message = "Each Glue task emits an Asset for its silver table."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__snapshot.tasks[0].ignore_downstream_trigger_rules == false
+    error_message = "ingest_needed skips ingest only; silver's none_failed decides (O5)."
+  }
+
+  assert {
+    condition     = output.dag_s3_uri == "s3://airflow-dags/dags/vendor.yaml"
+    error_message = "The YAML is written to <dag_bucket>/<dag_prefix>/<source_id>.yaml."
+  }
+}
+
+run "manual_dag" {
+  command = plan
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__manual.schedule == null
+    error_message = "The manual DAG is triggered by hand."
+  }
+
+  assert {
+    condition     = toset(keys(yamldecode(output.dag_yaml).vendor__manual.params)) == toset(["mode", "window_start", "window_end", "tables", "run_date", "force_ingest"])
+    error_message = "Manual params per O8."
+  }
+
+  assert {
+    condition = yamldecode(output.dag_yaml).vendor__manual.tasks[1].payload == join("", [
+      "{{ {\"source_id\": \"vendor\", \"mode\": params.mode, ",
+      "\"tables\": params.tables or ([\"orders_raw\"] if params.mode != \"full\" else none), ",
+      "\"window_start\": params.window_start or none, \"window_end\": params.window_end or none, ",
+      "\"partition_date\": (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))} | tojson }}",
+    ])
+    error_message = "The manual ingest builds the Lambda event from the params."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__manual.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__countries_raw", "silver__orders_raw"]
+    error_message = "The manual DAG runs silver for every table."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__manual.tasks[2].script_args["--mode"] == "{{ params.mode }}"
+    error_message = "Manual silver reads the mode that was ingested."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__manual.tasks[0].op_kwargs.force_ingest == "{{ params.force_ingest }}"
+    error_message = "force_ingest reaches ingest_needed."
+  }
+}
