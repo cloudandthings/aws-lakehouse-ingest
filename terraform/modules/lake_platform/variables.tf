@@ -1,24 +1,36 @@
 variable "name_prefix" {
-  description = "Prefix for every resource name (ECR repositories, buckets)."
+  description = "Prefix for the names of created resources (bucket, ECR repositories, Glue roles and jobs)."
   type        = string
 }
 
-variable "bronze_bucket_name" {
-  description = "Bronze bucket name. Default: <name_prefix>-bronze. Part of every source's bucket_url, which is part of its dlt state identity: never rename it under running sources."
+variable "create_bucket" {
+  description = "Create the lake bucket <name_prefix>-lake. False: set existing_bucket_name."
+  type        = bool
+  default     = true
+}
+
+variable "existing_bucket_name" {
+  description = "Use this existing bucket as the lake bucket (with create_bucket = false). Part of every source's bucket_url, which is part of its dlt state identity: never change it under running sources."
   type        = string
   default     = null
 }
 
-variable "config_bucket_name" {
-  description = "Bucket holding source configs (CONFIG_URI). Default: <name_prefix>-config."
+variable "bronze_prefix" {
+  description = "Key prefix of bronze (dlt) data in the lake bucket."
   type        = string
-  default     = null
+  default     = "bronze"
 }
 
-variable "config_prefix" {
-  description = "Key prefix under the config bucket; CONFIG_URI becomes s3://<config bucket>/<config_prefix>."
+variable "silver_prefix" {
+  description = "Key prefix of the silver Iceberg warehouse in the lake bucket."
   type        = string
-  default     = "sources"
+  default     = "silver"
+}
+
+variable "artifacts_prefix" {
+  description = "Key prefix of the Glue job scripts and silver_glue.zip in the lake bucket."
+  type        = string
+  default     = "artifacts"
 }
 
 variable "kms_key_arn" {
