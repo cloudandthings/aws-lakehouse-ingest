@@ -133,7 +133,7 @@ def write_scd2(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: st
 
 
 def current_view(spark: SparkSession, name: str) -> str | None:
-    """Create `<name>_current` (live versions: `_valid_to IS NULL AND NOT _is_deleted`) unless it exists.
+    """Create `<name>_current` (live versions: `_valid_to IS NULL AND NOT _is_deleted`) (replaced every run, so a column added to the table reaches it).
 
     Returns the view's name, or None when the catalog cannot hold views: Iceberg 1.11's GlueCatalog
     and Hadoop catalog implement no views (docs/open-items.md). The table is written either way.
@@ -141,7 +141,7 @@ def current_view(spark: SparkSession, name: str) -> str | None:
     view = f"{name}_current"
     try:
         spark.sql(
-            f"CREATE VIEW IF NOT EXISTS {view} AS SELECT * FROM {name} "
+            f"CREATE OR REPLACE VIEW {view} AS SELECT * FROM {name} "
             f"WHERE {VALID_TO} IS NULL AND NOT {IS_DELETED}"
         )
     except UnsupportedOperationException as e:

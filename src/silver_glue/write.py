@@ -34,6 +34,7 @@ def ensure_table(
     """Create the table from the batch's columns on its first run, partitioned by `partitions`
     (default: the config's `partition_by`)."""
     if spark.catalog.tableExists(name):
+        evolve(spark, name, df)
         return
     columns = ", ".join(f"{quote(f.name)} {f.dataType.simpleString()}" for f in df.schema.fields)
     partitions = cfg.partition_by if partitions is None else partitions
@@ -41,6 +42,30 @@ def ensure_table(
     props = ", ".join(f"'{k}'='{v}'" for k, v in TABLE_PROPERTIES.items())
     spark.sql(f"CREATE TABLE IF NOT EXISTS {name} ({columns}) USING iceberg{partitioned} TBLPROPERTIES ({props})")
     log.info("created %s", name)
+
+
+class SchemaChangeError(RuntimeError):
+    """The configured columns no longer match the table in a way that cannot be applied in place."""
+
+
+def evolve(spark: SparkSession, name: str, df: DataFrame) -> list[str]:
+    """Bring the table to the batch's columns (S6): a new column is added with ALTER TABLE ADD COLUMN;
+    a changed type or a removed column fails the run (the same freeze rule as bronze). Returns the added names."""
+    table = {f.name: f.dataType.simpleString() for f in spark.table(name).schema.fields}
+    batch = {f.name: f.dataType.simpleString() for f in df.schema.fields}
+    changed = [f"{c}: {table[c]} -> {batch[c]}" for c in batch if c in table and table[c] != batch[c]]
+    removed = [c for c in table if c not in batch]
+    if changed or removed:
+        raise SchemaChangeError(
+            f"{name}: a column type changed {changed} or columns were removed {removed}; "
+            "silver evolves only by adding columns (a new table name starts over)"
+        )
+    added = [c for c in batch if c not in table]
+    if added:
+        columns = ", ".join(f"{quote(c)} {batch[c]}" for c in added)
+        spark.sql(f"ALTER TABLE {name} ADD COLUMNS ({columns})")
+        log.info("%s: added columns %s", name, added)
+    return added
 
 
 def write(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: str) -> int:
