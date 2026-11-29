@@ -46,6 +46,11 @@ run "create_all" {
   }
 
   assert {
+    condition     = aws_glue_catalog_database.silver[0].name == "silver" && output.database_name == "silver"
+    error_message = "The created Glue database is `silver`: silver_glue.job writes there."
+  }
+
+  assert {
     condition = (
       output.bucket == "test-lake" &&
       output.bronze_root == "s3://test-lake/bronze" &&
@@ -103,6 +108,13 @@ run "bring_all" {
     existing_api_repository_name = "shared-api-bronze"
     create_db_repository         = false
     existing_db_repository_name  = "shared-db-bronze"
+    create_database              = false
+    existing_database_name       = "silver"
+  }
+
+  assert {
+    condition     = length(aws_glue_catalog_database.silver) == 0 && output.database_name == run.create_all.database_name
+    error_message = "An existing silver database is used as is."
   }
 
   assert {
@@ -192,4 +204,35 @@ run "db_repository_neither_created_nor_existing" {
   }
 
   expect_failures = [var.create_db_repository]
+}
+
+run "database_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_database_name = "silver"
+  }
+
+  expect_failures = [var.create_database]
+}
+
+run "database_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_database = false
+  }
+
+  expect_failures = [var.create_database]
+}
+
+run "database_existing_must_be_silver" {
+  command = plan
+
+  variables {
+    create_database        = false
+    existing_database_name = "lake_silver"
+  }
+
+  expect_failures = [var.existing_database_name]
 }

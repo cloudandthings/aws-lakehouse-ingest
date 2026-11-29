@@ -38,6 +38,28 @@ variable "artifacts_prefix" {
   default     = "artifacts"
 }
 
+variable "create_database" {
+  description = "Create the Glue database `silver`. False: set existing_database_name."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.create_database != (var.existing_database_name != null)
+    error_message = "Set exactly one of create_database = true or existing_database_name."
+  }
+}
+
+variable "existing_database_name" {
+  description = "Existing Glue database for silver (with create_database = false). Must be `silver`: the silver job writes to glue_catalog.silver."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.existing_database_name == null || var.existing_database_name == "silver"
+    error_message = "existing_database_name must be \"silver\": silver_glue.job writes to that database."
+  }
+}
+
 variable "noncurrent_version_days" {
   description = "Days a created bucket keeps noncurrent object versions (the artifacts/ rollback window; elsewhere, objects dlt or Iceberg already deleted)."
   type        = number

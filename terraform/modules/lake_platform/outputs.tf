@@ -42,3 +42,8 @@ output "lifecycle_rules" {
   description = "The lifecycle rules the lake bucket needs, one per prefix, as data (an existing bucket gets none applied: merge them where its lifecycle is managed). The bucket must also be versioned."
   value       = local.lifecycle_rules
 }
+
+output "database_name" {
+  description = "Glue database of the silver tables (`silver`)."
+  value       = local.database_name
+}
