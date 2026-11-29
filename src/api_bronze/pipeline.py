@@ -90,6 +90,7 @@ def run_pipeline(
     return {
         "pipeline_name": cfg.pipeline_name,
         "mode": req.mode,
+        "partition_date": req.partition_date.isoformat(),
         "window_start": req.window_start.isoformat() if req.window_start else None,
         "window_end": req.window_end.isoformat() if req.window_end else None,
         "load_ids": list(info.loads_ids),
