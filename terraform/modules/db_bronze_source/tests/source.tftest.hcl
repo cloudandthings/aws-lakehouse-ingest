@@ -91,6 +91,49 @@ run "snapshot_needs_concurrency" {
   expect_failures = [var.snapshot_state_machine]
 }
 
+run "backfill" {
+  command = plan
+
+  variables {
+    reserved_concurrency   = null
+    backfill_state_machine = true
+  }
+
+  assert {
+    condition     = jsondecode(aws_sfn_state_machine.backfill[0].definition) == jsondecode(file("../../../examples/db_backfill.asl.json"))
+    error_message = "The rendered state machine must equal examples/db_backfill.asl.json (same ARN, MaxConcurrency 4)."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.backfill_failed[0].metric_name == "ExecutionsFailed" && aws_cloudwatch_metric_alarm.backfill_failed[0].namespace == "AWS/States"
+    error_message = "The backfill state machine alarms on a failed execution."
+  }
+
+  assert {
+    condition     = aws_sfn_state_machine.backfill[0].role_arn == "arn:aws:iam::123456789012:role/created"
+    error_message = "A backfill state machine gets a created state machine role."
+  }
+}
+
+run "backfill_needs_concurrency" {
+  command = plan
+
+  variables {
+    backfill_state_machine = true
+  }
+
+  expect_failures = [var.backfill_state_machine]
+}
+
+run "no_backfill_unless_asked" {
+  command = plan
+
+  assert {
+    condition     = output.backfill_state_machine_arn == null
+    error_message = "No backfill state machine unless asked."
+  }
+}
+
 run "needs_a_route_to_the_db" {
   command = plan
 

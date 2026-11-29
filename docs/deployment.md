@@ -95,6 +95,13 @@ real table has **not** been measured yet.
 - **db paged snapshots** run `plan`, a `Map` over the pages, then `finalize`:
   [examples/db_snapshot.asl.json](../examples/db_snapshot.asl.json). Every page gets the
   plan's `partition_date`.
+- **db windowed backfills** run `plan` (`plan: backfill`), then a `Map` over the windows,
+  each a `mode: backfill` invocation: [examples/db_backfill.asl.json](../examples/db_backfill.asl.json).
+  Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
+  the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
+  `mode=backfill` partition before re-running a failed execution. Enable it with
+  `backfill_state_machine = true` on `db_bronze_source` (own `pipeline_name`, no reserved
+  concurrency).
 - **Every invocation is a cold start** by design: the local working directory is dropped
   and state is restored from S3 each time. A warm container behaves exactly like a cold
   one.

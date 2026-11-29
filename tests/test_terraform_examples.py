@@ -23,6 +23,23 @@ def test_snapshot_template_matches_example_asl():
     assert json.loads(rendered) == json.loads(EXAMPLE_ASL.read_text())
 
 
+BACKFILL_TEMPLATE = ROOT / "terraform/modules/db_bronze_source/templates/db_backfill.asl.json.tftpl"
+BACKFILL_EXAMPLE = ROOT / "examples/db_backfill.asl.json"
+
+
+def test_backfill_template_matches_example_asl():
+    """The module's windowed backfill state machine is examples/db_backfill.asl.json with two variables."""
+    rendered = BACKFILL_TEMPLATE.read_text().replace("${function_arn}", EXAMPLE_ARN).replace("${max_concurrency}", "4")
+    assert json.loads(rendered) == json.loads(BACKFILL_EXAMPLE.read_text())
+
+
+def test_backfill_template_has_no_other_interpolations():
+    text = BACKFILL_TEMPLATE.read_text()
+    for var in ("${function_arn}", "${max_concurrency}"):
+        text = text.replace(var, "")
+    assert "${" not in text and "%{" not in text
+
+
 def test_template_has_no_other_interpolations():
     text = TEMPLATE.read_text()
     for var in ("${function_arn}", "${max_concurrency}"):

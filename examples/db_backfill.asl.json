@@ -1,0 +1,117 @@
+{
+  "Comment": "db_bronze windowed backfill of one table (docs/db/modes.md): plan -> Map over windows. Execution input: {\"source_id\": \"core_banking_snapshot\", \"table\": \"transactions\", \"windows\": 12, \"partition_date\": \"2026-11-24\"}; partition_date (the run date every window lands under) is optional and defaults to the UTC date the execution started. The source config must use its own pipeline_name (here core_banking_snapshot), never the incremental's: windows run in parallel. Backfill is stateless and appends under mode=backfill. Replace the FunctionName with the function's ARN.",
+  "StartAt": "RunDate",
+  "States": {
+    "RunDate": {
+      "Type": "Choice",
+      "Comment": "The run date: the execution input's partition_date, else the UTC date the execution started",
+      "Choices": [
+        {
+          "Variable": "$.partition_date",
+          "IsPresent": true,
+          "Next": "Plan"
+        }
+      ],
+      "Default": "Today"
+    },
+    "Today": {
+      "Type": "Pass",
+      "Parameters": {
+        "source_id.$": "$.source_id",
+        "table.$": "$.table",
+        "windows.$": "$.windows",
+        "partition_date.$": "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)"
+      },
+      "Next": "Plan"
+    },
+    "Plan": {
+      "Type": "Task",
+      "Comment": "The cursor's MIN/MAX as half-open windows [{table, window_start, window_end}] and the partition_date it was given",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",
+        "Payload": {
+          "source_id.$": "$.source_id",
+          "mode": "plan",
+          "plan": "backfill",
+          "tables.$": "States.Array($.table)",
+          "windows.$": "$.windows",
+          "partition_date.$": "$.partition_date"
+        }
+      },
+      "ResultSelector": {
+        "partition_date.$": "$.Payload.partition_date",
+        "windows.$": "$.Payload.windows"
+      },
+      "ResultPath": "$.plan",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 2,
+          "MaxAttempts": 3,
+          "BackoffRate": 2
+        }
+      ],
+      "Next": "Windows"
+    },
+    "Windows": {
+      "Type": "Map",
+      "Comment": "One backfill invocation per window. MaxConcurrency bounds the load on the source database.",
+      "ItemsPath": "$.plan.windows",
+      "MaxConcurrency": 4,
+      "ItemSelector": {
+        "source_id.$": "$.source_id",
+        "partition_date.$": "$.plan.partition_date",
+        "window.$": "$$.Map.Item.Value"
+      },
+      "ItemProcessor": {
+        "ProcessorConfig": {
+          "Mode": "INLINE"
+        },
+        "StartAt": "Window",
+        "States": {
+          "Window": {
+            "Type": "Task",
+            "Comment": "mode=backfill: [window_start, window_end) lands under year/month/day=<partition_date>/mode=backfill. Stateless: a retried window appends again, so re-run only after clearing the partition.",
+            "Resource": "arn:aws:states:::lambda:invoke",
+            "Parameters": {
+              "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",
+              "Payload": {
+                "source_id.$": "$.source_id",
+                "mode": "backfill",
+                "tables.$": "States.Array($.window.table)",
+                "window_start.$": "$.window.window_start",
+                "window_end.$": "$.window.window_end",
+                "partition_date.$": "$.partition_date"
+              }
+            },
+            "ResultSelector": {
+              "load_ids.$": "$.Payload.load_ids"
+            },
+            "Retry": [
+              {
+                "ErrorEquals": [
+                  "Lambda.ServiceException",
+                  "Lambda.AWSLambdaException",
+                  "Lambda.SdkClientException",
+                  "Lambda.TooManyRequestsException"
+                ],
+                "IntervalSeconds": 2,
+                "MaxAttempts": 3,
+                "BackoffRate": 2
+              }
+            ],
+            "End": true
+          }
+        }
+      },
+      "ResultPath": "$.windows",
+      "End": true
+    }
+  }
+}
