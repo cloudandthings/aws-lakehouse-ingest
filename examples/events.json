@@ -7,5 +7,6 @@
     "mode": "backfill",
     "window_start": "2025-03-01T00:00:00Z",
     "window_end": "2025-04-01T00:00:00Z"
-  }
+  },
+  "dated_run": {"source_id": "vendor_orders", "partition_date": "2026-11-24"}
 }
