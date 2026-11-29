@@ -32,3 +32,15 @@ output "airflow_policy_json" {
   description = "IAM policy for the Airflow role: invoke this pipeline's Lambda, start and watch its state machines, run its Glue jobs (null with orchestrator = aws)."
   value       = local.dag_yaml == null ? null : local.airflow_policy_json
 }
+
+output "custom_job" {
+  description = "The pipeline's custom silver Glue job (null without custom_job)."
+  value = one([for j in aws_glue_job.custom : {
+    name              = j.name
+    arn               = j.arn
+    role_arn          = j.role_arn
+    glue_version      = j.glue_version
+    script_location   = j.command[0].script_location
+    default_arguments = j.default_arguments
+  }])
+}

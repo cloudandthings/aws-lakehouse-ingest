@@ -72,3 +72,8 @@ output "airflow_policy_json" {
   description = "IAM policy document (JSON) for the Airflow role, which lives outside this repo: lambda:InvokeFunction, states:StartExecution/DescribeExecution and the Glue job-run actions on exactly this pipeline's resources."
   value       = module.dags.airflow_policy_json
 }
+
+output "custom_job" {
+  description = "The pipeline's custom silver Glue job: name, arn, role_arn, glue_version, script_location, default_arguments (null without custom_job)."
+  value       = module.dags.custom_job
+}
