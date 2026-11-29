@@ -73,6 +73,45 @@ def test_handler_rejects_unsafe_source_ids(source_id, monkeypatch):
         handler({"source_id": source_id}, None)
 
 
+def test_config_json_env_needs_no_source_id(bucket, api, tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_JSON", json.dumps(make_config(bucket, api.base_url)))
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    api.upsert(event(1, "2026-11-20T08:00:00Z"))
+    assert handler({}, FakeContext())["rows"] == {"events_raw": 1}
+
+
+def test_config_json_wins_over_event_config_and_uri(bucket, api, tmp_path, monkeypatch):
+    from bronze_common.handler import load_config
+
+    good = make_config(bucket, api.base_url)
+    other = dict(good, pipeline_name="from_event")
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    (configs / "s.json").write_text(json.dumps(dict(good, pipeline_name="from_uri")))
+    monkeypatch.setenv("CONFIG_URI", configs.as_uri())
+    monkeypatch.setenv("CONFIG_JSON", json.dumps(dict(good, pipeline_name="from_env")))
+    cfg = load_config({"config": other, "source_id": "s"}, SourceConfig)
+    assert cfg.pipeline_name == "from_env"
+    monkeypatch.delenv("CONFIG_JSON")
+    assert load_config({"config": other, "source_id": "s"}, SourceConfig).pipeline_name == "from_event"
+    assert load_config({"source_id": "s"}, SourceConfig).pipeline_name == "from_uri"
+
+
+def test_malformed_config_json_is_config_error(monkeypatch):
+    monkeypatch.setenv("CONFIG_JSON", "{nope")
+    with pytest.raises(ConfigError, match="CONFIG_JSON"):
+        handler({}, None)
+
+
+def test_db_handler_malformed_config_json(monkeypatch):
+    from db_bronze import ConfigError as DbConfigError
+    from db_bronze.handler import handler as db_handler
+
+    monkeypatch.setenv("CONFIG_JSON", "{nope")
+    with pytest.raises(DbConfigError, match="CONFIG_JSON"):
+        db_handler({}, None)
+
+
 def base_cfg() -> dict:
     return make_config(__import__("pathlib").Path("/tmp/x"), "http://api")
 
