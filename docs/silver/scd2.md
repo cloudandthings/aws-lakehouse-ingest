@@ -1,95 +1,6 @@
-# Silver (Spark 4.1 / Glue 6.0): `silver_glue`
+# Silver write modes, `scd2` history and deletes
 
-`src/silver_glue/` is the shared, config-driven silver job
-([silver/design.md](silver/design.md)). One run turns one bronze table's
-`{partition_date, mode}` folder into one Iceberg v2 table, `silver.<source_id>__<table>`.
-
-**Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
-modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
-(tombstones from `full` snapshots, `soft_delete`, the snapshot guard).
-
-## Job arguments
-
-```
---pipeline_config   base64 of the table's silver config JSON
---mode              incremental | full | backfill: the bronze mode folder to read
---partition_date    YYYY-MM-DD: the pipeline run date (the bronze date folder); not in the future
---bronze_root       bronze root, e.g. s3://lake/bronze
---warehouse         Iceberg warehouse, e.g. s3://lake/silver
-```
-
-Glue's own arguments (`--JOB_NAME`, ...) are ignored. A bad argument or config fails with
-`silver_glue.config.ConfigError`. The entry point is `silver_glue.job.main(argv)`; it returns
-`{table, mode, partition_date, rows, rejects}` (`rows`: rows changed or added; for `scd2`,
-versions inserted, changed or removed), plus `current_view` for `scd2` (see below).
-
-The job reads exactly `<bronze_root>/<source_id>/<table>/year=/month=/day=/mode=<mode>/`, so a
-pipeline's bronze `dataset_name` must be its `source_id`. A missing folder is nothing to do (no
-table is created). Only complete loads are read ([bronze-contract.md](bronze-contract.md#completeness)):
-files whose load id has a `status = 0` row in `_dlt_loads`; for a db `full` run, only loads listed
-in a snapshot manifest `<bronze_root>/<source_id>/_manifests/<table>/*.json` (a single full run
-writes its own; a paged snapshot gets one from `finalize`, listing every page's load). A `full`
-load with no manifest is ignored, so an unfinished snapshot never reaches silver.
-
-The session runs with `spark.sql.session.timeZone=UTC` and the Iceberg SQL extensions. The
-table lives in catalog `glue_catalog`, database `silver`: the Glue Data Catalog
-(`type=glue`, `S3FileIO`) unless the session already defines `glue_catalog`. The job does not
-create the `silver` database.
-
-## Config
-
-One JSON document per silver table, validated by `silver_glue/config.py` (authoritative) and
-mirrored by `schemas/silver.config.schema.json` (`mise run config:validate` picks it by the
-`kind` key). Example: [examples/silver_vendor_orders.json](../examples/silver_vendor_orders.json).
-The keys are the table in [silver/design.md S3](silver/design.md#s3-the-config); unknown keys
-are rejected.
-
-- `source_id` and `table` match `^[a-z][a-z0-9_]*$` with no `__`.
-- api `columns`: `{name, path, type}`; `path` starts with `$.`, `type` is a Spark SQL type.
-  db `columns`: `{name, source, type?}`. Column and `derived` names are lower case, start with
-  a letter (a leading `_` is for metadata columns) and are unique.
-- `key`, `cursor` and `hash_exclude` name configured columns. `append` needs a `cursor`.
-  `key` and `cursor` cannot name a `derived` column (rows are checked for a null key or cursor
-  while reading, before `derived` is computed).
-- `glue`: `worker_type` (`G.1X`, `G.2X`, `R.1X`, ...), `workers` (at least 2), `timeout_min`.
-
-## Expressions: `derived` and `filter`
-
-Both are Spark SQL expressions over the silver columns (the configured `columns`, plus
-earlier `derived` entries). The job runs with **ANSI mode on**, so a bad cast, overflow or
-divide by zero in an expression **fails the run** and nothing is written. Use `try_cast` and
-the other `try_*` functions where dirty data is expected.
-
-1. Each `derived` entry (`{name, expr}`) adds a column, in list order; a later entry may use an
-   earlier one. Derived columns are written to the table and, for `scd2`, are part of
-   `_row_hash` unless listed in `hash_exclude`.
-2. `filter` then keeps only the rows for which it is true (a null result drops the row). Dropped
-   rows are not quarantined and not counted; they never reach silver.
-
-## Quarantine
-
-Rows that cannot reach silver (a bronze `error`, an api payload Spark cannot parse, a null
-`key`, a null `cursor` for `append`/`scd2`) are written to `silver.<source_id>__<table>__quarantine`.
-The table is **created only by a run that has such a row**; a table with clean data never gets
-one. Columns: `reason`, `record_id` (api), `payload` (the api payload text, or for db the
-bronze row as JSON), `payload_raw` (api, undecodable bodies), `_bronze_load_id`, `_landed_at`,
-`mode`, `partition_date` (the run's bronze folder), `_reject_id` (hash that makes a re-run not
-duplicate a row) and `_quarantined_at`. The job summary has `quarantined`, the rows added this
-run, next to `rejects`. Rows are kept indefinitely (`quarantine_retention_days` is applied by
-the maintenance job, not built yet). `_rescued_data` and `_unknown_keys` stay columns of the
-silver table; they are not quarantine.
-
-## Schema evolution
-
-The job creates the table on its first run and afterwards compares the table with the config
-on every run:
-
-- A newly configured column (a `columns` or `derived` entry) is added with
-  `ALTER TABLE ADD COLUMN`. Existing rows read null (and, for `scd2`, keep their `_row_hash`,
-  because nulls are not hashed). The `<table>_current` view is replaced each run so it gains
-  the column too.
-- A column whose type changed, or a column removed from the config, **fails the run**
-  (`SchemaChangeError`), as bronze does. Start a new `table` name to change either.
+What a run writes. Arguments and config keys are in [configuration.md](configuration.md).
 
 ## What a run writes (db)
 
@@ -148,12 +59,14 @@ Columns written after the configured ones and `_rescued_data`, `_unknown_keys`:
 - Several records of one key with the same `_valid_from`: the one from the latest bronze
   load wins; a re-landed copy of a version already in the table (a `lag` window, a re-run)
   changes nothing, not even `_bronze_load_id`.
+- Querying history: `SELECT * FROM silver.<source_id>__<table> WHERE key = ... ORDER BY _valid_from`;
+  the state at time `t` is `_valid_from <= t AND (_valid_to IS NULL OR t < _valid_to)`.
 - Current rows: `WHERE _valid_to IS NULL` (they all sit in the null partition of the
   `_valid_to` transform). The job also creates the view `<table>_current`
   (`WHERE _valid_to IS NULL AND NOT _is_deleted`, one row per live key; replaced every run),
   **but only on a catalog that supports Iceberg views**. Iceberg 1.11's Glue catalog (and the
   Hadoop catalog the tests use) has none: there the view is skipped with a warning and
-  `current_view` is null ([open-items.md](open-items.md)).
+  `current_view` is null ([open-items.md](../open-items.md)).
 
 ## Deletes
 
@@ -184,6 +97,12 @@ Only `scd2` has `_is_deleted`; `soft_delete` with another `write_mode` fails wit
   two within seconds.
 
 Bronze rules a silver job must follow (completeness, manifests, deduplication, backend
-changes) are in [bronze-contract.md](bronze-contract.md). Why silver parses into typed
+changes) are in [bronze-contract.md](../bronze-contract.md). Why silver parses into typed
 Iceberg v2 columns rather than VARIANT is in
-[api/design.md](api/design.md#510-silver).
+[api/design.md](../api/design.md#510-silver).
+
+## Tombstones and clock skew
+
+A tombstone is an ordinary version with `_is_deleted = true`; current live rows are
+`_valid_to IS NULL AND NOT _is_deleted`. Tombstones are dated by bronze landing time, versions
+by source time, so clock skew between vendor and AWS can misorder the two within seconds.
