@@ -1,9 +1,8 @@
 # Design: config-driven silver on Glue (`silver_glue`)
 
 **Status:** designed, not built (27 November 2026). The build is tracked in
-`.scratch/silver-orchestration/` (gitignored). Until it lands, the code in the repo is
-the reference transform in `silver/silver_transform.py`, described in
-[../silver.md](../silver.md); this document replaces that page when the package is built.
+`.scratch/silver-orchestration/` (gitignored). The operator docs for the built
+package are [configuration.md](configuration.md) and [scd2.md](scd2.md).
 
 How bronze and silver runs are scheduled, how the run date travels, and the Terraform
 that deploys all of it are in [../orchestration/design.md](../orchestration/design.md).
@@ -210,7 +209,7 @@ run. Worker type, count and timeout go into the run as `run_job_kwargs`, not arg
 
 - `src/silver_glue/`: `config.py`, readers (`read_api`, `read_db`), `scd2.py`, `quarantine.py`,
   `job.py` (thin Glue entry point), packaged as a zip by a mise task and uploaded by
-  Terraform under `artifacts/`. `silver/silver_transform.py` and its tests are absorbed.
+  Terraform under `artifacts/`.
 - It may use `bronze_common.config.strict_builder` only; `bronze_common` stays free of dlt,
   so the Glue zip does not pull dlt in.
 - Tests: pyspark 4.1.1 with a **local Iceberg Hadoop catalog** (the
