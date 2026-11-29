@@ -189,3 +189,20 @@ def test_a_row_without_its_cursor_is_rejected_not_dated(lake):
 
     assert summary["rejects"] == 1  # EV-2 has no changedAt: no _valid_from
     assert [(v[0], v[2]) for v in versions(lake)] == [("EV-1", "2026-11-20T08:05Z")]
+
+
+def test_without_a_cursor_versions_are_dated_by_landing_time(lake):
+    import pyarrow.parquet as pq
+
+    cfg = scd2_config(lake.source_id, cursor=None)
+    lake.land(rec(1, "2026-11-20T08:00:00Z"))
+    lake.land(rec(1, "2026-11-20T09:00:00Z", amount='"20.00"'))
+
+    lake.silver(cfg)
+
+    files = sorted((lake.bucket / lake.source_id / "events_raw").rglob("*.parquet"))
+    landed = sorted(r["fetched_at"] for f in files for r in pq.read_table(f, columns=["fetched_at"]).to_pylist())
+    df = lake.spark.table(lake.name).orderBy("_valid_from")
+    got = [(r["amount"], r["_valid_from"], r["_valid_to"]) for r in df.collect()]
+    as_local = [t.astimezone().replace(tzinfo=None) for t in landed]  # collect() renders in the host timezone
+    assert [(str(a), f, t) for a, f, t in got] == [("10.00", as_local[0], as_local[1]), ("20.00", as_local[1], None)]
