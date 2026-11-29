@@ -147,3 +147,38 @@ def test_an_invalid_silver_config_names_its_table(tmp_path):
     [error] = tf_configs.check_outputs(outputs(silver_configs=silver), tmp_path / "dags")
 
     assert error.startswith("silver_configs.vendor.orders_raw: ")
+
+
+# --- tf:configs reads `terraform test -json -verbose` -----------------------------------------
+
+
+def terraform_test_json(path: Path, outputs: dict | None, status: str = "pass") -> Path:
+    """The messages tf:configs reads from an example's plan test (Terraform 1.17 machine-readable UI)."""
+    messages = [{"type": "version", "terraform": "1.17.2", "ui": "1.3"}]
+    if outputs is not None:
+        changes = {k: {"actions": ["create"], "before": None, "after": v} for k, v in outputs.items()}
+        messages.append({"type": "test_plan", "@testfile": "tests/plan.tftest.hcl", "@testrun": "plan",
+                         "test_plan": {"output_changes": changes}})
+    messages.append({"type": "test_summary", "test_summary": {"status": status, "passed": 1, "failed": 0}})
+    path.write_text("".join(json.dumps(m) + "\n" for m in messages))
+    return path
+
+
+def test_main_passes_valid_examples(tmp_path):
+    api = terraform_test_json(tmp_path / "api_pipeline.jsonl", outputs())
+    assert tf_configs.main([str(api)]) == 0
+
+
+def test_main_fails_on_an_invalid_config(tmp_path, capsys):
+    bad = outputs(configs={"vendor": json.dumps(json.loads(example("vendor.json")) | {"surprise": 1})})
+    api = terraform_test_json(tmp_path / "api_pipeline.jsonl", outputs())
+    db = terraform_test_json(tmp_path / "db_pipeline.jsonl", bad)
+
+    assert tf_configs.main([str(api), str(db)]) == 1
+    assert "db_pipeline: configs.vendor: " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("rendered", "status"), [(None, "pass"), (outputs(), "fail")])
+def test_main_fails_without_a_passing_plan(tmp_path, rendered, status):
+    """A failed terraform test, or one without the `plan` run, has nothing trustworthy to validate."""
+    assert tf_configs.main([str(terraform_test_json(tmp_path / "x.jsonl", rendered, status))]) == 1

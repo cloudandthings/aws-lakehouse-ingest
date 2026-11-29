@@ -26,6 +26,43 @@ ROOT = Path(__file__).resolve().parent.parent
 SCAFFOLDING = ROOT / "airflow"
 # dag-factory's top-level keys that are not DAGs
 NOT_DAGS = ("default", "task_groups")
+CHECKED = ("configs", "silver_configs", "dags")
+
+
+def main(argv: list[str]) -> int:
+    """argv: one `terraform test -json -verbose` output file per example, named `<example>.<ext>`."""
+    failed = False
+    with tempfile.TemporaryDirectory(prefix="tf_configs_") as tmp:
+        for name in argv:
+            example = Path(name).stem
+            try:
+                outputs = planned_outputs(Path(name).read_text().splitlines())
+                errors = check_outputs(outputs, Path(tmp) / example)
+            except ValueError as e:
+                errors = [str(e)]
+            for error in errors:
+                print(f"{example}: {error}")
+            if not errors:
+                counts = ", ".join(f"{len(outputs.get(k) or {})} {k}" for k in CHECKED)
+                print(f"{example}: ok ({counts})")
+            failed |= bool(errors)
+    return 1 if failed else 0
+
+
+def planned_outputs(lines: list[str]) -> dict[str, Any]:
+    """The outputs the passing `plan` run planned, from Terraform's machine-readable test UI."""
+    messages = [json.loads(line) for line in lines if line.strip()]
+    summary = next((m["test_summary"] for m in messages if m.get("type") == "test_summary"), None)
+    if summary is None or summary.get("status") != "pass":
+        raise ValueError(f"terraform test did not pass: {summary}")
+    plans = [m["test_plan"] for m in messages if m.get("type") == "test_plan" and m.get("@testrun") == "plan"]
+    if len(plans) != 1:
+        raise ValueError(f"expected one test_plan of a run named plan (terraform test -verbose), got {len(plans)}")
+    changes = plans[0]["output_changes"]
+    missing = [k for k in CHECKED if k not in changes or "after" not in changes[k]]
+    if missing:
+        raise ValueError(f"outputs missing or unknown at plan: {', '.join(missing)}")
+    return {k: v["after"] for k, v in changes.items() if "after" in v}
 
 
 def check_outputs(outputs: dict[str, Any], dags_folder: Path) -> list[str]:
@@ -97,3 +134,11 @@ class _Failures(logging.Handler):
     def emit(self, record):
         if record.msg == "Failed to load dag from %s" and record.exc_info:
             self.by_file[str(Path(record.args[0]).absolute())] = repr(record.exc_info[1])
+
+
+if __name__ == "__main__":
+    # Never read the developer's ~/airflow: a throwaway AIRFLOW_HOME, set before Airflow is imported.
+    with tempfile.TemporaryDirectory(prefix="airflow_home_") as home:
+        os.environ["AIRFLOW_HOME"] = home
+        os.environ["AIRFLOW__CORE__LOAD_EXAMPLES"] = "False"
+        sys.exit(main(sys.argv[1:]))
