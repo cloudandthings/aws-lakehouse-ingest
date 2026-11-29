@@ -60,6 +60,40 @@ variable "existing_database_name" {
   }
 }
 
+variable "create_glue_role" {
+  description = "Create the Glue role <name_prefix>-silver-glue for the silver job (and the maintenance job unless it has its own). False: set existing_glue_role_arn."
+  type        = bool
+  default     = true
+
+  validation {
+    condition     = var.create_glue_role != (var.existing_glue_role_arn != null)
+    error_message = "Set exactly one of create_glue_role = true or existing_glue_role_arn."
+  }
+}
+
+variable "existing_glue_role_arn" {
+  description = "Existing role for the Glue jobs (with create_glue_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
+}
+
+variable "create_maintenance_role" {
+  description = "Give the maintenance job its own created role, <name_prefix>-iceberg-maintenance. Default: it shares the Glue role."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !(var.create_maintenance_role && var.existing_maintenance_role_arn != null)
+    error_message = "Set at most one of create_maintenance_role = true or existing_maintenance_role_arn."
+  }
+}
+
+variable "existing_maintenance_role_arn" {
+  description = "Existing role for the maintenance job only. Default: it shares the Glue role."
+  type        = string
+  default     = null
+}
+
 variable "noncurrent_version_days" {
   description = "Days a created bucket keeps noncurrent object versions (the artifacts/ rollback window; elsewhere, objects dlt or Iceberg already deleted)."
   type        = number

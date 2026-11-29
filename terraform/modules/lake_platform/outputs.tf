@@ -47,3 +47,13 @@ output "database_name" {
   description = "Glue database of the silver tables (`silver`)."
   value       = local.database_name
 }
+
+output "glue_role_arn" {
+  description = "Role of the silver Glue job (and of pipelines' custom silver jobs)."
+  value       = local.glue_role_arn
+}
+
+output "maintenance_role_arn" {
+  description = "Role of the iceberg_maintenance job (the Glue role unless separated)."
+  value       = local.maintenance_role_arn
+}

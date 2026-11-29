@@ -28,6 +28,18 @@ override_resource {
   values          = { id = "test-lake", arn = "arn:aws:s3:::test-lake" }
 }
 
+override_resource {
+  target          = aws_iam_role.glue["silver"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/test-silver-glue" }
+}
+
+override_resource {
+  target          = aws_iam_role.glue["maintenance"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/test-iceberg-maintenance" }
+}
+
 variables {
   name_prefix = "test"
 }
@@ -48,6 +60,33 @@ run "create_all" {
   assert {
     condition     = aws_glue_catalog_database.silver[0].name == "silver" && output.database_name == "silver"
     error_message = "The created Glue database is `silver`: silver_glue.job writes there."
+  }
+
+  assert {
+    condition     = keys(aws_iam_role.glue) == ["silver"] && aws_iam_role.glue["silver"].name == "test-silver-glue"
+    error_message = "One Glue role by default, <name_prefix>-silver-glue."
+  }
+
+  assert {
+    condition     = output.maintenance_role_arn == output.glue_role_arn
+    error_message = "The maintenance job shares the silver role by default."
+  }
+
+  assert {
+    condition = jsonencode({
+      for st in data.aws_iam_policy_document.glue["silver"].statement : st.sid => sort(tolist(st.resources))
+      if contains(["ReadBronze", "ReadArtifacts", "ReadWriteSilver"], st.sid)
+      }) == jsonencode({
+      ReadArtifacts   = ["arn:aws:s3:::test-lake/artifacts/*"]
+      ReadBronze      = ["arn:aws:s3:::test-lake/bronze/*"]
+      ReadWriteSilver = ["arn:aws:s3:::test-lake/silver/*"]
+    })
+    error_message = "The silver role reads bronze/ and artifacts/ and writes silver/."
+  }
+
+  assert {
+    condition     = length([for st in data.aws_iam_policy_document.glue["silver"].statement : st if st.sid == "Kms"]) == 0
+    error_message = "No KMS grant without kms_key_arn."
   }
 
   assert {
@@ -110,6 +149,17 @@ run "bring_all" {
     existing_db_repository_name  = "shared-db-bronze"
     create_database              = false
     existing_database_name       = "silver"
+    create_glue_role             = false
+    existing_glue_role_arn       = "arn:aws:iam::123456789012:role/shared-glue"
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role.glue) == 0 && length(aws_iam_role_policy.glue) == 0 &&
+      output.glue_role_arn == "arn:aws:iam::123456789012:role/shared-glue" &&
+      output.maintenance_role_arn == output.glue_role_arn
+    )
+    error_message = "An existing role is used as is: no role, no policy attached to it."
   }
 
   assert {
@@ -235,4 +285,84 @@ run "database_existing_must_be_silver" {
   }
 
   expect_failures = [var.existing_database_name]
+}
+
+run "separate_maintenance_role" {
+  command = plan
+
+  variables {
+    create_maintenance_role = true
+  }
+
+  assert {
+    condition     = aws_iam_role.glue["maintenance"].name == "test-iceberg-maintenance" && output.maintenance_role_arn != output.glue_role_arn
+    error_message = "create_maintenance_role gives the maintenance job its own role."
+  }
+
+  assert {
+    condition     = jsonencode(sort([for st in data.aws_iam_policy_document.glue["maintenance"].statement : st.sid if startswith(st.sid, "Read")])) == jsonencode(["ReadArtifacts", "ReadWriteSilver"])
+    error_message = "The maintenance role does not read bronze."
+  }
+}
+
+run "existing_maintenance_role" {
+  command = plan
+
+  variables {
+    existing_maintenance_role_arn = "arn:aws:iam::123456789012:role/maint"
+  }
+
+  assert {
+    condition     = keys(aws_iam_role.glue) == ["silver"] && output.maintenance_role_arn == "arn:aws:iam::123456789012:role/maint"
+    error_message = "An existing maintenance role is used as is."
+  }
+}
+
+run "kms_key" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:123456789012:key/k"
+  }
+
+  assert {
+    condition     = jsonencode([for st in data.aws_iam_policy_document.glue["silver"].statement : sort(tolist(st.actions)) if st.sid == "Kms"]) == jsonencode([["kms:Decrypt", "kms:GenerateDataKey"]])
+    error_message = "With kms_key_arn, created roles may use the key."
+  }
+
+  assert {
+    condition     = one(aws_s3_bucket_server_side_encryption_configuration.lake[0].rule).apply_server_side_encryption_by_default[0].kms_master_key_id == "arn:aws:kms:eu-west-1:123456789012:key/k"
+    error_message = "A created bucket is encrypted with the key."
+  }
+}
+
+run "glue_role_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_glue_role_arn = "arn:aws:iam::123456789012:role/x"
+  }
+
+  expect_failures = [var.create_glue_role]
+}
+
+run "glue_role_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_glue_role = false
+  }
+
+  expect_failures = [var.create_glue_role]
+}
+
+run "maintenance_role_both_created_and_existing" {
+  command = plan
+
+  variables {
+    create_maintenance_role       = true
+    existing_maintenance_role_arn = "arn:aws:iam::123456789012:role/x"
+  }
+
+  expect_failures = [var.create_maintenance_role]
 }
