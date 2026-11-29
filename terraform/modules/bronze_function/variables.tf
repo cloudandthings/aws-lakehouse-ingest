@@ -6,16 +6,6 @@ variable "function_name" {
   type        = string
 }
 
-variable "source_id" {
-  description = "Default scheduled events carry this source_id."
-  type        = string
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]*$", var.source_id))
-    error_message = "source_id must be a plain name: no '/', not starting with '.'."
-  }
-}
-
 variable "config" {
   description = "The source config document (decoded JSON). Passed as-is in CONFIG_JSON; the handler validates it. With the other variables it must fit Lambda's 4 KB environment."
   type        = any

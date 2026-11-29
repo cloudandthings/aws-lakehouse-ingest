@@ -1,7 +1,8 @@
 # Deploying on Lambda
 
 Build one image per package (and per architecture, for api) and use it for every source
-of that package. A source is a config document in S3 plus a function.
+of that package. A source is a config document plus a function; Terraform passes the
+config in the function's `CONFIG_JSON`.
 
 ## Function settings
 
@@ -14,14 +15,18 @@ of that package. A source is a config document in S3 plus a function.
 | Ephemeral storage | 2–10 GB | 2–10 GB | dlt buffers files in `/tmp` before upload |
 | Reserved concurrency | **1** per incremental function | **1** per incremental function | Two concurrent runs of one pipeline both read state, and the last writer wins |
 | Network | Outbound to the API | VPC with a route to the database, and to S3 and Secrets Manager (endpoints or NAT) | |
-| IAM | Read `CONFIG_URI`; list/read/write the bronze and quarantine prefixes; `secretsmanager:GetSecretValue` on the referenced secrets | Same, bronze prefix only (incl. `_manifests`) | Confirm the minimal S3 action set on the first real-S3 run |
+| IAM | List/read/write the bronze and quarantine prefixes (and read `CONFIG_URI` if the config lives there); `secretsmanager:GetSecretValue` on the referenced secrets | Same, bronze prefix only (incl. `_manifests`) | Confirm the minimal S3 action set on the first real-S3 run |
 
 ## Environment
 
 | Variable | Meaning |
 |---|---|
 | `CONFIG_JSON` | The source config as inline JSON. Read first: it wins over the event's `config` and over `CONFIG_URI`, and `source_id` is then optional. Invalid JSON fails with `ConfigError` naming the variable. |
-| `CONFIG_URI` | Where `source_id` configs live (fsspec URL, e.g. `s3://config-bucket/sources`); config is read from `${CONFIG_URI}/${source_id}.json`. Required with `source_id`. |
+| `CONFIG_URI` | Where `source_id` configs live (fsspec URL, e.g. `s3://config-bucket/sources`); config is read from `${CONFIG_URI}/${source_id}.json`. Required with `source_id` when neither `CONFIG_JSON` nor the event's `config` is given. The Terraform modules do not set it. |
+
+Lambda allows **4 KB of environment variables in total** (not adjustable), so the config
+in `CONFIG_JSON` has to fit beside the other variables. The Terraform modules fail `plan`
+when it does not, measured conservatively as the UTF-8 size of the whole variable map as JSON.
 | `SAFETY_MARGIN_S` | Seconds kept free before the Lambda timeout. Default 120; the budget is never under 60 s. |
 | `LOG_LEVEL` | Default `INFO`. |
 | `ORACLE_CLIENT_LIB_DIR` | db image only, set by the image: Instant Client directory. When set, oracledb enters thick mode at import and a broken client fails the cold start. |
@@ -72,8 +77,14 @@ real table has **not** been measured yet.
 
 ## Orchestration
 
+- **Who triggers runs:** each source module has `orchestrator = "aws"` (default: its
+  schedules become EventBridge Scheduler schedules) or `"airflow"` (no schedules are
+  created, so two orchestrators never both run a source; the state machines still exist
+  for Airflow to start).
 - **Steady state:** schedule `{"source_id": ...}`. With split loading, a Step Function
-  loops while `is_empty` is false.
+  loops while `is_empty` is false. It fixes the run date once (the event's
+  `partition_date`, else the UTC date the execution started) and passes it to every
+  invocation, so a drain that crosses midnight lands in one folder.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
   the same function execute one at a time. To run windows in parallel, or to run a db
   paged snapshot, deploy a second function with a copy of the config whose
@@ -82,7 +93,8 @@ real table has **not** been measured yet.
   state rows, so they must never share a pipeline name with a concurrently running
   incremental.
 - **db paged snapshots** run `plan`, a `Map` over the pages, then `finalize`:
-  [examples/db_snapshot.asl.json](../examples/db_snapshot.asl.json).
+  [examples/db_snapshot.asl.json](../examples/db_snapshot.asl.json). Every page gets the
+  plan's `partition_date`.
 - **Every invocation is a cold start** by design: the local working directory is dropped
   and state is restored from S3 each time. A warm container behaves exactly like a cold
   one.
@@ -90,6 +102,8 @@ real table has **not** been measured yet.
 ## Alarms
 
 - Lambda `Errors` per function.
+- Step Functions: every state machine alarms on a failed execution (the drain loop also
+  on a timed-out one), since state machines run without Airflow too.
 - api: a log metric filter on `BrokenPageError` separates "vendor sent garbage" from
   other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
@@ -99,8 +113,9 @@ real table has **not** been measured yet.
 ## Terraform
 
 `terraform/modules/api_bronze_source` and `terraform/modules/db_bronze_source` encode
-this section (function, IAM derived from the config, schedules, the split-loading loop,
-alarms; for db also the VPC security group and the paged-snapshot state machine), and
+this section (function with the config in `CONFIG_JSON`, IAM derived from the config,
+schedules, the split-loading loop, alarms; for db also the VPC security group and the
+paged-snapshot state machine), and
 `terraform/examples/` deploys the sample sources. `terraform/modules/lake_platform` holds
 what they share ([Lake platform](#lake-platform)). See
 [terraform/README.md](../terraform/README.md).
@@ -189,6 +204,27 @@ An existing maintenance role (`existing_maintenance_role_arn`) needs the same wi
 Lambda S3 action set, they are a first guess until the first real run
 ([open-items.md](open-items.md) item 1).
 
+The source modules take an existing **function role** (`create_function_role = false`,
+`existing_function_role_arn`) and an existing **state machine role**
+(`create_state_machine_role = false`, `existing_state_machine_role_arn`) the same way.
+The module output `grants` lists the S3 prefixes and secrets derived from the config.
+
+An existing function role must trust `lambda.amazonaws.com` and allow:
+
+| Action | Resource |
+|---|---|
+| `logs:CreateLogStream`, `logs:PutLogEvents` | `log-group:/aws/lambda/<function_name>:*` |
+| `s3:ListBucket` (condition `s3:prefix` = the prefix and `<prefix>/*`) | Each bucket in `grants.s3_data_urls` |
+| `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | `<bucket>/<prefix>/*` for each of `grants.s3_data_urls` (api: dataset and quarantine; db: dataset, incl. `_manifests`) |
+| `secretsmanager:GetSecretValue` | Each of `grants.secret_ids` |
+| `kms:Decrypt`, `kms:GenerateDataKey` | The bucket and secrets keys, when they are customer managed |
+| `AWSLambdaVPCAccessExecutionRole` (managed policy) | db only: the function runs in a VPC |
+
+An existing state machine role (one per source, for the drain loop and the db snapshot)
+must trust `states.amazonaws.com` and allow `lambda:InvokeFunction` on the function's ARN
+and `<arn>:*`. With `orchestrator = "aws"` the module still creates the EventBridge
+Scheduler role for the schedules.
+
 ## Operations
 
 - **Re-run a period:** run a `backfill` window. It is append-only, and silver dedups.
@@ -196,8 +232,8 @@ Lambda S3 action set, they are a first guess until the first real run
   starts from `initial_value`. Do not delete `_dlt_loads/` objects: silver uses them to
   decide which data files are complete. Never delete bronze data prefixes to do this
   either: dlt also wipes local state when its dataset disappears.
-- **Adding a source:** a config JSON in `CONFIG_URI`, a function (image +
-  event/schedule), and IAM. For a database, run `{"mode": "validate"}` first.
+- **Adding a source:** a source module block with the config (it becomes `CONFIG_JSON`),
+  the image and its schedules. For a database, run `{"mode": "validate"}` first.
 - **Upgrading dlt** (pinned at 1.32.0 on purpose): the api envelope relies on
   RESTClient internals (the response hook replacing the default `raise_for_status`,
   and every paginator parsing through `response.json()`), and both packages rely on

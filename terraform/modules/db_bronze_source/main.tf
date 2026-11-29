@@ -77,7 +77,6 @@ module "function" {
   source = "../bronze_function"
 
   function_name = local.function_name
-  source_id     = var.source_id
   config        = var.config
 
   image_uri            = var.image_uri

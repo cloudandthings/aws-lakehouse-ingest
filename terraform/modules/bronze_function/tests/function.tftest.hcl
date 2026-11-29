@@ -25,7 +25,6 @@ mock_provider "aws" {
 
 variables {
   function_name        = "fn"
-  source_id            = "orders"
   config               = { pipeline_name = "orders" }
   image_uri            = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
   architecture         = "arm64"

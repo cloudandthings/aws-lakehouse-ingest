@@ -1,6 +1,11 @@
 variable "source_id" {
   description = "Source id: names the function and is carried by the default scheduled event."
   type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]*$", var.source_id))
+    error_message = "source_id must be a plain name: no '/', not starting with '.'."
+  }
 }
 
 variable "config" {

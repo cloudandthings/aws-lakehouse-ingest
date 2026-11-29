@@ -9,7 +9,7 @@ been planned against a mocked AWS provider only; like the rest of the project, t
 modules/
   lake_platform/       once per environment: lake bucket (bronze/, silver/, artifacts/), ECR repositories,
                        Glue database silver, Glue role(s), shared silver and iceberg_maintenance jobs
-  api_bronze_source/   one API source: config object + function + schedules + alarms
+  api_bronze_source/   one API source: function (config in CONFIG_JSON) + schedules + alarms
   db_bronze_source/    one database source: same, in a VPC, + optional paged-snapshot state machine
   bronze_function/     internal: what the two source modules share
 examples/
@@ -46,14 +46,13 @@ existing bucket's lifecycle configuration would be replaced whole. The rules are
 gets nothing attached; what it must allow is in
 [docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have).
 
-The examples use the platform for bronze only (jobs off). Until the functions read their
-config from `CONFIG_JSON`, they write the config objects to `artifacts/configs/` in the lake
-bucket.
+The examples use the platform for bronze only (jobs off).
 
 ## What a source module encodes
 
 A source is a config document plus a function. Pass the config as decoded JSON; the
-module uploads it to `<CONFIG_URI>/<source_id>.json` and derives from it:
+module passes it to the function in the `CONFIG_JSON` environment variable (output
+`config_json`, to validate before apply) and derives from it:
 
 | From the config | Becomes |
 |---|---|
@@ -67,12 +66,24 @@ module uploads it to `<CONFIG_URI>/<source_id>.json` and derives from it:
 The module output `grants` shows what was derived. The S3 action set is a first guess:
 confirm it on the first real-S3 run.
 
-Defaults (module variables): 900 s timeout (`timeout_s`), `SAFETY_MARGIN_S` 120
+Lambda allows 4 KB of environment variables in total, so a precondition fails `plan` when
+the config does not fit beside `SAFETY_MARGIN_S` and `LOG_LEVEL` (measured conservatively:
+the whole variable map as JSON, in UTF-8 bytes). Shorten the config: drop defaults, keep
+long values in secrets.
+
+**Roles** are created or brought in, like the platform's components: `create_function_role`
+or `existing_function_role_arn`, and `create_state_machine_role` or
+`existing_state_machine_role_arn` (one role for all the source's state machines), exactly
+one of each pair. A role the module did not create gets nothing attached: `grants` is then
+what it must allow ([docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
+The outputs `role_name`, `role_arn` and `state_machine_role_arn` are the same either way.
+
+Defaults (module variables): `orchestrator = "aws"`, 900 s timeout (`timeout_s`), `SAFETY_MARGIN_S` 120
 (`safety_margin_s`), reserved concurrency 1 (override with `null` only for a function
 whose config has its own `pipeline_name`). Fixed by the modules: container image,
 Lambda's own async retries off (a failed run lands nothing and holds the
-cursor; the next scheduled run retries), `Errors` alarm, and on api sources a
-`BrokenPageError` log-metric alarm. db functions are x86_64 in a VPC; their subnets need a
+cursor; the next scheduled run retries), `Errors` alarm, a failure alarm on every state
+machine, and on api sources a `BrokenPageError` log-metric alarm. db functions are x86_64 in a VPC; their subnets need a
 path to S3 and Secrets Manager (VPC endpoints or NAT).
 
 **Schedules** (`schedules = { name = { expression, event, loop } }`) use EventBridge
@@ -80,11 +91,19 @@ Scheduler. `event` defaults to `{"source_id": ...}`. `loop = true` runs the even
 a state machine that re-invokes while `is_empty` is false, capped by
 `max_loop_iterations` (reaching it fails the execution, which alarms). Only incremental
 events may loop: a full or backfill run returns `is_empty: false` whenever it lands rows.
+The loop fixes `partition_date` once (the event's own, else the UTC date the execution
+started) and passes it to every invocation. Start it with `{"event": <Lambda event>}`.
+
+**`orchestrator`**: `"aws"` creates the schedules; `"airflow"` creates none (and no
+scheduler role), so two orchestrators never both run a source. A looping schedule still
+creates the drain-loop state machine, for Airflow to start. Output `schedule_arns` lists
+what was created.
 
 **Paged snapshots** (db, `snapshot_state_machine = true`): the state machine is
 `examples/db_snapshot.asl.json` rendered with the function ARN; `tests/test_terraform_examples.py`
 keeps the two identical. Start an execution with
-`{"source_id": "...", "table": "...", "page_size": N}`.
+`{"source_id": "...", "table": "...", "page_size": N}` and optionally `"partition_date"`;
+every page lands under the plan's date.
 
 ## Deploying an example
 
@@ -107,7 +126,7 @@ terraform apply -var image_tag="$tag"               # everything else
 
 The db example is the same with `db_repository_url` and `mise run docker:build --db`.
 Repositories are immutable-tagged, so every build needs a new tag. Changing a config is a
-`terraform apply` (the object changes; the function reads it on the next run). Never
+`terraform apply` (it updates the function's `CONFIG_JSON`; the next run uses it). Never
 change `pipeline_name`, `dataset_name` or `bucket_url` of a running source: that restarts
 it from `initial_value`.
 
