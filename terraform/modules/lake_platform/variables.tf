@@ -38,8 +38,14 @@ variable "artifacts_prefix" {
   default     = "artifacts"
 }
 
+variable "noncurrent_version_days" {
+  description = "Days a created bucket keeps noncurrent object versions (the artifacts/ rollback window; elsewhere, objects dlt or Iceberg already deleted)."
+  type        = number
+  default     = 30
+}
+
 variable "kms_key_arn" {
-  description = "Customer managed KMS key for both buckets. Null uses SSE-S3. With a CMK, grant every function kms:Decrypt and kms:GenerateDataKey on it."
+  description = "Customer managed KMS key. Null uses SSE-S3. Encrypts a created bucket and created ECR repositories, is granted to created Glue roles and backs the Glue security configuration. Grant every function kms:Decrypt and kms:GenerateDataKey on it."
   type        = string
   default     = null
 }

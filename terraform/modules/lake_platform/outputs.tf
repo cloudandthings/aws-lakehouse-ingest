@@ -27,3 +27,8 @@ output "artifacts_root" {
   description = "s3://<bucket>/<artifacts_prefix>: Glue job scripts and silver_glue.zip."
   value       = "s3://${local.bucket}/${var.artifacts_prefix}"
 }
+
+output "lifecycle_rules" {
+  description = "The lifecycle rules the lake bucket needs, one per prefix, as data (an existing bucket gets none applied: merge them where its lifecycle is managed). The bucket must also be versioned."
+  value       = local.lifecycle_rules
+}

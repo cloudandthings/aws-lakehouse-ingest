@@ -46,6 +46,75 @@ run "create_all" {
     )
     error_message = "Prefix roots are s3://<bucket>/<prefix>."
   }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_versioning.lake) == 1 &&
+      length(aws_s3_bucket_server_side_encryption_configuration.lake) == 1 &&
+      one(aws_s3_bucket_server_side_encryption_configuration.lake[0].rule).apply_server_side_encryption_by_default[0].sse_algorithm == "AES256"
+    )
+    error_message = "A created bucket is versioned and encrypted (SSE-S3 without kms_key_arn)."
+  }
+
+  assert {
+    condition = {
+      for r in aws_s3_bucket_lifecycle_configuration.lake[0].rule : r.filter[0].prefix => {
+        transition = [for t in r.transition : { days = t.days, storage_class = t.storage_class }]
+        expiration = length(r.expiration)
+        abort      = r.abort_incomplete_multipart_upload[0].days_after_initiation
+      }
+      } == {
+      "bronze/"    = { transition = [{ days = 30, storage_class = "INTELLIGENT_TIERING" }], expiration = 1, abort = 7 }
+      "silver/"    = { transition = [], expiration = 1, abort = 7 }
+      "artifacts/" = { transition = [], expiration = 1, abort = 7 }
+    }
+    error_message = "Lifecycle per O12: bronze tiers after 30 days, silver gets no transition, nothing expires a current object."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_s3_bucket_lifecycle_configuration.lake[0].rule :
+      r.expiration[0].expired_object_delete_marker == true && r.noncurrent_version_expiration[0].noncurrent_days == 30
+    ])
+    error_message = "Expiration removes only expired delete markers and noncurrent versions (versioning is bucket-wide)."
+  }
+
+  assert {
+    condition     = output.lifecycle_rules[1] == { id = "silver", prefix = "silver/", transition = null, noncurrent_version_expiration_days = 30, abort_incomplete_multipart_upload_days = 7, expired_object_delete_marker = true }
+    error_message = "The required rules are output as data, for an existing bucket's owner to merge."
+  }
+}
+
+run "bring_all" {
+  command = plan
+
+  variables {
+    create_bucket        = false
+    existing_bucket_name = "test-lake"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket.lake) == 0 &&
+      length(aws_s3_bucket_lifecycle_configuration.lake) == 0 &&
+      length(aws_s3_bucket_versioning.lake) == 0 &&
+      length(aws_s3_bucket_server_side_encryption_configuration.lake) == 0 &&
+      length(aws_s3_bucket_public_access_block.lake) == 0 &&
+      length(aws_s3_bucket_ownership_controls.lake) == 0
+    )
+    error_message = "An existing bucket gets no bucket-level resources (lifecycle, versioning, encryption, access)."
+  }
+
+  assert {
+    condition = (
+      output.bucket == run.create_all.bucket &&
+      output.bronze_root == run.create_all.bronze_root &&
+      output.warehouse == run.create_all.warehouse &&
+      output.artifacts_root == run.create_all.artifacts_root &&
+      output.lifecycle_rules == run.create_all.lifecycle_rules
+    )
+    error_message = "Bucket outputs are the same whether the bucket is created or brought in."
+  }
 }
 
 run "bucket_both_created_and_existing" {
