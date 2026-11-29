@@ -428,3 +428,36 @@ run "custom_job" {
     error_message = "The Airflow policy covers the custom job."
   }
 }
+
+# --- orchestrator = aws (O7): EventBridge ingestion only ---------------------------------
+
+run "aws_orchestrator" {
+  command = plan
+
+  variables {
+    orchestrator = "aws"
+    schedules = {
+      incremental = { mode = "incremental", tables = ["orders_raw"], expression = "rate(15 minutes)", loop = true }
+      snapshot    = { mode = "full", tables = ["countries_raw"], expression = "cron(0 2 * * ? *)" }
+    }
+  }
+
+  assert {
+    condition     = toset(keys(output.schedule_arns)) == toset(["incremental", "snapshot"])
+    error_message = "With orchestrator = aws each group is an EventBridge schedule."
+  }
+
+  assert {
+    condition     = output.dag_yaml == null && output.dag_s3_uri == null && output.airflow_policy_json == null
+    error_message = "With orchestrator = aws there is no DAG (and nothing for Airflow to be allowed)."
+  }
+}
+
+run "airflow_orchestrator_creates_no_schedules" {
+  command = plan
+
+  assert {
+    condition     = length(output.schedule_arns) == 0
+    error_message = "With orchestrator = airflow no EventBridge schedule exists."
+  }
+}
