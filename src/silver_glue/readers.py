@@ -85,7 +85,7 @@ def read_api(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str
     `payload` is parsed with try_parse_json (VARIANT, in memory only) and each column extracted with
     try_variant_get. `_rescued_data`: JSON object of configured fields present but failing their cast.
     `_unknown_keys`: top-level payload keys no column covers. Rows with a bronze `error`, a payload Spark
-    cannot parse (NaN tokens), a null key (or, for append, a null cursor) are rejects.
+    cannot parse (NaN tokens), a null key (or, for append and scd2, a null cursor) are rejects.
     """
     bronze = read_bronze(spark, bronze_root, cfg, mode, day)
     if bronze is None:
@@ -129,15 +129,20 @@ def read_api(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str
 
 
 def _reject_reason(cfg: SilverConfig) -> Column:
+    reason = F.when(F.col("_error").isNotNull(), F.col("_error")).when(
+        F.col("_unparsed"), F.lit("silver: payload is not valid JSON for Spark")
+    )
+    return _null_reason(cfg, reason)
+
+
+def _null_reason(cfg: SilverConfig, reason: Column | None = None) -> Column:
+    """Both kinds: a null key is a reject, and so is a null cursor where it dates the row (append, scd2)."""
     key_null = F.lit(False)
     for k in cfg.key:
         key_null = key_null | F.col(k).isNull()
-    reason = (
-        F.when(F.col("_error").isNotNull(), F.col("_error"))
-        .when(F.col("_unparsed"), F.lit("silver: payload is not valid JSON for Spark"))
-        .when(key_null, F.lit(f"silver: key {list(cfg.key)} has a null"))
-    )
-    if cfg.write_mode == "append":
+    message = F.lit(f"silver: key {list(cfg.key)} has a null")
+    reason = F.when(key_null, message) if reason is None else reason.when(key_null, message)
+    if cfg.cursor is not None and cfg.write_mode in ("append", "scd2"):
         reason = reason.when(F.col(cfg.cursor).isNull(), F.lit(f"silver: cursor {cfg.cursor!r} is null"))
     return reason
 
@@ -147,8 +152,8 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
 
     Each column is `source` renamed to `name` and, when `type` is set, try_cast (a value that fails its cast
     becomes null and its source value is kept in `_rescued_data`). Unlisted bronze columns do not reach silver.
-    A null key is a reject. The landing time (`_extracted_at`) is `_landed_at`: scd2's `_valid_from` when
-    the table has no cursor.
+    A null key (or, for append and scd2, a null cursor) is a reject. The landing time (`_extracted_at`) is
+    `_landed_at`: scd2's `_valid_from` when the table has no cursor.
     """
     bronze = read_bronze(spark, bronze_root, cfg, mode, day)
     if bronze is None:
@@ -173,10 +178,7 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
         F.col("_extracted_at").alias(LANDED_AT),
         everything.alias("_payload"),
     )
-    key_null = F.lit(False)
-    for k in cfg.key:
-        key_null = key_null | F.col(k).isNull()
-    flagged = parsed.withColumn("reason", F.when(key_null, F.lit(f"silver: key {list(cfg.key)} has a null")))
+    flagged = parsed.withColumn("reason", _null_reason(cfg))
     rows = flagged.where(F.col("reason").isNull()).drop("reason", "_payload")
     rejects = flagged.where(F.col("reason").isNotNull()).select(
         "reason",

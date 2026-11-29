@@ -198,3 +198,30 @@ def test_snapshot_table_without_cursor_reads_the_manifest_listed_full(lake):
     lake.silver(cfg, mode="full")
 
     assert lake.ids("branches", "code") == ["CPT", "JHB"]
+
+
+
+def test_scd2_versions_db_rows_and_rejects_null_cursor_rows(lake):
+    # silver's cursor need not be bronze's: here a nullable text column cast to timestamp
+    columns = [{"name": "id", "source": "TransactionId"}, {"name": "changed_at", "source": "Branch Code",
+               "type": "timestamp"}, {"name": "amount", "source": "amountCents", "type": "decimal(18,2)"}]
+    lake.db.insert((1, "2026-11-20 08:00:00", "2026-11-20 08:00:00", 100), (2, "2026-11-20 08:00:00", None, 200))
+    lake.land()
+    lake.db.execute(
+        """UPDATE "Transactions" SET "UpdatedAt" = '2026-11-20 09:00:00', "Branch Code" = '2026-11-20 09:00:00',
+        "amountCents" = 150 WHERE "TransactionId" = 1"""
+    )
+    lake.land()
+    cfg = silver_config(lake.source_id, columns=columns, cursor="changed_at", write_mode="scd2")
+
+    summary = lake.silver(cfg)
+
+    assert summary["rejects"] == 1  # TransactionId 2: no changed_at, so no _valid_from
+    from pyspark.sql import functions as F
+
+    utc = [F.date_format(c, "yyyy-MM-dd HH:mm") for c in ("_valid_from", "_valid_to")]  # not the host timezone
+    df = lake.spark.table(lake.name()).orderBy("_valid_from").select("id", "amount", *utc)
+    assert [tuple(r) for r in df.collect()] == [
+        (1, Decimal("100.00"), "2026-11-20 08:00", "2026-11-20 09:00"),
+        (1, Decimal("150.00"), "2026-11-20 09:00", None),
+    ]

@@ -48,11 +48,14 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
 ## What the tests cover
 
 - api: the per-file table in [api/design.md](api/design.md#9-what-the-tests-prove).
-- silver: `tests/test_silver_glue.py` runs bronze written by the api handler through
-  `silver_glue.job.main` into a local Iceberg Hadoop catalog and asserts on table contents
-  and snapshots; `tests/test_silver_glue_db.py` does the same for bronze written by the db
-  handler on SQLite (both backends): column selection, manifest completeness, paged snapshots;
-  `tests/test_config_schema.py` covers the silver schema.
+- silver: `tests/test_silver_glue.py` (`scd1`, `append`, reader) and
+  `tests/test_silver_scd2.py` (`scd2` history, late records, re-runs, partitioning) run
+  bronze written by the api handler through `silver_glue.job.main` into a local Iceberg
+  Hadoop catalog and assert on table contents and snapshots. The `_current` view test runs
+  in a second Spark session whose `glue_catalog` is Iceberg's in-memory catalog (the Hadoop
+  catalog has no views). `tests/test_silver_glue_db.py` does the same for bronze written by
+  the db handler on SQLite (both backends): column selection, manifest completeness, paged
+  snapshots. `tests/test_config_schema.py` covers the silver schema.
 - db: the layers below. The landed type matrix the integration suite pins is in
   [db/types.md](db/types.md).
 
