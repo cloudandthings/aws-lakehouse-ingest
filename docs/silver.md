@@ -5,9 +5,8 @@
 `{partition_date, mode}` folder into one Iceberg v2 table, `silver.<source_id>__<table>`.
 
 **Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
-modes, `derived` and `filter`, schema evolution and the quarantine table. Not built yet:
-`soft_delete` (rejected with `NotImplementedError` before any Spark work) and tombstones from
-`full` snapshots.
+modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
+(tombstones from `full` snapshots, `soft_delete`, the snapshot guard).
 
 ## Job arguments
 
@@ -133,7 +132,7 @@ Columns written after the configured ones and `_rescued_data`, `_unknown_keys`:
 |---|---|
 | `_valid_from` | The row's `cursor` (cast to `timestamp`); without a `cursor`, its landing time (api `fetched_at`, db `_extracted_at`) |
 | `_valid_to` | `_valid_from` of the key's next version; **null for the current version** |
-| `_is_deleted` | Always `false` for now (tombstones and `soft_delete` are not built) |
+| `_is_deleted` | `true` for a tombstone or a version matching `soft_delete` (see [Deletes](#deletes)) |
 | `_row_hash` | sha256 of the configured columns minus `hash_exclude`, as JSON with sorted names. Metadata columns are never hashed. |
 | `_bronze_load_id` | The bronze load the version came from |
 
@@ -155,6 +154,34 @@ Columns written after the configured ones and `_rescued_data`, `_unknown_keys`:
   **but only on a catalog that supports Iceberg views**. Iceberg 1.11's Glue catalog (and the
   Hadoop catalog the tests use) has none: there the view is skipped with a warning and
   `current_view` is null ([open-items.md](open-items.md)).
+
+## Deletes
+
+Only `scd2` has `_is_deleted`; `soft_delete` with another `write_mode` fails with `ConfigError`, and
+`scd1`/`append` never tombstone.
+
+- **`soft_delete`**: a Spark SQL boolean over the configured column names (`status = 'deleted'`),
+  in any mode. A matching record becomes a version with `_is_deleted = true`; a null result is
+  false. Deleted-ness is part of a version's state, so flipping it opens a version.
+- **Tombstones**: in a run with `--mode full`, every key whose current version is live
+  (`_valid_to IS NULL AND NOT _is_deleted`) but that is absent from the snapshot gets a new
+  current version: a copy of its last version with `_is_deleted = true` and `_valid_from` = the
+  snapshot's landing time (the latest `fetched_at` / `_extracted_at` of its rows). A key that
+  reappears in a later snapshot gets a live version dated by that snapshot's landing time, after
+  the tombstone. Everything in the `full` partition of the run date counts as the snapshot (a
+  paged snapshot's pages, or two snapshots landed the same day, are one union).
+- **Never from `incremental` or `backfill`**: hard deletes are not detectable there. Use
+  `soft_delete`, or a periodic `full` run.
+- **Snapshot guard**: a `full` run fails with `SnapshotGuardError` and writes nothing when the
+  snapshot has no rows (a missing bronze partition counts as empty), or fewer distinct keys than
+  `snapshot_guard` (default 0.5) times the table's live keys. Exactly at the limit passes. A table
+  with no live keys has nothing to protect, so an empty snapshot there does nothing.
+- `filter` runs before the snapshot is compared: a key whose record the filter drops is absent
+  from the snapshot and is tombstoned. Quarantine rows of a failed guard run are still written.
+- Known limits: a key whose only record in the snapshot is a reject (bronze error, bad payload)
+  is absent and so tombstoned until a good snapshot brings it back. Tombstones are dated by
+  landing time and versions by source time; clock skew between vendor and AWS can misorder the
+  two within seconds.
 
 Bronze rules a silver job must follow (completeness, manifests, deduplication, backend
 changes) are in [bronze-contract.md](bronze-contract.md). Why silver parses into typed
