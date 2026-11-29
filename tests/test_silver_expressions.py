@@ -116,7 +116,8 @@ def test_adding_a_derived_column_evolves_an_scd2_table(lake):
 
     lake.silver(cfg | {"derived": [{"name": "double", "expr": "amount * 2"}]}, partition_date="2026-11-21")
 
-    got = sorted((str(r["amount"]), None if r["double"] is None else str(r["double"])) for r in lake.spark.table(lake.name).collect())
+    table = lake.spark.table(lake.name).collect()
+    got = sorted((str(r["amount"]), None if r["double"] is None else str(r["double"])) for r in table)
     assert got == [("10.00", None), ("2.00", "4.00")]
 
 

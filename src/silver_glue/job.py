@@ -26,8 +26,8 @@ from pyspark.sql import functions as F
 from bronze_common.config import partition_date
 
 from .config import MODES, ConfigError, SilverConfig
-from .readers import read_api, read_db
 from .quarantine import quarantine
+from .readers import read_api, read_db
 from .scd2 import current_view, write_scd2
 from .write import write
 
