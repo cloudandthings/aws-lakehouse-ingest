@@ -12,7 +12,7 @@ Documentation: README.md is the only documentation in the repo root besides this
 
 ## Commands
 
-Tooling (Python 3.12, uv, Temurin 21 for Spark, Terraform and tflint for `tf:*`) is pinned in `mise.toml`. Tasks are bash scripts in `.mise/tasks/`; the path is the task name (`.mise/tasks/docker/build` → `docker:build`, `test/_default` → `test`). Add new tasks there as executable bash files with `#MISE description=...` headers (and `#USAGE` for flags). Don't add inline `[tasks]` to `mise.toml`.
+Tooling (Python 3.13, uv, Temurin 21 for Spark, Terraform and tflint for `tf:*`) is pinned in `mise.toml`. Tasks are bash scripts in `.mise/tasks/`; the path is the task name (`.mise/tasks/docker/build` → `docker:build`, `test/_default` → `test`). Add new tasks there as executable bash files with `#MISE description=...` headers (and `#USAGE` for flags). Don't add inline `[tasks]` to `mise.toml`.
 
 ```sh
 mise install                               # tools

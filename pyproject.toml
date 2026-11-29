@@ -2,7 +2,7 @@
 name = "api-bronze"
 version = "1.0.0"
 description = "REST API -> raw record-grain Parquet bronze with dlt, for AWS Lambda"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     # Pinned exactly: the envelope relies on RESTClient internals (response hooks,
     # response.json() call sites) and on dlt's incremental/arrow behaviour. Re-run
@@ -59,7 +59,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py312"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

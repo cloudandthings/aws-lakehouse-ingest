@@ -5,7 +5,7 @@
 #   uv export --no-dev --no-emit-project --extra aws --format requirements-txt -o docker/requirements-api.lock
 #   docker build -f docker/Dockerfile.api --platform linux/arm64 -t api-bronze .
 # Use linux/amd64 for x86_64 functions. The function's architecture must match.
-FROM public.ecr.aws/lambda/python:3.12
+FROM public.ecr.aws/lambda/python:3.13
 
 COPY docker/requirements-api.lock /tmp/requirements-api.lock
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-api.lock --target "${LAMBDA_TASK_ROOT}" \
