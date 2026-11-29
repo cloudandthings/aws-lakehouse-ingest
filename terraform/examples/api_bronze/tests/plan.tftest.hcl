@@ -18,17 +18,11 @@ mock_provider "aws" {
   }
 }
 
-# Bucket names are computed; give the mocks the names the platform would create.
+# Bucket names are computed; give the mock the name the platform would create.
 override_resource {
-  target          = module.platform.aws_s3_bucket.this["bronze"]
+  target          = module.platform.aws_s3_bucket.lake[0]
   override_during = plan
-  values          = { id = "test-bronze", arn = "arn:aws:s3:::test-bronze" }
-}
-
-override_resource {
-  target          = module.platform.aws_s3_bucket.this["config"]
-  override_during = plan
-  values          = { id = "test-config", arn = "arn:aws:s3:::test-config" }
+  values          = { id = "test-lake", arn = "arn:aws:s3:::test-lake" }
 }
 
 variables {
@@ -40,20 +34,20 @@ run "plan" {
   command = plan
 
   assert {
-    condition     = output.config_uri == "s3://test-config/sources"
-    error_message = "CONFIG_URI must be the platform's config bucket and prefix."
+    condition     = output.bronze_root == "s3://test-lake/bronze"
+    error_message = "Sources land under the lake bucket's bronze/ prefix."
   }
 
   assert {
     condition = jsonencode(output.grants.vendor_orders.s3_data_urls) == jsonencode([
-      "s3://test-bronze/bronze/vendor",
-      "s3://test-bronze/bronze/_quarantine/vendor_orders",
+      "s3://test-lake/bronze/vendor",
+      "s3://test-lake/bronze/_quarantine/vendor_orders",
     ])
     error_message = "vendor_orders must be granted its dataset and its quarantine prefix."
   }
 
   assert {
-    condition     = output.grants.vendor_orders_backfill.s3_data_urls[1] == "s3://test-bronze/bronze/_quarantine/vendor_orders_backfill"
+    condition     = output.grants.vendor_orders_backfill.s3_data_urls[1] == "s3://test-lake/bronze/_quarantine/vendor_orders_backfill"
     error_message = "The backfill function runs under its own pipeline_name."
   }
 

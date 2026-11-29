@@ -6,11 +6,11 @@
 #   vendor_orders_backfill  same API, its own pipeline_name and no reserved concurrency,
 #                           for parallel backfill windows; invoked by hand, never scheduled
 #
-# The configs are the repo's sample files with bucket_url pointed at the platform bucket.
+# The configs are the repo's sample files with bucket_url pointed at the lake's bronze/.
 # A function needs its image in ECR, so the first apply is two-phase (see terraform/README.md).
 
 locals {
-  bucket_url = "s3://${module.platform.bronze_bucket}/bronze"
+  bucket_url = module.platform.bronze_root
   image_uri  = "${module.platform.api_repository_url}:${var.image_tag}"
 
   vendor_orders    = merge(jsondecode(file("${path.module}/../../../examples/vendor_orders.json")), { bucket_url = local.bucket_url })
@@ -21,8 +21,10 @@ locals {
   vendor_orders_backfill = merge(local.vendor_orders, { pipeline_name = "vendor_orders_backfill" })
 
   common = {
-    config_bucket = module.platform.config_bucket
-    config_prefix = module.platform.config_prefix
+    # Until the functions take their config as CONFIG_JSON, the configs live in the lake
+    # bucket next to the Glue artifacts.
+    config_bucket = module.platform.bucket
+    config_prefix = "artifacts/configs"
     image_uri     = local.image_uri
     architecture  = var.architecture
     alarm_actions = [aws_sns_topic.alarms.arn]
@@ -30,10 +32,13 @@ locals {
 }
 
 module "platform" {
-  source = "../../modules/bronze_platform"
+  source = "../../modules/lake_platform"
 
-  name_prefix          = var.name_prefix
-  create_db_repository = false
+  name_prefix = var.name_prefix
+
+  # Bronze only: the silver jobs need `mise run silver:package` output (glue_artifacts_dir).
+  create_silver_job      = false
+  create_maintenance_job = false
 }
 
 resource "aws_sns_topic" "alarms" {

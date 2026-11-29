@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import pytest
 
+pytest.importorskip("pyspark", reason="uv sync --group silver")  # maintenance imports Spark at import
+
 from silver_glue import maintenance
 
 pytestmark = pytest.mark.spark

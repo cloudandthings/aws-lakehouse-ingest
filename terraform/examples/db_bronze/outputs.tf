@@ -3,14 +3,9 @@ output "db_repository_url" {
   value       = module.platform.db_repository_url
 }
 
-output "bronze_bucket" {
-  description = "Bronze bucket."
-  value       = module.platform.bronze_bucket
-}
-
-output "config_uri" {
-  description = "CONFIG_URI shared by every function."
-  value       = module.platform.config_uri
+output "bronze_root" {
+  description = "Bronze root in the lake bucket (every source's bucket_url)."
+  value       = module.platform.bronze_root
 }
 
 output "function_security_group_ids" {
