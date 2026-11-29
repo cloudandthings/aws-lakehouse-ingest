@@ -106,7 +106,7 @@ module "function" {
   schedules    = local.schedules
   orchestrator = var.orchestrator
 
-  state_machine_role_needed = var.snapshot_state_machine
+  state_machine_role_needed = var.snapshot_state_machine || var.backfill_state_machine
   max_loop_iterations       = var.max_loop_iterations
   alarm_actions             = var.alarm_actions
   tags                      = var.tags

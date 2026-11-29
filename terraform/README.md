@@ -105,6 +105,12 @@ keeps the two identical. Start an execution with
 `{"source_id": "...", "table": "...", "page_size": N}` and optionally `"partition_date"`;
 every page lands under the plan's date.
 
+**Windowed backfills** (db, `backfill_state_machine = true`): `examples/db_backfill.asl.json`
+rendered with the function ARN (same identity test). Start an execution with
+`{"source_id": "...", "table": "...", "windows": N}` and optionally `"partition_date"`;
+every window lands under that one date. Same rules as snapshots: a function with its own
+`pipeline_name` and `reserved_concurrency = null`; `backfill_max_concurrency` bounds the load.
+
 ## Deploying an example
 
 A function cannot be created before its image exists in ECR, so the first apply is two-phase:

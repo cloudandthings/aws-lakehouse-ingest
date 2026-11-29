@@ -45,6 +45,13 @@ runs `plan`, a `Map` over the pages, then `finalize` with the collected `load_id
 execution input takes an optional `partition_date`; without one it uses the UTC date the
 execution started, and every page gets the plan's date.
 
+A windowed backfill is orchestrated the same way:
+[examples/db_backfill.asl.json](../../examples/db_backfill.asl.json) runs `plan` with
+`plan: backfill` and `windows: N`, then a `Map` over the windows, each a `mode: backfill`
+invocation with the window's `window_start`/`window_end` and the plan's `partition_date`
+(optional in the execution input, defaulting like the snapshot's). Every window lands under
+that one run date, so the whole backfill is one folder.
+
 ### Time budget and re-invocation
 
 An incremental run gets a budget of Lambda's remaining time minus `SAFETY_MARGIN_S`

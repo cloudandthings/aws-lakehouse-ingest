@@ -55,3 +55,8 @@ output "config_json" {
   description = "The rendered config, as the function receives it in CONFIG_JSON. Validate before apply."
   value       = module.function.config_json
 }
+
+output "backfill_state_machine_arn" {
+  description = "Windowed-backfill state machine ARN (null unless backfill_state_machine)."
+  value       = try(aws_sfn_state_machine.backfill[0].arn, null)
+}

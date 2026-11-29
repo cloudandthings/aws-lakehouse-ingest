@@ -181,6 +181,23 @@ variable "snapshot_max_concurrency" {
   default     = 4
 }
 
+variable "backfill_state_machine" {
+  description = "Create the windowed-backfill state machine (plan -> Map over windows; examples/db_backfill.asl.json). Only for a function whose config has its own pipeline_name and reserved_concurrency = null."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.backfill_state_machine || var.reserved_concurrency == null || coalesce(var.reserved_concurrency, 0) >= var.backfill_max_concurrency
+    error_message = "Backfill windows run in parallel: set reserved_concurrency to null (or at least backfill_max_concurrency), with a pipeline_name used by no incremental."
+  }
+}
+
+variable "backfill_max_concurrency" {
+  description = "Windows in flight at once. Bounds the load on the source database."
+  type        = number
+  default     = 4
+}
+
 # --- Roles: created, or brought in ----------------------------------------------------
 
 variable "create_function_role" {
