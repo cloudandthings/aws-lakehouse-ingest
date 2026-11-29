@@ -133,7 +133,9 @@ def write_scd2(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: st
 
 
 def current_view(spark: SparkSession, name: str) -> str | None:
-    """Create `<name>_current` (live versions: `_valid_to IS NULL AND NOT _is_deleted`) (replaced every run, so a column added to the table reaches it).
+    """Create or replace `<name>_current` (live versions: `_valid_to IS NULL AND NOT _is_deleted`).
+
+    Replaced every run, so a column added to the table reaches the view.
 
     Returns the view's name, or None when the catalog cannot hold views: Iceberg 1.11's GlueCatalog
     and Hadoop catalog implement no views (docs/open-items.md). The table is written either way.
