@@ -115,7 +115,7 @@ resource "aws_sfn_state_machine" "loop" {
   tags       = var.tags
 }
 
-# --- Schedules ----------------------------------------------------------------------
+# --- Schedules (orchestrator = aws only) ----------------------------------------------
 
 data "aws_iam_policy_document" "scheduler_assume" {
   statement {
@@ -133,7 +133,7 @@ data "aws_iam_policy_document" "scheduler_assume" {
 }
 
 resource "aws_iam_role" "scheduler" {
-  count = length(var.schedules) > 0 ? 1 : 0
+  count = length(local.scheduled) > 0 ? 1 : 0
 
   name               = "${var.function_name}-scheduler"
   assume_role_policy = data.aws_iam_policy_document.scheduler_assume.json
@@ -153,7 +153,7 @@ data "aws_iam_policy_document" "scheduler" {
 }
 
 resource "aws_iam_role_policy" "scheduler" {
-  count = length(var.schedules) > 0 ? 1 : 0
+  count = length(local.scheduled) > 0 ? 1 : 0
 
   name   = "start-runs"
   role   = aws_iam_role.scheduler[0].id
@@ -161,7 +161,7 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 resource "aws_scheduler_schedule" "this" {
-  for_each = var.schedules
+  for_each = local.scheduled
 
   name                         = "${var.function_name}-${each.key}"
   schedule_expression          = each.value.expression

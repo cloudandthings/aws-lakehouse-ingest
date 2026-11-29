@@ -15,6 +15,9 @@ mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
+  mock_resource "aws_sfn_state_machine" {
+    defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:sm" }
+  }
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot" }
   }
@@ -88,4 +91,23 @@ run "needs_a_route_to_the_db" {
   }
 
   expect_failures = [var.db_security_group_id]
+}
+
+run "airflow_plans_no_schedules" {
+  command = plan
+
+  variables {
+    orchestrator = "airflow"
+    schedules    = { incremental = { expression = "rate(30 minutes)", event = jsonencode({ source_id = "core_banking", tables = ["transactions"] }), loop = true } }
+  }
+
+  assert {
+    condition     = length(output.schedule_arns) == 0
+    error_message = "With orchestrator = airflow, no EventBridge schedules."
+  }
+
+  assert {
+    condition     = output.loop_state_machine_arn != null
+    error_message = "The drain loop state machine stays for Airflow to start."
+  }
 }

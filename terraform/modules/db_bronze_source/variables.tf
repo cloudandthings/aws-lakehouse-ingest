@@ -147,6 +147,12 @@ variable "schedules" {
   default = {}
 }
 
+variable "orchestrator" {
+  description = "Who triggers runs: aws (schedules become EventBridge Scheduler schedules) or airflow (no schedules are created; a looping schedule still creates the drain-loop state machine, which Airflow starts)."
+  type        = string
+  default     = "aws"
+}
+
 variable "max_loop_iterations" {
   description = "Split-loading loop cap."
   type        = number

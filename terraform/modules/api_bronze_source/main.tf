@@ -53,6 +53,7 @@ module "function" {
   kms_key_arns = var.kms_key_arns
 
   schedules           = local.schedules
+  orchestrator        = var.orchestrator
   max_loop_iterations = var.max_loop_iterations
   alarm_actions       = var.alarm_actions
   tags                = var.tags

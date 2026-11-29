@@ -32,3 +32,8 @@ output "config_json" {
   description = "The rendered config, as passed in CONFIG_JSON."
   value       = local.config_json
 }
+
+output "schedule_arns" {
+  description = "EventBridge Scheduler schedule ARN per schedule name (empty with orchestrator = airflow)."
+  value       = { for k, s in aws_scheduler_schedule.this : k => s.arn }
+}

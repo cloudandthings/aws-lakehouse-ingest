@@ -24,6 +24,9 @@ locals {
   environment_limit = 4096
 
   loop_enabled = anytrue([for s in values(var.schedules) : s.loop])
+
+  # EventBridge runs the schedules only when AWS orchestrates (docs/orchestration/design.md O7).
+  scheduled = var.orchestrator == "aws" ? var.schedules : {}
 }
 
 # --- Function -----------------------------------------------------------------------

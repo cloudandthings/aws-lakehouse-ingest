@@ -140,6 +140,16 @@ variable "schedules" {
   }
 }
 
+variable "orchestrator" {
+  description = "Who triggers runs: aws (the schedules become EventBridge Scheduler schedules) or airflow (no schedules are created, so two orchestrators never both run the source; a looping schedule still creates the drain-loop state machine, which Airflow starts)."
+  type        = string
+
+  validation {
+    condition     = contains(["airflow", "aws"], var.orchestrator)
+    error_message = "orchestrator must be airflow or aws."
+  }
+}
+
 variable "max_loop_iterations" {
   description = "Split-loading loop cap. Reaching it fails the execution (MaxIterationsReached), which alarms."
   type        = number

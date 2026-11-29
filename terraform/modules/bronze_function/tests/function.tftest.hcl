@@ -40,6 +40,7 @@ variables {
   secret_ids           = ["ingest/vendor", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:other-AbCdEf"]
   kms_key_arns         = []
   max_loop_iterations  = 10
+  orchestrator         = "aws"
   alarm_actions        = []
   tags                 = {}
   schedules = {
@@ -164,4 +165,32 @@ run "config_fits_the_environment" {
   }
 
   expect_failures = [aws_lambda_function.this]
+}
+
+run "airflow_plans_no_schedules" {
+  command = plan
+
+  variables {
+    orchestrator = "airflow"
+  }
+
+  assert {
+    condition     = length(aws_scheduler_schedule.this) == 0 && length(aws_iam_role.scheduler) == 0
+    error_message = "With orchestrator = airflow, EventBridge triggers nothing: no schedules, no scheduler role."
+  }
+
+  assert {
+    condition     = length(aws_sfn_state_machine.loop) == 1
+    error_message = "The drain loop is still needed: Airflow starts it."
+  }
+}
+
+run "orchestrator_is_airflow_or_aws" {
+  command = plan
+
+  variables {
+    orchestrator = "cron"
+  }
+
+  expect_failures = [var.orchestrator]
 }
