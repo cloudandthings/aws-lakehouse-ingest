@@ -217,3 +217,123 @@ run "manual_dag" {
     error_message = "force_ingest reaches ingest_needed."
   }
 }
+
+# --- Names (O2) and light validation --------------------------------------------------
+
+run "source_id_with_double_underscore" {
+  command = plan
+  variables {
+    source_id = "ven__dor"
+  }
+  expect_failures = [var.source_id]
+}
+
+run "source_id_upper_case" {
+  command = plan
+  variables {
+    source_id = "Vendor"
+  }
+  expect_failures = [var.source_id]
+}
+
+run "resource_name_with_double_underscore" {
+  command = plan
+  variables {
+    config = merge(jsondecode(file("../../../examples/vendor.json")), {
+      resources = [merge(jsondecode(file("../../../examples/vendor.json")).resources[1], { name = "countries__raw" })]
+    })
+    silver    = {}
+    schedules = {}
+  }
+  expect_failures = [var.config]
+}
+
+run "dataset_name_is_the_source_id" {
+  command = plan
+  variables {
+    config = merge(jsondecode(file("../../../examples/vendor.json")), { dataset_name = "other" })
+  }
+  expect_failures = [var.config]
+}
+
+run "group_name_with_double_underscore" {
+  command = plan
+  variables {
+    schedules = { "daily__full" = { mode = "full", tables = ["countries_raw"], schedule = "@daily" } }
+  }
+  expect_failures = [var.schedules]
+}
+
+run "group_named_manual" {
+  command = plan
+  variables {
+    schedules = { manual = { mode = "full", tables = ["countries_raw"], schedule = "@daily" } }
+  }
+  expect_failures = [var.schedules]
+}
+
+run "group_with_unknown_table" {
+  command = plan
+  variables {
+    schedules = { snapshot = { mode = "full", tables = ["nope"], schedule = "@daily" } }
+  }
+  expect_failures = [var.schedules]
+}
+
+run "incremental_group_with_snapshot_table" {
+  command = plan
+  variables {
+    schedules = { incremental = { mode = "incremental", tables = ["countries_raw"], schedule = "@hourly" } }
+  }
+  expect_failures = [var.schedules]
+}
+
+run "silver_for_unknown_table" {
+  command = plan
+  variables {
+    silver = { nope = { config = jsondecode(file("../../../examples/silver_vendor_countries.json")) } }
+  }
+  expect_failures = [var.silver]
+}
+
+run "silver_config_names_another_table" {
+  command = plan
+  variables {
+    silver = { orders_raw = { config = jsondecode(file("../../../examples/silver_vendor_countries.json")) } }
+  }
+  expect_failures = [var.silver]
+}
+
+run "silver_config_too_large" {
+  command = plan
+  variables {
+    silver = {
+      countries_raw = { config = merge(jsondecode(file("../../../examples/silver_vendor_countries.json")), { filter = join("", [for i in range(1000) : "true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND "]) }) }
+    }
+  }
+  expect_failures = [var.silver]
+}
+
+run "shared_job_needed" {
+  command = plan
+  variables {
+    lake = merge(var.lake, { silver_job_name = null })
+  }
+  expect_failures = [var.silver]
+}
+
+run "custom_table_needs_custom_job" {
+  command = plan
+  variables {
+    silver = { countries_raw = { config = jsondecode(file("../../../examples/silver_vendor_countries.json")), custom = true } }
+  }
+  expect_failures = [var.custom_job]
+}
+
+run "aws_orchestrator_needs_expressions" {
+  command = plan
+  variables {
+    orchestrator = "aws"
+  }
+  expect_failures = [var.schedules]
+}

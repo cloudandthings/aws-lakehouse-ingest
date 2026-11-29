@@ -66,7 +66,7 @@ module "dags" {
   groups = {
     for g, s in var.schedules : g => {
       mode     = s.mode
-      schedule = coalesce(s.schedule, "@daily")
+      schedule = s.schedule
       timezone = s.timezone
       tables   = s.tables
       ingest = {

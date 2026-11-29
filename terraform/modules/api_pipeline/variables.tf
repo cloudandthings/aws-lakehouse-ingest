@@ -49,6 +49,29 @@ variable "silver" {
   description = "Silver per bronze resource: { <resource name> = { config = <silver config, decoded JSON>, custom = <bool> } }. source_id, table and kind are filled in (if given they must match). custom = true runs the table through custom_job. A resource without an entry has no silver."
   type        = any
   default     = {}
+
+  validation {
+    condition     = alltrue([for t, s in var.silver : contains([for r in var.config.resources : r.name], t) && can(s.config.columns)])
+    error_message = "silver: every key must be a resource name of the config, with a config (columns, key, ...)."
+  }
+
+  validation {
+    condition = alltrue([
+      for t, s in var.silver : try(s.config.source_id, var.source_id) == var.source_id && try(s.config.table, t) == t && try(s.config.kind, "api") == "api"
+    ])
+    error_message = "silver: a config's source_id, table and kind (if given) must be this source_id, its key and \"api\"."
+  }
+
+  # Glue arguments are limited to 260 KB in total (docs/silver/design.md S9); keep each config well under.
+  validation {
+    condition     = alltrue([for t, s in var.silver : length(base64encode(jsonencode(s.config))) <= 100000])
+    error_message = "silver: a rendered config exceeds 100000 bytes of base64 (the Glue arguments limit is 260 KB): shorten it."
+  }
+
+  validation {
+    condition     = var.lake.silver_job_name != null || alltrue([for s in values(var.silver) : try(s.custom, false)])
+    error_message = "silver: tables on the shared job need lake.silver_job_name (lake_platform create_silver_job = true)."
+  }
 }
 
 variable "custom_job" {
@@ -61,6 +84,16 @@ variable "custom_job" {
     max_retries = optional(number, 0)
   })
   default = null
+
+  validation {
+    condition     = var.custom_job != null || !anytrue([for s in values(var.silver) : try(s.custom, false)])
+    error_message = "custom_job is required while a silver table has custom = true."
+  }
+
+  validation {
+    condition     = var.custom_job == null || var.lake.silver_glue_zip != null
+    error_message = "custom_job needs lake.silver_glue_zip (--extra-py-files): turn a lake_platform job on so silver_glue.zip is uploaded."
+  }
 }
 
 variable "schedules" {
@@ -74,12 +107,53 @@ variable "schedules" {
     expression = optional(string)
   }))
   default = {}
+
+  validation {
+    condition     = alltrue([for g in keys(var.schedules) : can(regex("^[a-z][a-z0-9_]*$", g)) && !strcontains(g, "__") && g != "manual"])
+    error_message = "Group names (DAG ids <source_id>__<name>) must match ^[a-z][a-z0-9_]*$ with no '__', and not be \"manual\"."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.schedules) : contains(["incremental", "full"], s.mode) && length(s.tables) > 0])
+    error_message = "A group has mode incremental or full and at least one table (backfills run from the manual DAG)."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for s in values(var.schedules) : [for t in s.tables : contains([for r in var.config.resources : r.name], t)]]))
+    error_message = "A group's tables must be resource names of the config."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for s in values(var.schedules) : [
+        for r in var.config.resources : try(r.incremental, null) != null if s.mode == "incremental" && contains(s.tables, r.name)
+      ]
+    ]))
+    error_message = "An incremental group may only name incremental resources: a snapshot resource runs mode=full only."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.schedules) : !s.loop || s.mode == "incremental"])
+    error_message = "Only incremental groups may loop."
+  }
+
+  validation {
+    condition = alltrue([
+      for s in values(var.schedules) : var.orchestrator == "aws" ? s.expression != null : s.schedule != null
+    ])
+    error_message = "Every group needs a schedule (Airflow cron or preset) with orchestrator = airflow, an expression (EventBridge) with orchestrator = aws."
+  }
 }
 
 variable "orchestrator" {
   description = "airflow (default): DAGs, no EventBridge schedules. aws: EventBridge schedules from each group's expression, ingestion only, no DAGs (docs/orchestration/design.md O7)."
   type        = string
   default     = "airflow"
+
+  validation {
+    condition     = contains(["airflow", "aws"], var.orchestrator)
+    error_message = "orchestrator must be airflow or aws."
+  }
 }
 
 variable "dag_bucket" {
