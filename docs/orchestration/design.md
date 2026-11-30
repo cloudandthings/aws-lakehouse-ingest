@@ -245,4 +245,4 @@ Airflow, which owns failure notification.
 | # | Question | Settles |
 |---|---|---|
 | SP1 | Glue 6.0 in af-south-1, Iceberg MERGE, `IS NULL` partition pruning | see [silver design](../silver/design.md#spikes) |
-| SP2 | On Airflow 3 with dag-factory 1.1.0: the `run_after` template for `run_date` in a param default and in templated operator fields, for scheduled and manual runs; `none_failed` behind a skipped short-circuit; Asset emission from a generated `GlueJobOperator` | O4, O5, O8 |
+| SP2 | On Airflow 3 with dag-factory 1.1.0: the `run_after` template for `run_date` in a param default and in templated operator fields, for scheduled and manual runs; `none_failed` behind a skipped short-circuit; Asset emission from a generated `GlueJobOperator` | O4, O5, O8. Runbook: [open-items.md](../open-items.md#sp2-airflow-3) |

@@ -243,7 +243,7 @@ same job with `--database gold` (the job name and role are `lake_platform` outpu
 
 | # | Question | Settles |
 |---|---|---|
-| SP1 | On Glue 6.0 **in af-south-1**: CreateJob with `GlueVersion 6.0` succeeds; Iceberg `MERGE INTO` works on v2 tables with the extensions configured; `WHERE _valid_to IS NULL` prunes to the null partition of `years(_valid_to)` in Spark **and Athena**; the job zip imports under Python 3.13 | S2, S5, S6 |
+| SP1 | On Glue 6.0 **in af-south-1**: CreateJob with `GlueVersion 6.0` succeeds; Iceberg `MERGE INTO` works on v2 tables with the extensions configured; `WHERE _valid_to IS NULL` prunes to the null partition of `years(_valid_to)` in Spark **and Athena**; the job zip imports under Python 3.13 | S2, S5, S6. Runbook: [open-items.md](../open-items.md#sp1-glue-60-in-af-south-1) |
 
 ## Alternatives kept for later
 
