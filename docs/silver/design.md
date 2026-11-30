@@ -42,7 +42,7 @@ run, and must be safe to re-run for any past date.
 The config-driven pipelines share **one Glue job definition**; each run receives its
 table's config as an argument. A pipeline whose silver needs more than config can express
 gets **its own Glue job** with its own script. A custom job receives the **same
-arguments** as the shared job (S9) and gets the shared library (`silver_glue`) through
+arguments** as the shared job (S9) and gets the shared library (`silver_glue.zip`) through
 `--extra-py-files`, so it can reuse the completeness-aware reader, the SCD2 merge and the
 quarantine writer rather than reimplement them.
 
@@ -61,7 +61,7 @@ af-south-1, the fallback is Glue 5.1 (Spark 3.5) and the api reader must parse w
 ### S3. The config
 
 Terraform is the single source of truth ([orchestration O1](../orchestration/design.md#o1-terraform-is-the-source-of-truth)).
-The silver config is validated by strict dataclasses in `silver_glue/config.py`
+The silver config is validated by strict dataclasses in `src/silver/config.py`
 (authoritative), mirrored by `config/schemas/silver.config.schema.json`, as the bronze packages
 do. One config describes **one silver table**:
 
@@ -79,7 +79,7 @@ do. One config describes **one silver table**:
 | `write_mode` | `scd2` (default), `scd1` or `append` |
 | `partition_by` | Iceberg partition transforms in addition to the default (S6) |
 | `history_partition` | `years` (default) or `months`: the transform on `_valid_to` (S6) |
-| `snapshot_guard` | Minimum fraction of current rows a full snapshot must hold before it may tombstone (S8); default 0.5 |
+| `snapshot_guard` | Minimum fraction of live keys a full snapshot must hold before it may tombstone (S8); default 0.5 |
 | `glue` | Optional sizing override: `worker_type`, `workers`, `timeout_min` (default G.1X, 2, 60) |
 | `quarantine_retention_days` | Optional; applied by the maintenance job (S11) |
 
@@ -125,8 +125,9 @@ Every silver table is SCD2 unless its config says otherwise. Columns:
 | `_row_hash` | Hash of the configured columns minus `hash_exclude`, excluding every metadata column |
 | `_bronze_load_id` | The bronze load the version came from |
 
-- A new version opens **only when `_row_hash` changes**. Bronze is at-least-once and `lag`
-  re-lands whole windows; re-arrivals with an unchanged hash change nothing.
+- A new version opens **only when `_row_hash` (or `_is_deleted`, S8) changes**. Bronze is
+  at-least-once and `lag` re-lands whole windows; re-arrivals with an unchanged hash change
+  nothing.
 - **Late and out-of-order arrivals** are handled by rebuilding the timeline of every key
   the batch touches: union the key's existing versions with the new rows, deduplicate on
   hash, order by `_valid_from`, recompute `_valid_to` with `lead()`, and MERGE the rebuilt
@@ -139,7 +140,8 @@ Every silver table is SCD2 unless its config says otherwise. Columns:
   partition column instead.
 - Each SCD2 table gets a view `silver.<source>__<table>_current`
   (`WHERE _valid_to IS NULL AND NOT _is_deleted`), so consumers need not know the
-  convention.
+  convention. Only on a catalog with Iceberg views: Iceberg 1.11.0's `GlueCatalog` has none,
+  so on Glue the job skips the view ([../open-items.md](../open-items.md) item 5).
 
 Other write modes: `scd1` (current state only, MERGE by key, newer cursor wins: the
 existing `merge_into_iceberg` behaviour) and `append` (immutable events: deduplicated on
@@ -166,7 +168,8 @@ key + cursor, never updated).
 
 ### S7. Quarantine, only when needed
 
-Rows with a bronze `error` and api payloads Spark cannot parse go to
+Rows with a bronze `error`, api payloads Spark cannot parse, and rows with a null key or
+(for `append` and `scd2`) a null cursor go to
 `silver.<source_id>__<table>__quarantine`, with a `reason` and the bronze reference. The
 quarantine table is **created only when a run has a quarantined row**; most tables never
 get one. Rows are kept indefinitely unless `quarantine_retention_days` is set (S11).
@@ -182,8 +185,8 @@ are not quarantine.
 | `full` snapshot (api `full`; db `full`, single or paged with a manifest) | A key absent from the complete snapshot gets a **tombstone** version (`_is_deleted = true`, `_valid_from` = landing time) |
 | `incremental` / `backfill` | Only through the configured `soft_delete` expression. **Hard deletes are not detectable** and the operator docs must say so. |
 
-Guard: a snapshot with zero rows, or fewer than `snapshot_guard` × the current row count,
-fails the run instead of tombstoning. An empty or truncated vendor response must not wipe
+Guard: a snapshot with zero rows, or fewer distinct keys than `snapshot_guard` × the table's
+live keys, fails the run instead of tombstoning. An empty or truncated vendor response must not wipe
 a table. Sources with any other delete mechanism are custom jobs.
 
 Because silver reads only the triggering mode (S4), tombstoning happens only in runs
@@ -201,17 +204,19 @@ the two within seconds; accepted and documented.
 | `--partition_date` | `YYYY-MM-DD`, the pipeline run date |
 | `--bronze_root`, `--warehouse` | From `lake_platform` outputs |
 
-A Terraform `precondition` keeps each rendered config well under the 260 KB argument
-limit. A mise task (`silver:args <pipeline> <table>`) prints the arguments for a manual
+A Terraform `validation` on the `silver` variable of `api_pipeline` and `db_pipeline` keeps
+each rendered config well under the 260 KB argument limit (at most 100,000 bytes of base64).
+A mise task (`silver:args <config>`) prints the arguments for a manual
 run. Worker type, count and timeout go into the run as `run_job_kwargs`, not arguments.
 
 ### S10. Package layout and tests
 
-- `src/silver/`: `config.py`, readers (`read_api`, `read_db`), `scd2.py`, `quarantine.py`,
-  `job.py` (thin Glue entry point), packaged as a zip by a mise task and uploaded by
-  Terraform under `artifacts/`.
-- It may use `bronze.common.config.strict_builder` only; `bronze.common` stays free of dlt,
-  so the Glue zip does not pull dlt in.
+- `src/silver/`: `config.py`, readers (`read_api`, `read_db`), `scd2.py`, `write.py`
+  (`scd1`, `append`), `quarantine.py`, `maintenance.py` (S11), `job.py` (thin Glue entry
+  point), packaged as a zip by a mise task and uploaded by Terraform under `artifacts/`.
+- It may use `bronze.common` only (`config.strict_builder`, `config.partition_date`,
+  `layout.partition_folder`); `bronze.common` stays free of dlt, so the Glue zip does not
+  pull dlt in.
 - Tests: pyspark 4.1.1 with a **local Iceberg Hadoop catalog** (the
   `iceberg-spark-runtime` jar matching Iceberg 1.11.0) covering every write mode, late
   arrivals, tombstones, the snapshot guard, schema evolution and lazy quarantine.

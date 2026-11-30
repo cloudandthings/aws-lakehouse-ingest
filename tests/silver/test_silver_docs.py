@@ -1,6 +1,6 @@
 """The silver operator docs (`docs/silver/`) document every key silver_glue's config accepts.
 
-A key added to `silver_glue/config.py` without an entry in `docs/silver/configuration.md` fails here.
+A key added to `src/silver/config.py` without an entry in `docs/silver/configuration.md` fails here.
 """
 
 from __future__ import annotations

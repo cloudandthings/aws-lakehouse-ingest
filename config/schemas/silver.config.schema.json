@@ -71,7 +71,7 @@
       "minimum": 0,
       "maximum": 1,
       "default": 0.5,
-      "description": "Minimum fraction of current rows a full snapshot must hold before it may tombstone."
+      "description": "Minimum fraction of the table's live keys a full snapshot must hold (as distinct keys) before it may tombstone."
     },
     "glue": {"$ref": "#/$defs/glue"},
     "quarantine_retention_days": {

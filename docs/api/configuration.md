@@ -1,9 +1,13 @@
 # API config reference (`api_bronze`)
 
 One JSON document per source = one dlt pipeline = one Lambda function. Unknown keys are
-rejected, so typos fail loudly. Configs live at `${CONFIG_URI}/${source_id}.json` (any
-fsspec URL) or inline in the event as `config` ([runs.md](runs.md)). Examples:
-`config/examples/api/vendor_orders.json`, `config/examples/api/vendor_countries.json`. JSON Schema:
+rejected, so typos fail loudly. Configs live in the function's env `CONFIG_JSON` (what
+Terraform sets; it wins over the other two), at `${CONFIG_URI}/${source_id}.json` (any
+fsspec URL), or inline in the event as `config` ([runs.md](runs.md),
+[../deployment.md](../deployment.md#environment)). Examples:
+`config/examples/api/vendor_orders.json`, `config/examples/api/vendor_countries.json`, and
+`config/examples/api/vendor.json` (both endpoints in one config, as the `api_pipeline`
+Terraform example deploys it). JSON Schema:
 `config/schemas/api_bronze.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
 
 ```jsonc
@@ -21,16 +25,16 @@ fsspec URL) or inline in the event as `config` ([runs.md](runs.md)). Examples:
     "headers": {"Accept": "application/json"}
   },
   "resources": [{
-    "name": "orders_raw",             // bronze table name: [a-z][a-z0-9_]*
+    "name": "orders_raw",             // bronze table name: [a-z][a-z0-9_]*, unique in the config
     "path": "orders",                 // relative to base_url
     "params": {"limit": 500},         // static query params
-    "records_path": "data",           // dotted path to the records array; "$" if the body is the array
+    "records_path": "data",           // dotted path (object keys only) to the records array; "$" if the body is the array
     "id_path": "orderId",             // dotted path to the record id (optional)
     "paginator": null,                // optional per-endpoint override of client.paginator
     "incremental": {                  // optional; without it the endpoint is a snapshot (mode=full only)
       "cursor_path": "updatedAt",     // dotted path to the cursor in each record
       "cursor_type": "iso8601",       // iso8601 | epoch_s | epoch_ms  (ISO without offset = UTC)
-      "initial_value": "2020-01-01T00:00:00Z",
+      "initial_value": "2020-01-01T00:00:00Z", // ISO-8601 whatever cursor_type is; where the first run and mode=full start
       "start_param": "updated_since", // query param that gets the lower bound
       "end_param": "updated_before",  // query param for the upper bound, if the API has one
       "param_format": "iso8601",      // iso8601 (+00:00) | iso8601_z (Z) | epoch_s | epoch_ms
@@ -41,10 +45,12 @@ fsspec URL) or inline in the event as `config` ([runs.md](runs.md)). Examples:
 ```
 
 - **State identity.** `pipeline_name`, `dataset_name` and `bucket_url` must stay stable
-  ([../bronze-contract.md](../bronze-contract.md#state-identity)).
+  ([../bronze-contract.md](../bronze-contract.md#state-identity)). `pipeline_name` and
+  `dataset_name` match `[a-z][a-z0-9_]*`, like resource names.
 - **Paginators and auth** use dlt's `rest_api` config vocabulary unchanged
   (`json_link`, `header_link`, `offset`, `page_number`, `cursor`, `header_cursor`,
-  `single_page`; auth `bearer`, `api_key`, `http_basic`, `oauth2_client_credentials`).
+  `single_page`, and `json_response`, dlt's alias of `json_link`; auth `bearer`,
+  `api_key`, `http_basic`, `oauth2_client_credentials`).
   See the dlt 1.32 REST API source docs for each type's options. `auto` detection is
   rejected: it can guess wrong silently.
 - **Secret references.** Any value under `client.auth` or `client.headers` may be
@@ -53,6 +59,8 @@ fsspec URL) or inline in the event as `config` ([runs.md](runs.md)). Examples:
   container; rotation applies from the next cold start.
 - **Several resources in one config** share one client and one run. A broken page in
   any of them fails the whole run, so nothing lands for any of them. Give endpoints that
-  should fail independently their own config.
+  should fail independently their own config. A config that mixes incremental and
+  snapshot endpoints (like `vendor.json`) picks them per run with the event's `tables`:
+  `incremental` and `backfill` fail on a snapshot endpoint ([runs.md](runs.md)).
 - **`sorted_ascending`** enables split loading; set it only when the API really returns
   records in ascending cursor order ([runs.md](runs.md#split-loading)).

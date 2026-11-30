@@ -14,7 +14,8 @@ The `auth` schema accepts:
 
 It parses, then at run start the run fails with `NotImplementedError` (Lambda `errorType`
 `NotImplementedError`). The message points to `docs/db/kerberos.md`. Nothing lands and the cursor holds.
-Only `{"type": "password"}` is implemented.
+A table that resolves to ConnectorX on any engine but SQL Server fails earlier, when the config loads, with
+`ConfigError` (set `"backend": "pyarrow"`). Only `{"type": "password"}` is implemented.
 
 ## Per engine
 

@@ -88,9 +88,13 @@ was skipped.
 
 `lake_platform` renders one more DAG, `iceberg_maintenance`: weekly (`maintenance_schedule`,
 default Sunday 03:00 UTC), one `GlueJobOperator` running the maintenance job on the `silver`
-database ([../silver/maintenance.md](../silver/maintenance.md)). It needs no pool and no
-scaffolding beyond the loader; attach the platform's `maintenance_airflow_policy_json` to the
-Airflow role. Its id has no `__`, so it never collides with a pipeline DAG.
+database ([../silver/maintenance.md](../silver/maintenance.md)), with `maintenance_arguments`
+added to its arguments. With the platform's `dag_bucket` its YAML is written to
+`<dag_prefix>/iceberg_maintenance.yaml`, next to the pipelines'; it is also output as
+`maintenance_dag_yaml`. `create_maintenance_dag = false` (or no maintenance job) leaves it out.
+It needs no pool and no scaffolding beyond the loader; attach the platform's
+`maintenance_airflow_policy_json` to the Airflow role. Its id has no `__`, so it never
+collides with a pipeline DAG.
 
 ## Checking before apply
 

@@ -10,8 +10,8 @@ or exclude the column with `columns` (or cast it in `query`).
 | Check | Applies to | Fix |
 |---|---|---|
 | Server version below the minimum (table below) | every table | upgrade the server; the backend is never switched silently |
-| DECIMAL/NUMERIC with scale > 10 or precision > 28, or Postgres/Oracle NUMERIC without precision (ConnectorX loses digits silently) | ConnectorX | `pyarrow`, or declare a precision or cast. Oracle `NUMBER(p, 0)` is exempt |
-| Per-dialect deny list: types ConnectorX cannot read, or reads wrongly (Postgres interval, money, timetz, macaddr, cidr, varbit, tsvector, `"char"`, most arrays; SQL Server xml, hierarchyid, geography, geometry, money, datetimeoffset; Oracle raw, rowid, interval, TIMESTAMP WITH (LOCAL) TIME ZONE, nclob, bfile, xmltype, boolean, json). A type SQLAlchemy does not recognise is a finding on every server dialect | ConnectorX | as above |
+| DECIMAL/NUMERIC with scale > 10 or precision > 28, or Postgres/Oracle NUMERIC without precision, also as a Postgres array element (ConnectorX loses digits silently) | ConnectorX | `pyarrow`, or declare a precision or cast. Oracle `NUMBER(p, 0)` is exempt |
+| Per-dialect deny list: types ConnectorX cannot read, or reads wrongly (Postgres interval, money, timetz, macaddr, cidr, varbit, tsvector, tsquery, `"char"`, most arrays; SQL Server xml, hierarchyid, geography, geometry, money, datetimeoffset; Oracle raw, rowid, interval, TIMESTAMP WITH (LOCAL) TIME ZONE, nclob, bfile, xmltype, boolean, json). A type SQLAlchemy does not recognise is a finding on every server dialect | ConnectorX | as above |
 | `sql_variant` (SQL Server) | every backend | exclude or cast in `query` |
 | A column named `_extracted_at` | every backend | rename or exclude it |
 | `partition` column missing, not an integer, or case-sensitive on Oracle | partitioned tables | partition on an integer (case-insensitive on Oracle) column, or remove `partition` |
@@ -33,8 +33,9 @@ Set from what the integration suite passed on:
 
 Why each check exists is in [engines.md](engines.md) (what ConnectorX loses or cannot
 read, per engine) and [design.md](design.md#decisions) (D5: compatibility rules are
-validation, not runtime fallback). The preflight uses one SQLAlchemy reflection query per
-table.
+validation, not runtime fallback). The preflight reflects each table once with SQLAlchemy
+(the run reuses that reflection) and, for a cursor table without `include_null_cursor`,
+runs one `COUNT` of its NULL-cursor rows.
 
 - **Server version** is at or above a minimum per dialect. The minimums are set from what the integration tests prove, not guessed. A server below the minimum fails; the backend is never switched silently. Proven so far (S9): **Postgres 11**, **MySQL 8.0**, **SQL Server 2017** (14), **Oracle 19** (by decision: 19c and 21c are accepted but **unverified**, only 23 has run, see [design.md](design.md#spikes) S9), **Db2 11.5**.
 - For tables on ConnectorX:
