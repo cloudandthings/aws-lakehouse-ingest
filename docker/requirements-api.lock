@@ -52,7 +52,7 @@ attrs==26.1.0 \
 boto3==1.43.117 \
     --hash=sha256:a5b6cd7e67653987fcf0e212187c16f7b58af2ae192e368f7212ddab7c05b25d \
     --hash=sha256:f3d314908d866b577ee6b74ed432c21e565c4c4dbd640ef3fd5e0da30fa13a98
-    # via api-bronze
+    # via aws-lakehouse-ingest
 botocore==1.43.117 \
     --hash=sha256:5920ef9b3002e1361846549078549d9154a6e0004c22853c01ce7b279d05d495 \
     --hash=sha256:71993702832cc37c2495048b9945f2929d306fccb3fb767e9964e437e637fa6c
@@ -117,7 +117,7 @@ croniter==7.0.0 \
 dlt==1.32.0 \
     --hash=sha256:254274f208a04b8fff7fe5739cb1cb6655afceb2a4ac74cbd5e4fee60d2b2f10 \
     --hash=sha256:7d46a5259dabd7255d366198e93ba92d646f767c13051e40319561b3b96aaeb0
-    # via api-bronze
+    # via aws-lakehouse-ingest
 frozenlist==1.8.0 \
     --hash=sha256:032efa2674356903cd0261c4317a561a6850f3ac864a63fc1583147fb05a79b0 \
     --hash=sha256:03ae967b4e297f58f8c774c7eabcce57fe3c2434817d4385c50661845a058121 \
