@@ -2,7 +2,7 @@
 
 The `api_pipeline` and `db_pipeline` Terraform modules render each pipeline's DAGs as
 dag-factory 1.1.0 YAML ([terraform/README.md](../../terraform/README.md#the-dags-dag-factory-110));
-the files in `airflow/` turn that YAML into DAGs. Why it is built this way:
+the files in `deploy/airflow/` turn that YAML into DAGs. Why it is built this way:
 [design.md](design.md) (O4, O5, O8, O10).
 
 Target: Airflow 3.2 with `apache-airflow-providers-amazon` (9.41.0 or later) and
@@ -12,7 +12,7 @@ been loaded into a local `DagBag` only, not run on a real Airflow yet (spike SP2
 
 ## Deploying the scaffolding
 
-Copy the three files in `airflow/` once into the DAGs folder your Airflow syncs, the same
+Copy the three files in `deploy/airflow/` once into the DAGs folder your Airflow syncs, the same
 folder (or a parent of the folder) the pipeline modules write `<dag_prefix>/<source_id>.yaml`
 to (`dag_bucket`, `dag_prefix` default `dags`):
 
@@ -96,7 +96,7 @@ Airflow role. Its id has no `__`, so it never collides with a pipeline DAG.
 
 `mise run tf:configs` renders every Terraform example's outputs (a plan against the mocked AWS
 provider), validates each bronze config with `api_bronze` / `db_bronze` `config.py` and each silver
-config with `silver_glue.config`, and loads every DAG YAML with this scaffolding into an Airflow
+config with `silver.config`, and loads every DAG YAML with this scaffolding into an Airflow
 `DagBag`. It fails on an invalid config, a `DagBag` import error, or a DAG the YAML declares that
 dag-factory did not build. It installs the `airflow` uv group and is part of `mise run tf`.
-`mise run test:airflow` runs the scaffolding's own tests (`tests/test_airflow.py`).
+`mise run test:airflow` runs the scaffolding's own tests (`tests/orchestration/test_airflow.py`).

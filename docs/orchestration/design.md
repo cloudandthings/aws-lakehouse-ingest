@@ -111,7 +111,7 @@ than one invocation, so they can run without Airflow:
 1. **Drain loop** (split loading): invoke until `is_empty`, capped by `max_iterations`.
    Exists today in `bronze_function/schedule.tf`.
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
-   (`examples/db_snapshot.asl.json`).
+   (`config/examples/stepfunctions/db_snapshot.asl.json`).
 3. **Windowed db backfill:** `plan` with `plan=windows` → Map over windows. **New.**
 
 Terraform creates a state machine only when the pipeline's config needs it. Single-
@@ -171,7 +171,7 @@ designed and set aside:
 
 - Each pipeline module writes `dags/<src>.yaml` to a bucket and prefix you pass in (your
   S3 sync picks it up) and also outputs the rendered YAML.
-- The repo scaffolds `airflow/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
+- The repo scaffolds `deploy/airflow/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
   (owner, retries, pool naming) and the `ingest_needed` callable; you deploy those once.
 - Terraform outputs an **IAM policy document** for the Airflow role, which lives outside
   this repo: `lambda:InvokeFunction` on the pipeline Lambdas, `states:StartExecution` /

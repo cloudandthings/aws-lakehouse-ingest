@@ -62,7 +62,7 @@ af-south-1, the fallback is Glue 5.1 (Spark 3.5) and the api reader must parse w
 
 Terraform is the single source of truth ([orchestration O1](../orchestration/design.md#o1-terraform-is-the-source-of-truth)).
 The silver config is validated by strict dataclasses in `silver_glue/config.py`
-(authoritative), mirrored by `schemas/silver.config.schema.json`, as the bronze packages
+(authoritative), mirrored by `config/schemas/silver.config.schema.json`, as the bronze packages
 do. One config describes **one silver table**:
 
 | Key | Meaning |
@@ -207,15 +207,15 @@ run. Worker type, count and timeout go into the run as `run_job_kwargs`, not arg
 
 ### S10. Package layout and tests
 
-- `src/silver_glue/`: `config.py`, readers (`read_api`, `read_db`), `scd2.py`, `quarantine.py`,
+- `src/silver/`: `config.py`, readers (`read_api`, `read_db`), `scd2.py`, `quarantine.py`,
   `job.py` (thin Glue entry point), packaged as a zip by a mise task and uploaded by
   Terraform under `artifacts/`.
-- It may use `bronze_common.config.strict_builder` only; `bronze_common` stays free of dlt,
+- It may use `bronze.common.config.strict_builder` only; `bronze.common` stays free of dlt,
   so the Glue zip does not pull dlt in.
 - Tests: pyspark 4.1.1 with a **local Iceberg Hadoop catalog** (the
   `iceberg-spark-runtime` jar matching Iceberg 1.11.0) covering every write mode, late
   arrivals, tombstones, the snapshot guard, schema evolution and lazy quarantine.
-  `tests/test_silver_docs.py` checks every config key is in the operator docs.
+  `tests/silver/test_silver_docs.py` checks every config key is in the operator docs.
 
 ### S11. Maintenance
 

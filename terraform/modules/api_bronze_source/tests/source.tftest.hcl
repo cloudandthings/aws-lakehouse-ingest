@@ -22,7 +22,7 @@ mock_provider "aws" {
 
 variables {
   source_id = "vendor_orders"
-  config    = jsondecode(file("../../../examples/vendor_orders.json"))
+  config    = jsondecode(file("../../../config/examples/api/vendor_orders.json"))
   image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
 }
 
@@ -57,7 +57,7 @@ run "quarantine_url_override" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../examples/vendor_orders.json")), { quarantine_url = "s3://q-bucket/q/" })
+    config = merge(jsondecode(file("../../../config/examples/api/vendor_orders.json")), { quarantine_url = "s3://q-bucket/q/" })
   }
 
   assert {
@@ -70,7 +70,7 @@ run "loop_needs_sorted_resources" {
   command = plan
 
   variables {
-    config    = jsondecode(file("../../../examples/vendor_countries.json"))
+    config    = jsondecode(file("../../../config/examples/api/vendor_countries.json"))
     source_id = "vendor_countries"
     schedules = { incremental = { expression = "rate(15 minutes)", loop = true } }
   }
@@ -82,7 +82,7 @@ run "loop_checks_only_the_tables_it_runs" {
   command = plan
 
   variables {
-    config    = jsondecode(file("../../../examples/vendor.json"))
+    config    = jsondecode(file("../../../config/examples/api/vendor.json"))
     source_id = "vendor"
     schedules = {
       incremental = { expression = "rate(15 minutes)", loop = true, event = jsonencode({ source_id = "vendor", tables = ["orders_raw"] }) }
@@ -99,7 +99,7 @@ run "loop_over_a_mixed_source_needs_tables" {
   command = plan
 
   variables {
-    config    = jsondecode(file("../../../examples/vendor.json"))
+    config    = jsondecode(file("../../../config/examples/api/vendor.json"))
     source_id = "vendor"
     schedules = { incremental = { expression = "rate(15 minutes)", loop = true } }
   }

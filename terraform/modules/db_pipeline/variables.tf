@@ -197,7 +197,7 @@ variable "function_name" {
 }
 
 variable "image_uri" {
-  description = "db_bronze image in ECR (docker/Dockerfile.db, linux/amd64)."
+  description = "db_bronze image in ECR (deploy/docker/Dockerfile.db, linux/amd64)."
   type        = string
 }
 

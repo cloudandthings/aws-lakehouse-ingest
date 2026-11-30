@@ -9,13 +9,13 @@ backends.
 | Lint + every unit test | `mise run check` |
 | Unit tests without Spark/Java | `mise run test:unit` |
 | Spark (silver) tests: pyspark 4.1.1 with a local Iceberg Hadoop catalog (fetches the Iceberg 1.11.0 runtime jar into `.cache/jars/`, checksum-verified) | `mise run test:spark` |
-| One test | `mise run test tests/test_modes.py::test_name` |
+| One test | `mise run test tests/api/test_api_modes.py::test_name` |
 | db integration in docker-compose: Postgres, MySQL and SQL Server by default (Oracle with `--image`/`--inside`, Db2 with `--inside` or on x86_64 Linux; `--engines` picks) | `mise run test:integration [--engines a,b] [--keep]` |
 | The same suite through the Lambda emulator in the db image | `mise run test:integration --image` |
 | pytest inside the db image (Oracle ConnectorX spikes, Db2 off x86_64) | `mise run test:integration --inside` |
 | Image smoke tests | `mise run docker:smoke`, `mise run docker:smoke --db` |
 | Split benchmark | `mise run bench` |
-| Config files against the JSON Schemas | `mise run config:validate examples/*.json` |
+| Config files against the JSON Schemas | `mise run config:validate config/examples/*/*.json` |
 | Terraform (needs the registry, no AWS credentials) | `mise run tf` |
 | The examples' rendered configs through `config.py`, their DAG YAML into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
 | Airflow scaffolding tests: `ingest_needed` runs everywhere, the `DagBag` tests need the airflow group (installs it) | `mise run test:airflow` |
@@ -25,8 +25,8 @@ SQL Server needs Rosetta on arm64; Db2 runs on x86_64 only (see [db integration 
 
 ## Config schemas
 
-`schemas/api_bronze.config.schema.json`, `schemas/db_bronze.config.schema.json` and
-`schemas/silver.config.schema.json` (JSON Schema draft 2020-12) describe the config
+`config/schemas/api_bronze.config.schema.json`, `config/schemas/db_bronze.config.schema.json` and
+`config/schemas/silver.config.schema.json` (JSON Schema draft 2020-12) describe the config
 documents for editors and CI. `mise run config:validate <file>...` checks files against
 them, picking the schema by the document's `client` (API), `connection` (database) or
 `kind` (silver) key. `config.py` stays
@@ -39,27 +39,27 @@ The db schema includes the rules that tie a table to its dialect and resolved ba
 Schema cannot express is checked only by `config.py` (and `validate` mode): unique
 table/resource names, keyset `order_by` starting with the cursor and lying inside
 `columns`, a real IANA `naive_timezone`, and calendar ranges inside timestamps.
-`tests/test_config_schema.py` fails when a schema misses a dataclass field or enum
+`tests/repo/test_config_schema.py` fails when a schema misses a dataclass field or enum
 value, or when the schema and `config.py` disagree on a config (including every
 combination of dialect, backend, isolation level, auth, `partition`, `max_time_s` and
 chunking), so change the schema in the same change as `config.py`.
-`tests/test_db_docs.py` fails when a db config key, event key, mode, `errorType` or
+`tests/db/test_db_docs.py` fails when a db config key, event key, mode, `errorType` or
 metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.md`,
 `preflight.md`, `errors.md`), so update them in the same change.
 
 ## What the tests cover
 
 - api: the per-file table in [api/design.md](api/design.md#9-what-the-tests-prove).
-- silver: `tests/test_silver_glue.py` (`scd1`, `append`, reader) and
-  `tests/test_silver_expressions.py` (`derived`/`filter` under ANSI, quarantine, schema evolution),
-  `tests/test_silver_scd2.py` (`scd2` history, late records, re-runs, partitioning) and
-  `tests/test_silver_deletes.py` (tombstones on api and db snapshots, snapshot guard, `soft_delete`) run
-  bronze written by the api handler through `silver_glue.job.main` into a local Iceberg
+- silver: `tests/silver/test_silver_glue.py` (`scd1`, `append`, reader) and
+  `tests/silver/test_silver_expressions.py` (`derived`/`filter` under ANSI, quarantine, schema evolution),
+  `tests/silver/test_silver_scd2.py` (`scd2` history, late records, re-runs, partitioning) and
+  `tests/silver/test_silver_deletes.py` (tombstones on api and db snapshots, snapshot guard, `soft_delete`) run
+  bronze written by the api handler through `silver.job.main` into a local Iceberg
   Hadoop catalog and assert on table contents and snapshots. The `_current` view test runs
   in a second Spark session whose `glue_catalog` is Iceberg's in-memory catalog (the Hadoop
-  catalog has no views). `tests/test_silver_glue_db.py` does the same for bronze written by
+  catalog has no views). `tests/silver/test_silver_glue_db.py` does the same for bronze written by
   the db handler on SQLite (both backends): column selection, manifest completeness, paged
-  snapshots. `tests/test_config_schema.py` covers the silver schema.
+  snapshots. `tests/repo/test_config_schema.py` covers the silver schema.
 - db: the layers below. The landed type matrix the integration suite pins is in
   [db/types.md](db/types.md).
 

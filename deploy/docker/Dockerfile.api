@@ -1,0 +1,26 @@
+# Lambda container image for api_bronze. One image serves every API source:
+# each Lambda function differs only by its event/config, not by its code.
+#
+# Build from the repo root (the build context must contain src/ and deploy/docker/):
+#   uv export --no-dev --no-emit-project --extra aws --format requirements-txt -o deploy/docker/requirements-api.lock
+#   docker build -f deploy/docker/Dockerfile.api --platform linux/arm64 -t api-bronze .
+# Use linux/amd64 for x86_64 functions. The function's architecture must match.
+FROM public.ecr.aws/lambda/python:3.13
+
+COPY deploy/docker/requirements-api.lock /tmp/requirements-api.lock
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-api.lock --target "${LAMBDA_TASK_ROOT}" \
+ && rm /tmp/requirements-api.lock
+
+# bronze.common: the code api_bronze and db_bronze share (docs/db/design.md D1)
+# Only bronze/api from the bronze package: the other source type stays out of this image.
+COPY src/bronze/__init__.py "${LAMBDA_TASK_ROOT}/bronze/__init__.py"
+COPY src/bronze/common "${LAMBDA_TASK_ROOT}/bronze/common"
+COPY src/bronze/api "${LAMBDA_TASK_ROOT}/bronze/api"
+
+# Only /tmp is writable on Lambda. dlt would otherwise write under $HOME.
+ENV DLT_DATA_DIR=/tmp/dlt \
+    DLT_PROJECT_DIR=/tmp \
+    RUNTIME__DLTHUB_TELEMETRY=false \
+    PYTHONDONTWRITEBYTECODE=1
+
+CMD ["bronze.api.handler.handler"]

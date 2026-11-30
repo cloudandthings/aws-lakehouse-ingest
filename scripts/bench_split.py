@@ -14,7 +14,7 @@ import json
 import statistics
 import time
 
-from api_bronze.split import split_records_parsed
+from bronze.api.split import split_records_parsed
 
 
 def record(i: int) -> dict:

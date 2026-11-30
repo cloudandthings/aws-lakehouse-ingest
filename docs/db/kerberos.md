@@ -54,7 +54,7 @@ Point `KRB5_CLIENT_KTNAME` at the keytab file and let MIT GSSAPI fetch and renew
 
 ## Enabling the image block
 
-`docker/Dockerfile.db` carries a commented-out block: `krb5-libs`, `krb5-workstation`, and
+`deploy/docker/Dockerfile.db` carries a commented-out block: `krb5-libs`, `krb5-workstation`, and
 `ENV KRB5_CONFIG=/tmp/krb5.conf KRB5CCNAME=FILE:/tmp/krb5cc`. Uncomment it, rebuild
 (`mise run docker:build --db`), then implement the ticket step in the run-start path where the
 `NotImplementedError` is raised today. The ConnectorX wheel bundles its own MIT krb5, so the OS packages

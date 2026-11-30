@@ -1,7 +1,7 @@
 # Glue: the silver database, and the shared silver and iceberg_maintenance jobs.
 
 locals {
-  # Fixed by silver_glue.job (DATABASE): one database `silver`, tables <source_id>__<table>.
+  # Fixed by silver.job (DATABASE): one database `silver`, tables <source_id>__<table>.
   database_name = var.create_database ? aws_glue_catalog_database.silver[0].name : var.existing_database_name
 }
 
@@ -31,7 +31,7 @@ locals {
   artifact_uri = { for f in ["silver_glue.zip", "silver_job.py", "maintenance_job.py"] : f => "${local.artifacts_root}/glue/${f}" }
 
   # Glue takes one --conf argument; further settings chain as " --conf k=v". Defines the
-  # catalog silver_glue.job expects (glue_catalog, Glue Data Catalog, S3FileIO).
+  # catalog silver.job expects (glue_catalog, Glue Data Catalog, S3FileIO).
   spark_conf = join(" --conf ", [
     "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
     "spark.sql.catalog.glue_catalog=org.apache.iceberg.spark.SparkCatalog",

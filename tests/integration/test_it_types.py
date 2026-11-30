@@ -18,7 +18,7 @@ import connectorx as cx
 import pyarrow.parquet as pq
 import pytest
 
-from db_bronze import preflight
+from bronze.db import preflight
 
 from .conftest import connectorx_skip_reason
 

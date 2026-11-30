@@ -30,7 +30,7 @@ PLATFORM = "linux/amd64"
 # Runs inside the image, from the task root, the way the Lambda runtime imports the handler.
 DRIVER_PROBE = r"""
 import json
-import db_bronze.handler  # enters oracledb thick mode from ORACLE_CLIENT_LIB_DIR
+import bronze.db.handler  # enters oracledb thick mode from ORACLE_CLIENT_LIB_DIR
 import connectorx as cx, ibm_db, ibm_db_sa, oracledb, psycopg, pymysql, pyodbc
 
 # ConnectorX loads libclntsh on its first Oracle connection. With nothing listening the error

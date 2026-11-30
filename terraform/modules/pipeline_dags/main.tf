@@ -22,7 +22,7 @@ locals {
   custom_job_name = var.custom_job == null ? null : coalesce(var.custom_job.name, "silver-${replace(var.source_id, "_", "-")}")
   silver_job      = { for t, s in var.silver : t => try(s.custom, false) ? local.custom_job_name : var.lake.silver_job_name }
 
-  # Sizing per run (S9): run_job_kwargs, from the config's `glue` (defaults as silver_glue.config).
+  # Sizing per run (S9): run_job_kwargs, from the config's `glue` (defaults as silver.config).
   run_job_kwargs = {
     for t, s in var.silver : t => {
       WorkerType      = try(s.config.glue.worker_type, "G.1X")

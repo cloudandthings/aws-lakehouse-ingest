@@ -60,7 +60,7 @@ run "create_all" {
 
   assert {
     condition     = aws_glue_catalog_database.silver[0].name == "silver" && output.database_name == "silver"
-    error_message = "The created Glue database is `silver`: silver_glue.job writes there."
+    error_message = "The created Glue database is `silver`: silver.job writes there."
   }
 
   assert {
@@ -104,7 +104,7 @@ run "create_all" {
       "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
       "spark.sql.catalog.glue_catalog.warehouse=s3://test-lake/silver",
     ])
-    error_message = "Iceberg conf: the extensions and the glue_catalog silver_glue.job expects."
+    error_message = "Iceberg conf: the extensions and the glue_catalog silver.job expects."
   }
 
   assert {

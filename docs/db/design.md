@@ -53,8 +53,8 @@ Items still unverified are listed under *Not verified* above and in [../open-ite
 
 **In v1**
 
-- Package `src/db_bronze/`, image `docker/Dockerfile.db`, lock
-  `docker/requirements-db.lock`.
+- Package `src/bronze/db/`, image `deploy/docker/Dockerfile.db`, lock
+  `deploy/docker/requirements-db.lock`.
 - Modes `incremental`, `full`, `backfill`, plus the orchestration events
   `plan`, `finalize` and `validate`.
 - Config validation and a reflection-based preflight.
@@ -62,7 +62,7 @@ Items still unverified are listed under *Not verified* above and in [../open-ite
   partitioned reads.
 - Unit tests on SQLite, docker-compose integration tests for the five engines,
   and the same tests run inside the built image.
-- An example Step Function definition (ASL) under `examples/`.
+- An example Step Function definition (ASL) under `config/examples/`.
 
 **Out of v1**
 
@@ -80,7 +80,7 @@ Items still unverified are listed under *Not verified* above and in [../open-ite
 
 | # | Decision | Rejected alternative and why |
 |---|---|---|
-| D1 | Sibling package `src/db_bronze/` in this repo. Code that is the same in both packages and touches **no dlt internals** lives in `src/bronze_common/` (revised at review, 25 Nov 2026): strict config building (`config.strict_builder`, each package passing its own `ConfigError`), secret lookup and the Secrets Manager cache (`secrets`), and the handler's config loading, Lambda time budget (`SAFETY_MARGIN_S`, `MIN_BUDGET_S`) and error unwrapping (`handler`). Both images ship it. Everything dlt-facing (resources, incremental, destination layout) stays in each package. | A shared module that also held dlt-facing code would tie both packages to the same dlt internals (D1 as first written, which kept no shared module until it was clear what they really share). Copying the shared helpers, as before the review, let the two copies drift. |
+| D1 | Sibling package `src/bronze/db/` in this repo. Code that is the same in both packages and touches **no dlt internals** lives in `src/bronze/common/` (revised at review, 25 Nov 2026): strict config building (`config.strict_builder`, each package passing its own `ConfigError`), secret lookup and the Secrets Manager cache (`secrets`), and the handler's config loading, Lambda time budget (`SAFETY_MARGIN_S`, `MIN_BUDGET_S`) and error unwrapping (`handler`). Both images ship it. Everything dlt-facing (resources, incremental, destination layout) stays in each package. | A shared module that also held dlt-facing code would tie both packages to the same dlt internals (D1 as first written, which kept no shared module until it was clear what they really share). Copying the shared helpers, as before the review, let the two copies drift. |
 | D2 | Bronze is **typed Arrow**: the types the backend returns, the source column names, dlt's normaliser bypassed. | Letting dlt normalise renames columns and re-coerces types. Casting everything to string pushes all typing into silver. |
 | D3 | The backend is a **config parameter**. The default comes from the config alone: ConnectorX where the engine supports it, pyarrow otherwise. Opting out is a config change. | Automatic runtime fallback would land the same table with different types from one run to the next. A canonical cast layer would duplicate type logic. |
 | D4 | **No runtime fallback.** A ConnectorX failure fails the run with instructions for switching backend. | Falling back silently changes types (D3). |
@@ -103,7 +103,7 @@ on purpose, and each rests on evidence from the integration suite or a review de
 | `max_time_s` is rejected for a **MySQL** `stream` table on the traditional backend, not only for ConnectorX streams ([configuration.md](configuration.md#static-validation-rules)). | Closing PyMySQL's unbuffered cursor reads the rest of the result first, so a cut stream blocks until its query has run to the end, exactly as a dropped ConnectorX stream does. | S1, integration (MySQL 8.0/8.4); [Chunking](#chunking-d7). |
 | `sql_variant` is a preflight finding on **every** backend, not only ConnectorX ([preflight.md](preflight.md)). | pyodbc reads a `sql_variant` only as the bytes of its value, without its type, so no backend lands it losslessly. | Integration (SQL Server 2017/2019/2022); [engines.md](engines.md#traditional-drivers). |
 | **Db2 and Oracle type overrides** in reflection and extraction: Db2 DECFLOAT as exact text, BINARY/VARBINARY and CHAR/VARCHAR FOR BIT DATA as binary, DOUBLE as double, native Decimals and CURRENT SCHEMA as the default schema (`extract.prepare_engine`, `source.reflect`); Oracle NUMBER without precision read as Decimal, TIMESTAMP WITH TIME ZONE read through `SYS_EXTRACT_UTC`. | Without them those types land wrongly or lose digits silently: ibm_db_sa reflects them wrongly or not at all, and Oracle's driver hands NUMBER over as float and drops the offset of TIMESTAMP WITH TIME ZONE. | Integration type matrix, Oracle and Db2 ([types.md](types.md)); [engines.md](engines.md#traditional-drivers). |
-| `tests/test_db_docs.py` (first `tests/test_db_readme.py`): a test that the db operator docs (`docs/db/`) document every config key, event key, mode, enumerated value, error type and metric, and the server minimums as the code has them. | Not in the test plan ([../testing.md](../testing.md)). It keeps the operator spec from falling behind the code. | Review (25 Nov 2026). |
+| `tests/db/test_db_docs.py` (first `tests/test_db_readme.py`): a test that the db operator docs (`docs/db/`) document every config key, event key, mode, enumerated value, error type and metric, and the server minimums as the code has them. | Not in the test plan ([../testing.md](../testing.md)). It keeps the operator spec from falling behind the code. | Review (25 Nov 2026). |
 | `finalize` rejects `"tables"` ([Orchestration](#orchestration-d8)). | It names its one table in `table`; a `tables` list beside it could only repeat or contradict it. | Review. |
 | `backend: sqlalchemy` is rejected when the config loads ([configuration.md](configuration.md#static-validation-rules); [Backends](#backends)). | It is not built; failing at config load beats failing mid-run with `NotImplementedError`. | Review (25 Nov 2026). |
 | The Oracle preflight minimum is **19**, below the only version the suite ran on (23). | 19c is Oracle's long-term release; refusing it would block every 19c source. 19c and 21c stay **unverified** (S9). | Review (25 Nov 2026). |
@@ -230,14 +230,14 @@ has no usable key, or when its key is not indexed.
 the `api_bronze` rule: these runs still write dlt state rows, so they must
 never share a pipeline name with a concurrently running incremental.
 
-An example ASL (`examples/db_snapshot.asl.json`) shows the snapshot flow:
+An example ASL (`config/examples/stepfunctions/db_snapshot.asl.json`) shows the snapshot flow:
 `plan` → `Map` over pages (with a concurrency limit) → `finalize` with the
 collected `load_ids`.
 
 ### Failures and observability
 
 The error types, metrics and logs are specified in [errors.md](errors.md). Every
-handler-visible error derives from `DbBronzeError` in `db_bronze.errors` (including the
+handler-visible error derives from `DbBronzeError` in `bronze.db.errors` (including the
 one `PreflightError`), so each emits its metric and the structured error log. The handler
 unwraps them from dlt's `PipelineStepFailed`, as `api_bronze` already does for
 `BrokenPageError`.
@@ -267,7 +267,7 @@ the only controls. Memory is sized per function from a measured validation run
 ## Kerberos (placeholder only, D11)
 
 Not implemented. What a project would need is in [kerberos.md](kerberos.md); the
-`docker/Dockerfile.db` carries a commented-out block for it.
+`deploy/docker/Dockerfile.db` carries a commented-out block for it.
 
 ---
 
@@ -281,14 +281,14 @@ Not implemented. What a project would need is in [kerberos.md](kerberos.md); the
   - `psycopg[binary]`
   - `PyMySQL`
   - `ibm_db` and `ibm_db_sa`, both with the marker `sys_platform == 'linux' and platform_machine == 'x86_64'`, so `uv sync` still works on a Mac.
-- `mise run docker:lock --db` exports `docker/requirements-db.lock`. The API image stays free of database dependencies.
-- `docker/Dockerfile.db`, based on `public.ecr.aws/lambda/python:3.13` (Amazon Linux 2023), `--platform linux/amd64` only:
+- `mise run docker:lock --db` exports `deploy/docker/requirements-db.lock`. The API image stays free of database dependencies.
+- `deploy/docker/Dockerfile.db`, based on `public.ecr.aws/lambda/python:3.13` (Amazon Linux 2023), `--platform linux/amd64` only:
   - `unixODBC` and `msodbcsql18` (`ACCEPT_EULA=Y`) from the RHEL 9 repo. The repo URL is the build argument `MSSQL_REPO_URL`.
-  - Oracle Instant Client **Basic** (not Basic Lite, which supports fewer character sets) from `ORACLE_IC_URL`, checked against `ORACLE_IC_SHA256`, unpacked under `/opt/oracle/instantclient`. It also needs `libaio` (works on AL2023, S6). The directory is on `LD_LIBRARY_PATH` for ConnectorX and also registered with `ldconfig`, in case the Lambda service sets its own `LD_LIBRARY_PATH`. `ORACLE_CLIENT_LIB_DIR` points at it, and `db_bronze.handler` calls `oracledb.init_oracle_client(lib_dir=...)` at import when it is set: a broken Instant Client fails the cold start rather than falling back to thin mode. Unset (local runs, unit tests), oracledb stays thin.
+  - Oracle Instant Client **Basic** (not Basic Lite, which supports fewer character sets) from `ORACLE_IC_URL`, checked against `ORACLE_IC_SHA256`, unpacked under `/opt/oracle/instantclient`. It also needs `libaio` (works on AL2023, S6). The directory is on `LD_LIBRARY_PATH` for ConnectorX and also registered with `ldconfig`, in case the Lambda service sets its own `LD_LIBRARY_PATH`. `ORACLE_CLIENT_LIB_DIR` points at it, and `bronze.db.handler` calls `oracledb.init_oracle_client(lib_dir=...)` at import when it is set: a broken Instant Client fails the cold start rather than falling back to thin mode. Unset (local runs, unit tests), oracledb stays thin.
   - `pam`: ibm_db's bundled clidriver links `libpam.so.0`, which the Lambda base image does not ship (found by the smoke test).
   - Python dependencies from the lock with `--require-hashes` and `--only-binary :all:` (every pinned package has an x86_64 wheel; ibm_db's is `manylinux_2_34`, which AL2023's glibc 2.34 just meets).
   - The same ENV as the API image (`DLT_DATA_DIR`, `DLT_PROJECT_DIR`, telemetry off).
-  - `CMD ["db_bronze.handler.handler"]`.
+  - `CMD ["bronze.db.handler.handler"]`.
 - Build arguments exist so a regulated pipeline can point at internal mirrors without editing the Dockerfile.
 - Db2 for z/OS or IBM i needs a Db2 Connect licence file copied into `clidriver/license/`. Documented, not done.
 

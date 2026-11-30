@@ -8,8 +8,8 @@ overview, status and quick start; everything else is in this folder.
 There are three kinds of document:
 
 - **Operator docs** say what the code accepts and does: config keys, events, modes,
-  errors. A key that is not documented here is rejected by the code. `tests/test_db_docs.py`
-  fails if the db operator docs miss a key, mode, error or metric; `tests/test_silver_docs.py`
+  errors. A key that is not documented here is rejected by the code. `tests/db/test_db_docs.py`
+  fails if the db operator docs miss a key, mode, error or metric; `tests/silver/test_silver_docs.py`
   does the same for silver config keys.
 - **Design docs** (`api/design.md`, `db/design.md`, `db/engines.md`) explain why it is
   built this way, what else was considered, and the evidence. Read them before changing
@@ -71,7 +71,7 @@ docs/
 
 | Document | Contents |
 |---|---|
-| [orchestration/airflow.md](orchestration/airflow.md) | Deploying `airflow/` (loader, `defaults.yml`, `ingest_needed`), DAG params, re-runs, pools, Assets, `mise run tf:configs` |
+| [orchestration/airflow.md](orchestration/airflow.md) | Deploying `deploy/airflow/` (loader, `defaults.yml`, `ingest_needed`), DAG params, re-runs, pools, Assets, `mise run tf:configs` |
 | [silver/maintenance.md](silver/maintenance.md) | The `iceberg_maintenance` Glue job: arguments, per-table steps, retention overrides |
 | [silver/design.md](silver/design.md) | Shared config-driven Glue job and custom jobs, config keys, SCD2 (`_valid_from`/`_valid_to`, tombstones, late arrivals), Iceberg layout, quarantine, maintenance job, spike SP1 |
 | [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, `CONFIG_JSON`, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lake_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
@@ -107,7 +107,7 @@ docs/
 ## Keeping the docs current
 
 - Change the operator doc in the same change as the code. For db_bronze,
-  `tests/test_db_docs.py` enforces this for `db/configuration.md`, `db/modes.md`,
+  `tests/db/test_db_docs.py` enforces this for `db/configuration.md`, `db/modes.md`,
   `db/preflight.md` and `db/errors.md`.
 - Record a new design decision or finding in the package's `design.md` (or
   `db/engines.md`), labelled with its evidence: *researched*, *prototyped* or

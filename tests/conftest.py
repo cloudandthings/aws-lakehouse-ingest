@@ -235,7 +235,7 @@ def spark(iceberg_warehouse):
     pytest.importorskip("pyspark", reason="uv sync --group silver")
     from pyspark.sql import SparkSession
 
-    from silver_glue.job import CATALOG, DATABASE, ICEBERG_EXTENSIONS
+    from silver.job import CATALOG, DATABASE, ICEBERG_EXTENSIONS
 
     jar = Path(os.environ.get("ICEBERG_SPARK_RUNTIME_JAR", Path(__file__).parents[1] / ".cache" / "jars" / ICEBERG_JAR))
     if not jar.is_file():

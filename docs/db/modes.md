@@ -40,13 +40,13 @@ cursor order; paging needs a `primary_key` or keyset `order_by`.
 
 The result of a run reports `partition_date`, `rows` per table, `load_ids`, `backends`,
 `null_cursor_rows`, `snapshot_id`, `is_empty` and `time_limited`. A paged snapshot is
-orchestrated by a Step Function: [examples/db_snapshot.asl.json](../../examples/db_snapshot.asl.json)
+orchestrated by a Step Function: [config/examples/stepfunctions/db_snapshot.asl.json](../../config/examples/stepfunctions/db_snapshot.asl.json)
 runs `plan`, a `Map` over the pages, then `finalize` with the collected `load_ids`. Its
 execution input takes an optional `partition_date`; without one it uses the UTC date the
 execution started, and every page gets the plan's date.
 
 A windowed backfill is orchestrated the same way:
-[examples/db_backfill.asl.json](../../examples/db_backfill.asl.json) runs `plan` with
+[config/examples/stepfunctions/db_backfill.asl.json](../../config/examples/stepfunctions/db_backfill.asl.json) runs `plan` with
 `plan: backfill` and `windows: N`, then a `Map` over the windows, each a `mode: backfill`
 invocation with the window's `window_start`/`window_end` and the plan's `partition_date`
 (optional in the execution input, defaulting like the snapshot's). Every window lands under

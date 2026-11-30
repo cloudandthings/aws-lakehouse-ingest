@@ -32,7 +32,7 @@ variable "function_name" {
 }
 
 variable "image_uri" {
-  description = "api_bronze image in ECR (docker/Dockerfile.api). One image serves every API source."
+  description = "api_bronze image in ECR (deploy/docker/Dockerfile.api). One image serves every API source."
   type        = string
 }
 

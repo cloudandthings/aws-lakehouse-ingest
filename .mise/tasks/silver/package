@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="Build the Glue artifacts: silver_glue.zip (silver_glue + bronze_common) and the entry scripts silver_job.py and maintenance_job.py"
+#MISE description="Build the Glue artifacts: silver_glue.zip (silver + bronze.common) and the entry scripts silver_job.py and maintenance_job.py"
 #USAGE flag "--out <dir>" default="build/silver" help="Build directory (relative to the project root unless absolute)"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
@@ -9,21 +9,22 @@ out="${usage_out:-build/silver}"
 rm -rf "$out"
 mkdir -p "$out"
 
-# Only silver_glue and bronze_common (strict_builder): no dlt in the zip.
-(cd src && zip -qr "$out/silver_glue.zip" silver_glue bronze_common -x '*/__pycache__/*' '*.pyc')
+# Only silver and bronze.common (strict_builder): no dlt in the zip. bronze/__init__.py is empty,
+# so importing bronze.common pulls in nothing else.
+(cd src && zip -qr "$out/silver_glue.zip" silver bronze/__init__.py bronze/common -x '*/__pycache__/*' '*.pyc')
 
 # Glue runs a script file; --extra-py-files puts the zip on the path.
 cat > "$out/silver_job.py" <<'PY'
 import sys
 
-from silver_glue.job import main
+from silver.job import main
 
 main(sys.argv[1:])
 PY
 cat > "$out/maintenance_job.py" <<'PY'
 import sys
 
-from silver_glue.maintenance import main
+from silver.maintenance import main
 
 main(sys.argv[1:])
 PY
