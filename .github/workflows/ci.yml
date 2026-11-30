@@ -1,6 +1,8 @@
 # CI: every step is a mise task, so a local `mise run <task>` reproduces it.
+# Actions are pinned to commit SHAs (tag in the trailing comment); Dependabot bumps both.
 # The single required status check on main is the `CI OK` job at the bottom; add or
-# remove jobs above it freely without touching the branch ruleset.
+# remove jobs above it freely without touching the branch ruleset. On pull requests the
+# `changes` job skips jobs when only docs or other non-code files changed.
 name: CI
 
 on:
@@ -22,14 +24,50 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
+  changes:
+    # Skips jobs on a pull request that touches only paths no job builds or tests from.
+    # Fails closed: any path outside the skip list below (including one added later) runs
+    # every job. `docs/**` still runs the unit tests, which check the docs against the code.
+    # Pushes to main and manual runs run every job; a skipped job counts as passing in `CI OK`.
+    # Not a mise task: dorny/paths-filter reads the PR's file list from the API.
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      all: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code == 'true' }}
+      unit: ${{ github.event_name != 'pull_request' || steps.filter.outputs.code == 'true' || steps.filter.outputs.docs == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          # `every`: a file counts for a filter only if it matches all its patterns, so `code`
+          # is true when any changed file is outside the skip list.
+          predicate-quantifier: every
+          filters: |
+            code:
+              - "**"
+              - "!docs/**"
+              - "!*.md"
+              - "!LICENSE"
+              - "!.gitignore"
+              - "!.github/dependabot.yml"
+            docs:
+              - "docs/**"
+
   lint:
+    needs: changes
+    if: needs.changes.outputs.all == 'true'
     name: Lint, locks, config schemas
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-dev-${{ hashFiles('uv.lock') }}
@@ -38,60 +76,68 @@ jobs:
       - run: mise run config:validate config/examples/*/*.json
 
   unit:
+    needs: changes
+    if: needs.changes.outputs.unit == 'true'
     name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-dev-${{ hashFiles('uv.lock') }}
       - run: mise run test:unit
 
   spark:
+    needs: changes
+    if: needs.changes.outputs.all == 'true'
     name: Spark (silver) tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-silver-${{ hashFiles('uv.lock') }}
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .cache/jars
           key: jars-${{ hashFiles('.mise/tasks/test/spark') }}
       - run: mise run test:spark
 
   airflow:
+    needs: changes
+    if: needs.changes.outputs.all == 'true'
     name: Airflow scaffolding tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-airflow-${{ hashFiles('uv.lock') }}
       - run: mise run test:airflow
 
   terraform:
+    needs: changes
+    if: needs.changes.outputs.all == 'true'
     name: Terraform (fmt, validate, test, lint, configs)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-airflow-${{ hashFiles('uv.lock') }}
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.tflint.d
           key: tflint-${{ hashFiles('terraform/.tflint.hcl') }}
@@ -105,22 +151,26 @@ jobs:
     # which a container on a Linux host cannot reach through host-gateway (it works on
     # Docker Desktop). Run `mise run docker:smoke` locally. Native arm64 runner, the
     # image's Lambda architecture.
+    needs: changes
+    if: needs.changes.outputs.all == 'true'
     name: api_bronze image (build)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
       - run: mise run docker:build
 
   image-db:
+    needs: changes
+    if: needs.changes.outputs.all == 'true'
     name: db_bronze image (build + smoke)
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: jdx/mise-action@v5
-      - uses: actions/cache@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/uv
           key: uv-${{ runner.os }}-dev-${{ hashFiles('uv.lock') }}
@@ -131,7 +181,7 @@ jobs:
     # failed or was cancelled; skipped jobs count as passing.
     name: CI OK
     if: always()
-    needs: [lint, unit, spark, airflow, terraform, image-api, image-db]
+    needs: [changes, lint, unit, spark, airflow, terraform, image-api, image-db]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

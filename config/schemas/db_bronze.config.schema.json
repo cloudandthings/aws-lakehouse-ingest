@@ -312,6 +312,30 @@
               "isolation_level": { "enum": ["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE", null] }
             }
           }
+        },
+        {
+          "if": { "properties": { "dialect": { "enum": ["postgres", "mysql"] } } },
+          "then": {
+            "properties": {
+              "isolation_level": { "enum": ["READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE", "AUTOCOMMIT", null] }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "dialect": { "const": "oracle" } } },
+          "then": {
+            "properties": {
+              "isolation_level": { "enum": ["READ COMMITTED", "SERIALIZABLE", "AUTOCOMMIT", null] }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "dialect": { "const": "sqlite" } } },
+          "then": {
+            "properties": {
+              "isolation_level": { "enum": ["READ UNCOMMITTED", "SERIALIZABLE", "AUTOCOMMIT", null] }
+            }
+          }
         }
       ]
     },

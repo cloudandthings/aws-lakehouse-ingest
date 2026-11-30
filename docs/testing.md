@@ -43,15 +43,24 @@ same command:
 `UV_LOCKED=1` makes every `uv run`/`uv sync` fail on a stale `uv.lock`. The integration suite
 (`test:integration`) does not run in CI.
 
+On a pull request the `Detect changes` job (`dorny/paths-filter`) skips jobs when the pull
+request touches only files no job builds or tests from: `docs/**` (runs only the unit tests,
+which check the docs against the code), root `*.md`, `LICENSE`, `.gitignore` and
+`.github/dependabot.yml` (no job). Any other path runs every job, so a new folder needs no CI
+change. Pushes to `main` and manual runs run every job.
+
 The `CI OK` job is the only required status check: it fails if any other job failed or was
-cancelled. Add jobs to its `needs` list, not to the ruleset.
+cancelled, and counts a skipped job as passing. Add jobs to its `needs` list, not to the
+ruleset. A new job uses `if: needs.changes.outputs.all == 'true'` (or no `if`).
 
 Repository rules (set with `gh`, not stored in the repo): pull requests merge by squash only
 (PR title becomes the commit title, PR body the message), merged branches are deleted, and
 auto-merge is allowed. The `main` ruleset blocks deletion and force pushes, requires linear
 history, a pull request (no approval needed, review threads resolved) and `CI OK`.
 Repository admins can bypass it on a pull request, never by pushing straight to `main`.
-Dependabot (`.github/dependabot.yml`) bumps GitHub Actions monthly; Python dependencies stay
+Actions are pinned to full commit SHAs, with the release tag in a trailing comment
+(`uses: owner/action@<sha> # vX.Y.Z`); pin new ones the same way. Dependabot
+(`.github/dependabot.yml`) bumps them monthly, SHA and comment together; Python dependencies stay
 manual because every bump must regenerate the image lock files.
 
 ## Config schemas

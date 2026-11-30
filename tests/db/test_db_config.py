@@ -294,7 +294,7 @@ def test_duplicate_table_names_are_rejected():
 
 @pytest.mark.parametrize("dialect", [d for d in CONNECTORX_DIALECTS if d not in ("postgres", "mssql")])
 def test_isolation_level_with_connectorx_is_rejected_where_connectorx_cannot_apply_it(dialect):
-    message = rejected(config(dialect, connection={"isolation_level": "READ COMMITTED"}))  # resolves to connectorx
+    message = rejected(config(dialect, connection={"isolation_level": "SERIALIZABLE"}))  # resolves to connectorx
     assert "isolation_level" in message
     assert 'set "backend": "pyarrow" on the table or in defaults, or remove "isolation_level"' in message
 
@@ -325,10 +325,43 @@ def test_isolation_level_with_a_partitioned_connectorx_read_is_rejected_on_mssql
     assert 'remove "partition", or set "backend": "pyarrow"' in message
 
 
-@pytest.mark.parametrize("level", ["SNAPSHOT", "AUTOCOMMIT"])
-def test_isolation_levels_postgres_does_not_have_are_rejected_with_connectorx(level):
-    message = rejected(config("postgres", connection={"isolation_level": level}))
-    assert f"isolation_level {level!r}" in message and 'set "backend": "pyarrow"' in message
+def test_autocommit_is_not_a_level_connectorx_can_set_on_postgres():
+    message = rejected(config("postgres", connection={"isolation_level": "AUTOCOMMIT"}))
+    assert "isolation_level 'AUTOCOMMIT'" in message and 'set "backend": "pyarrow"' in message
+
+
+@pytest.mark.parametrize(
+    "dialect,level",
+    [
+        ("postgres", "SNAPSHOT"),
+        ("mysql", "SNAPSHOT"),
+        ("oracle", "READ UNCOMMITTED"),
+        ("oracle", "REPEATABLE READ"),
+        ("sqlite", "READ COMMITTED"),
+        ("sqlite", "REPEATABLE READ"),
+        ("db2", "AUTOCOMMIT"),
+    ],
+)
+def test_isolation_level_the_dialect_does_not_take_is_rejected(dialect, level):
+    # SQLAlchemy would raise ArgumentError only when the run connects (get_isolation_level_values).
+    message = rejected(config(dialect, connection={"isolation_level": level}, backend="pyarrow"))
+    assert f"isolation_level {level!r} has no" in message and f"on {dialect} use one of" in message
+
+
+@pytest.mark.parametrize(
+    "dialect,level",
+    [
+        ("oracle", "SERIALIZABLE"),
+        ("oracle", "AUTOCOMMIT"),
+        ("sqlite", "READ UNCOMMITTED"),
+        ("sqlite", "AUTOCOMMIT"),
+        ("mysql", "AUTOCOMMIT"),
+        ("mssql", "SNAPSHOT"),
+    ],
+)
+def test_isolation_level_the_dialect_takes_loads_on_the_traditional_backend(dialect, level):
+    cfg = SourceConfig.from_dict(config(dialect, connection={"isolation_level": level}, backend="pyarrow"))
+    assert cfg.connection.isolation_level == level
 
 
 @pytest.mark.parametrize("dialect", CONNECTORX_DIALECTS)

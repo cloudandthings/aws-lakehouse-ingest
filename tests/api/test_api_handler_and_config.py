@@ -137,6 +137,8 @@ def base_cfg() -> dict:
         (lambda c: c["resources"][0].update(records_path="data[0]"), "dotted"),
         (lambda c: c["resources"][0].update(name="Events-Raw"), "must match"),
         (lambda c: c["client"].update(paginator={"type": "auto"}), "auto-detection"),
+        (lambda c: c["resources"][0].update(paginator={"type": "auto"}), "auto-detection"),
+        (lambda c: c["resources"][0].update(paginator={}), "auto-detection"),
         (lambda c: c.update(resources=[]), "at least one"),
         (lambda c: c.update(parquet_compression="lz4"), "parquet_compression"),
         (lambda c: c["resources"].append(dict(c["resources"][0])), "unique"),

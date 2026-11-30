@@ -19,6 +19,8 @@ import sqlalchemy as sa
 # What SQLAlchemy's `isolation_level` accepts across the supported dialects (SNAPSHOT: mssql).
 ISOLATION_LEVELS = ("READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE", "SNAPSHOT", "AUTOCOMMIT")
 _STANDARD_LEVELS = ("READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE")
+# Each entry's isolation_levels is what its SQLAlchemy dialect's get_isolation_level_values returns for the
+# driver db_bronze uses (researched, SQLAlchemy source); anything else fails the run with ArgumentError.
 
 
 @dataclass(frozen=True, eq=False)
@@ -81,8 +83,17 @@ POSTGRES = Dialect(
     "postgresql+psycopg",
     connectorx="postgresql",
     connectorx_isolation=_STANDARD_LEVELS,  # through libpq `options` in the URL
+    isolation_levels=(*_STANDARD_LEVELS, "AUTOCOMMIT"),
 )
-MYSQL = Dialect("mysql", "MySQL", "mysql", "mysql+pymysql", connectorx="mysql", stream_close_blocks=True)
+MYSQL = Dialect(
+    "mysql",
+    "MySQL",
+    "mysql",
+    "mysql+pymysql",
+    connectorx="mysql",
+    isolation_levels=(*_STANDARD_LEVELS, "AUTOCOMMIT"),
+    stream_close_blocks=True,
+)
 ORACLE = Dialect(
     "oracle",
     "Oracle",
@@ -91,6 +102,7 @@ ORACLE = Dialect(
     address=("host", "service_name"),
     connectorx="oracle",
     connectorx_partition_upper_cases=True,
+    isolation_levels=("READ COMMITTED", "SERIALIZABLE", "AUTOCOMMIT"),  # Oracle has no other levels
 )
 # ibm_db_sa knows only Db2's own level names. Db2's Repeatable Read (RR) is the standard's SERIALIZABLE,
 # and the standard's REPEATABLE READ is Db2's Read Stability (RS); ibm_db_sa would take "REPEATABLE READ"
@@ -111,6 +123,7 @@ SQLITE = Dialect(
     "sqlite",
     address=("path",),
     connectorx="sqlite",
+    isolation_levels=("READ UNCOMMITTED", "SERIALIZABLE", "AUTOCOMMIT"),  # pysqlite's only levels
     timestamps_are_text=True,
     offset_needs_limit=True,
 )

@@ -49,7 +49,7 @@ mise run dev:cleanup                       # remove dev images, the colima mssql
 
 `config/schemas/api_bronze.config.schema.json`, `config/schemas/db_bronze.config.schema.json` and `config/schemas/silver.config.schema.json` mirror the three `config.py` files (config.py is authoritative; the Lambda never reads them). `tests/repo/test_config_schema.py` checks fields, enums and that schema and config.py agree on a corpus of configs plus a dialect/backend matrix, so change a schema in the same change as its `config.py`. Rules JSON Schema can't express are marked `PYTHON_ONLY` there.
 
-CI (`.github/workflows/ci.yml`, described in docs/testing.md#ci) only calls mise tasks; add a job by adding a task and listing the job in `CI OK`'s `needs` (the single required check on `main`).
+CI (`.github/workflows/ci.yml`, described in docs/testing.md#ci) only calls mise tasks; add a job by adding a task, listing the job in `CI OK`'s `needs` (the single required check on `main`); pull requests that change only docs or other non-code files skip jobs through the `changes` job's skip list.
 
 `deploy/docker/requirements-api.lock` and `deploy/docker/requirements-db.lock` must be regenerated whenever dependencies change; the image installs with `--require-hashes` (`docker:build` does it automatically).
 
@@ -110,17 +110,3 @@ Request flow: `handler.handler` → `config.SourceConfig` / `RunRequest` → `pi
 ## Status
 
 Unit/integration tested locally and image smoke-tested via the emulator. Not yet validated: real S3, real Lambda, Glue 6.0, Step Functions, a real Terraform apply, and Airflow (DAGs only loaded into a local `DagBag`). db_bronze additionally passed its integration suite on Postgres, MySQL, SQL Server, Oracle and Db2, with the unverified items listed in docs/open-items.md. `silver_glue` is tested only against a local Iceberg catalog, never on Glue. See docs/open-items.md.
-
-## Agent skills
-
-### Issue tracker
-
-Issues live as local markdown files under `.scratch/<feature>/` (no remote tracker). See `.agents/issue-tracker.md`.
-
-### Triage labels
-
-Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), recorded as `Status:` lines in issue files. See `.agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: one `GLOSSARY.md` + `docs/adr/` at repo root. See `.agents/domain.md`.
