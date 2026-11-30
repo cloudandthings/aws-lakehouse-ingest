@@ -28,3 +28,14 @@ def test_derived_columns_are_silver_columns():
 def test_key_and_cursor_cannot_be_derived(override):
     with pytest.raises(ConfigError, match="derived"):
         SilverConfig.from_dict(BASE | {"derived": [{"name": "k", "expr": "upper(id)"}]} | override)
+
+
+def test_bronze_partition_is_the_folder_bronze_writes_for_the_run():
+    from datetime import date
+
+    cfg = SilverConfig.from_dict(BASE)
+    assert cfg.bronze_dataset("s3://lake/bronze/") == "s3://lake/bronze/vendor"
+    assert (
+        cfg.bronze_partition("s3://lake/bronze/", "full", date(2026, 1, 5))
+        == "s3://lake/bronze/vendor/orders/year=2026/month=01/day=05/mode=full"
+    )

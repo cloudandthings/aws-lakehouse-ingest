@@ -18,6 +18,7 @@ from dlt.common.schema import Schema
 from dlt.destinations import filesystem
 
 from bronze_common.config import partition_datetime
+from bronze_common.layout import LAYOUT
 
 from .config import ConfigError, RunRequest, SourceConfig, TableConfig
 from .manifest import finalize, new_snapshot_id, write_manifest
@@ -27,9 +28,6 @@ from .query import page_order
 from .source import RunStats, make_engine, make_resource
 
 log = logging.getLogger(__name__)
-
-LAYOUT = "{table_name}/year={YYYY}/month={MM}/day={DD}/mode={mode}/{load_id}.{file_id}.{ext}"
-
 
 def bronze_destination(cfg: SourceConfig, req: RunRequest):
     """Filesystem destination with the bronze layout.

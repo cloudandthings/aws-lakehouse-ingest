@@ -1,7 +1,7 @@
 """Bronze readers: exactly one `{table, partition_date, mode}` folder, complete loads only.
 
-The bronze dataset of a silver config is `<bronze_root>/<source_id>`: a pipeline's bronze `dataset_name`
-is its `source_id`. Layout and completeness: docs/bronze-contract.md.
+The bronze dataset of a silver config is `<bronze_root>/<source_id>` (SilverConfig.bronze_dataset).
+Layout and completeness: docs/bronze-contract.md.
 """
 
 from __future__ import annotations
@@ -24,14 +24,6 @@ LANDED_AT = "_landed_at"
 class Batch:
     rows: DataFrame  # the configured columns plus metadata, one row per bronze record
     rejects: DataFrame  # `reason` plus the bronze reference: rows that cannot reach silver
-
-
-def dataset_root(bronze_root: str, cfg: SilverConfig) -> str:
-    return f"{bronze_root.rstrip('/')}/{cfg.source_id}"
-
-
-def partition_path(bronze_root: str, cfg: SilverConfig, mode: str, day: date) -> str:
-    return f"{dataset_root(bronze_root, cfg)}/{cfg.table}/year={day:%Y}/month={day:%m}/day={day:%d}/mode={mode}"
 
 
 def exists(spark: SparkSession, path: str) -> bool:
@@ -62,7 +54,7 @@ def read_bronze(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: 
 
     Complete: `_dlt_loads` status 0; for a db `full`, only loads a snapshot manifest lists.
     """
-    path = partition_path(bronze_root, cfg, mode, day)
+    path = cfg.bronze_partition(bronze_root, mode, day)
     if not exists(spark, path):
         return None  # a day with no data has no folder: nothing to do, not an error
     df = (
@@ -70,7 +62,7 @@ def read_bronze(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: 
         .parquet(path)
         .withColumn(BRONZE_LOAD_ID, F.regexp_extract(F.col("_metadata.file_path"), LOAD_ID_FROM_FILE, 1))
     )
-    root = dataset_root(bronze_root, cfg)
+    root = cfg.bronze_dataset(bronze_root)
     if cfg.kind == "db" and mode == "full":
         done = manifest_load_ids(spark, root, cfg.table)
     else:
