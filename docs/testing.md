@@ -23,6 +23,35 @@ backends.
 
 SQL Server needs Rosetta on arm64; Db2 runs on x86_64 only (see [db integration harness](#db-integration-harness)).
 
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Each step is a
+mise task, so a failure reproduces locally with the same command:
+
+| Job | Tasks |
+|---|---|
+| Lint, locks, config schemas | `mise run lint`, `mise run lock:check` (stale `uv.lock` or `deploy/docker/*.lock`), `mise run config:validate config/examples/*/*.json` |
+| Unit tests | `mise run test:unit` |
+| Spark (silver) tests | `mise run test:spark` |
+| Airflow scaffolding tests | `mise run test:airflow` |
+| Terraform | `mise run tf` |
+| api_bronze image | `mise run docker:build` on an arm64 runner (no smoke test: `scripts/smoke_image.py` serves the fake API on 127.0.0.1, which a container on a Linux host can't reach; run `mise run docker:smoke` locally) |
+| db_bronze image | `mise run docker:smoke --db` |
+
+`UV_LOCKED=1` makes every `uv run`/`uv sync` fail on a stale `uv.lock`. The integration suite
+(`test:integration`) does not run in CI.
+
+The `CI OK` job is the only required status check: it fails if any other job failed. Add
+jobs to its `needs` list, not to the ruleset.
+
+Repository rules (set with `gh`, not stored in the repo): pull requests merge by squash only
+(PR title becomes the commit title, PR body the message), merged branches are deleted, and
+auto-merge is allowed. The `main` ruleset blocks deletion and force pushes, requires linear
+history, a pull request (no approval needed, review threads resolved) and `CI OK`.
+Repository admins can bypass it on a pull request, never by pushing straight to `main`.
+Dependabot (`.github/dependabot.yml`) bumps GitHub Actions monthly; Python dependencies stay
+manual because every bump must regenerate the image lock files.
+
 ## Config schemas
 
 `config/schemas/api_bronze.config.schema.json`, `config/schemas/db_bronze.config.schema.json` and

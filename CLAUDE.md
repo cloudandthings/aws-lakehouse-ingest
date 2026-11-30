@@ -27,6 +27,7 @@ mise run test:unit                         # no Spark/Java
 mise run test:spark                        # installs silver group, runs Spark tests
 mise run test tests/api/test_api_modes.py::test_name   # extra args go to pytest (also test:unit / test:spark)
 mise run check                             # lint + test
+mise run lock:check                        # fail on stale uv.lock or deploy/docker/*.lock (CI runs it)
 mise run config:validate config/examples/*/*.json   # config files against config/schemas/ (api, db or silver by client/connection/kind key)
 mise run silver:package                    # build/silver/silver_glue.zip (silver + bronze.common), silver_job.py, maintenance_job.py
 mise run silver:args cfg.json --mode full --partition-date 2026-01-02   # print Glue job arguments
@@ -46,6 +47,8 @@ mise run test:airflow                      # deploy/airflow/ scaffolding tests (
 `terraform/` holds deployment modules and examples (see terraform/README.md). Its db snapshot and windowed-backfill state machine templates must stay identical to `config/examples/stepfunctions/db_snapshot.asl.json` and `config/examples/stepfunctions/db_backfill.asl.json` (`tests/repo/test_terraform_examples.py`); change both together.
 
 `config/schemas/api_bronze.config.schema.json`, `config/schemas/db_bronze.config.schema.json` and `config/schemas/silver.config.schema.json` mirror the three `config.py` files (config.py is authoritative; the Lambda never reads them). `tests/repo/test_config_schema.py` checks fields, enums and that schema and config.py agree on a corpus of configs plus a dialect/backend matrix, so change a schema in the same change as its `config.py`. Rules JSON Schema can't express are marked `PYTHON_ONLY` there.
+
+CI (`.github/workflows/ci.yml`, described in docs/testing.md#ci) only calls mise tasks; add a job by adding a task and listing the job in `CI OK`'s `needs` (the single required check on `main`).
 
 `deploy/docker/requirements-api.lock` and `deploy/docker/requirements-db.lock` must be regenerated whenever dependencies change; the image installs with `--require-hashes` (`docker:build` does it automatically).
 

@@ -1,0 +1,148 @@
+# CI: every step is a mise task, so a local `mise run <task>` reproduces it.
+# The single required status check on main is the `CI OK` job at the bottom; add or
+# remove jobs above it freely without touching the branch ruleset.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Every `uv run` / `uv sync` inside the tasks fails on a stale uv.lock instead of rewriting it.
+  UV_LOCKED: "1"
+  FORCE_COLOR: "1"
+
+jobs:
+  lint:
+    name: Lint, locks, config schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-dev-${{ hashFiles('uv.lock') }}
+      - run: mise run lint
+      - run: mise run lock:check
+      - run: mise run config:validate config/examples/*/*.json
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-dev-${{ hashFiles('uv.lock') }}
+      - run: mise run test:unit
+
+  spark:
+    name: Spark (silver) tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-silver-${{ hashFiles('uv.lock') }}
+      - uses: actions/cache@v6
+        with:
+          path: .cache/jars
+          key: jars-${{ hashFiles('.mise/tasks/test/spark') }}
+      - run: mise run test:spark
+
+  airflow:
+    name: Airflow scaffolding tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-airflow-${{ hashFiles('uv.lock') }}
+      - run: mise run test:airflow
+
+  terraform:
+    name: Terraform (fmt, validate, test, lint, configs)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-airflow-${{ hashFiles('uv.lock') }}
+      - uses: actions/cache@v6
+        with:
+          path: ~/.tflint.d
+          key: tflint-${{ hashFiles('terraform/.tflint.hcl') }}
+      - run: mise run tf
+        env:
+          # tflint --init downloads rulesets from GitHub releases; the token avoids rate limits.
+          GITHUB_TOKEN: ${{ github.token }}
+
+  image-api:
+    # Build only, no smoke test: scripts/smoke_image.py serves the fake API on 127.0.0.1,
+    # which a container on a Linux host cannot reach through host-gateway (it works on
+    # Docker Desktop). Run `mise run docker:smoke` locally. Native arm64 runner, the
+    # image's Lambda architecture.
+    name: api_bronze image (build)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - run: mise run docker:build
+
+  image-db:
+    name: db_bronze image (build + smoke)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v5
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/uv
+          key: uv-${{ runner.os }}-dev-${{ hashFiles('uv.lock') }}
+      - run: mise run docker:smoke --db
+
+  ci-ok:
+    # The one required status check (branch ruleset on main). Fails if any job above
+    # failed or was cancelled; skipped jobs count as passing.
+    name: CI OK
+    if: always()
+    needs: [lint, unit, spark, airflow, terraform, image-api, image-db]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for r in $RESULTS; do
+            if [[ "$r" != "success" && "$r" != "skipped" ]]; then
+              echo "::error::a required job ended with '$r'"
+              exit 1
+            fi
+          done
