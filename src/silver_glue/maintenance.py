@@ -24,14 +24,12 @@ from datetime import UTC, datetime, timedelta
 from pyspark.sql import SparkSession
 
 from .job import CATALOG, session
+from .quarantine import QUARANTINED_AT, RETENTION_PROPERTY, SUFFIX
 
 log = logging.getLogger("silver_glue")
 
 MAX_AGE_PROPERTY = "history.expire.max-snapshot-age-ms"
 MIN_SNAPSHOTS_PROPERTY = "history.expire.min-snapshots-to-keep"
-QUARANTINE_RETENTION_PROPERTY = "silver.quarantine-retention-days"
-QUARANTINE_SUFFIX = "__quarantine"
-QUARANTINED_AT = "_quarantined_at"
 DAY_MS = 86_400_000
 
 
@@ -67,9 +65,9 @@ def maintain_table(spark: SparkSession, database: str, table: str, args: argpars
     props = properties(spark, full)
     max_age_ms = int(props.get(MAX_AGE_PROPERTY, args.retain_days * DAY_MS))
     min_snapshots = int(props.get(MIN_SNAPSHOTS_PROPERTY, args.min_snapshots))
-    retention = props.get(QUARANTINE_RETENTION_PROPERTY, args.quarantine_retention_days)
+    retention = props.get(RETENTION_PROPERTY, args.quarantine_retention_days)
     # parsed first: a bad value fails before any rewrite
-    days = int(retention) if table.endswith(QUARANTINE_SUFFIX) and retention is not None else None
+    days = int(retention) if table.endswith(SUFFIX) and retention is not None else None
 
     system = f"{CATALOG}.system"
     spark.sql(
