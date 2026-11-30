@@ -25,6 +25,9 @@ per-package detail is in [api/](api/) and [db/](db/); the reasons are in
   `plan` was given, or its own today), so a snapshot whose pages cross midnight stays
   in one folder.
 - A day with no data has no prefix. Treat a missing path as "nothing to do".
+- Quarantined pages sit under `quarantine_url` (default: `bucket_url`), outside the
+  dataset. `<endpoint>` is the request path with `/` as `_`, and the date is the UTC day
+  the page was received, not `partition_date`.
 - Parquet is zstd-compressed by default (`parquet_compression`).
 - dlt's own tables (`_dlt_loads`, `_dlt_pipeline_state`, `_dlt_version`) ignore the
   layout and sit flat under the dataset.
@@ -46,16 +49,17 @@ is deliberately no way to configure `replace`: a `replace` load deletes the whol
 folder, including other `mode=` partitions.
 
 Delivery is **at-least-once**: updated records, overlapping backfill windows, inclusive
-API `since` filters and db `lag` windows all re-land rows. Silver deduplicates:
+API `since` filters and db `lag` windows all re-land rows. Silver deduplicates on the
+silver config's `key` and `cursor`, ties going to the latest landing time; how each
+`write_mode` applies them is in [silver/scd2.md](silver/scd2.md):
 
-- api: on `record_id` + `updated_at_utc` (latest `updated_at_utc`, then latest
-  `fetched_at`, per id).
-- db: on (`primary_key`, cursor column), keeping the latest `_extracted_at`. With
+- api: `key` and `cursor` are columns parsed from `payload` (not `record_id` or
+  `updated_at_utc`); the landing time is `fetched_at`.
+- db: `key` and `cursor` are silver columns mapped from source columns (normally the
+  table's `primary_key` and cursor column); the landing time is `_extracted_at`. With
   `cursor.lag`, dlt deduplicates nothing, so **every incremental run re-lands every row
   in its lag window** (`[last cursor - lag, ...)`) and identical row versions repeat
   across loads. Without `lag`, dlt deduplicates at the cursor boundary by `primary_key`.
-  Merging into silver uses `primary_key`, from the config or the documented table
-  metadata.
 
 ## State identity
 
@@ -83,9 +87,10 @@ One row per API record.
 | `error` | string | Null for good rows; otherwise why the row is suspect |
 | `updated_at_utc` | timestamp (UTC) | Parsed cursor; what dlt's incremental tracks. Null on error rows |
 
-`(file, page_seq, record_index)` identifies a row exactly, which is how silver points
-back to bronze. The same record lands again when it is updated, when backfill windows
-overlap, and when the API's `since` filter is inclusive. Rows with `error` set are
+`(file, page_seq, record_index)` identifies a row exactly. Silver points back to bronze
+by load only: every silver row and quarantined row carries `_bronze_load_id`. The same
+record lands again when it is updated, when backfill windows overlap, and when the
+API's `since` filter is inclusive. Rows with `error` set are
 described in [api/broken-responses.md](api/broken-responses.md).
 
 Bronze is verbatim per *record*, not per *response*: top-level response fields

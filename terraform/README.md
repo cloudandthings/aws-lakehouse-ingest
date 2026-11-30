@@ -39,7 +39,7 @@ fails `plan`), with the same outputs either way:
 | ECR repositories | `create_api_repository`, `create_db_repository` | `existing_api_repository_name`, `existing_db_repository_name` |
 | Glue database `silver` | `create_database` | `existing_database_name` (must be `silver`) |
 | Glue role | `create_glue_role` | `existing_glue_role_arn` |
-| Maintenance role (default: the Glue role) | `create_maintenance_role` | `existing_maintenance_role_arn` |
+| Maintenance role (optional: with neither set, the Glue role) | `create_maintenance_role` | `existing_maintenance_role_arn` |
 
 Created resources are named from `name_prefix` (the database is always `silver`). The
 silver and maintenance Glue jobs are create only (`create_silver_job`,
@@ -52,7 +52,8 @@ While the maintenance job is on, the module also renders the **weekly maintenanc
 deferrable `GlueJobOperator` running the maintenance job with `--database silver` plus
 `maintenance_arguments`, on `maintenance_schedule` (default `0 3 * * 0`, UTC). With
 `dag_bucket` it is written to `<dag_prefix>/iceberg_maintenance.yaml` next to the pipelines'
-DAGs; it is output as `maintenance_dag_yaml` either way. Attach
+DAGs; it is output as `maintenance_dag_yaml` either way. `airflow` takes `start_date`, `tags`
+and `aws_conn_id`, as on the pipelines. Attach
 `maintenance_airflow_policy_json` (the Glue actions on the maintenance job) to the Airflow role.
 
 Lifecycle, versioning and encryption are set **only on a bucket the module creates**: an
@@ -96,9 +97,10 @@ module "vendor" {
 | `source_id` | The bronze `dataset_name` (left out or equal), DAG ids `<source_id>__<group>`, silver tables `silver.<source_id>__<table>`. `^[a-z][a-z0-9_]*$` with no `__`, like every table and group name (O2) |
 | `config` | The bronze config. `bucket_url` is always `lake.bronze_root` (a value in the document is replaced) |
 | `lake` | `module.platform` (the `lake_platform` outputs) |
-| `silver` | `{ <table> = { config, custom } }`. `source_id`, `table` and `kind` are filled in (if given they must match). Each rendered config must stay under 100000 bytes of base64 (Glue's argument limit is 260 KB) |
+| `silver` | `{ <table> = { config, custom } }`. `source_id`, `table` and `kind` are filled in (if given they must match). Each rendered config must stay under 100000 bytes of base64 (Glue's argument limit is 260 KB). Tables on the shared job need the platform's `create_silver_job = true` |
 | `custom_job` | `{ script, name, role_arn, arguments, max_retries }`: the pipeline's own Glue job (default name `silver-<source-id>`, Glue 6.0, the lake's Glue role) for tables with `custom = true`. The script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`; the job gets the shared job's arguments and `silver_glue.zip` (`--extra-py-files`). Relative `script` paths resolve against the directory Terraform runs in |
-| `schedules` | `{ <group> = { mode, tables, schedule, timezone, loop, expression } }`, db also `page_size`. `mode` is `incremental` (only tables with a cursor / `incremental`) or `full`. `schedule` is the Airflow cron or preset (orchestrator `airflow`), `expression` the EventBridge one (orchestrator `aws`). `loop = true`: ingest through the drain loop. db `page_size` (mode `full`, one table): a paged snapshot |
+| `schedules` | `{ <group> = { mode, tables, schedule, timezone, loop, expression } }`, db also `page_size`. `mode` is `incremental` (only tables with a cursor / `incremental`) or `full`. `schedule` is the Airflow cron or preset (orchestrator `airflow`), `expression` the EventBridge one (orchestrator `aws`); `timezone` defaults to `UTC`. `loop = true` (incremental only): ingest through the drain loop. db `page_size` (mode `full`, one table, no loop, orchestrator `airflow`): a paged snapshot. A group may not be named `manual` |
+| `backfill_state_machine`, `snapshot_max_concurrency`, `backfill_max_concurrency` | db: the windowed-backfill state machine (below), and the pages / windows in flight at once (4 each), which bound the load on the database |
 | `orchestrator` | `airflow` (default): DAGs, no EventBridge schedules. `aws`: each group becomes an EventBridge schedule (ingestion only); no DAG is rendered |
 | `dag_bucket`, `dag_prefix` | Where the YAML is written: `s3://<dag_bucket>/<dag_prefix>/<source_id>.yaml` (`dag_prefix` default `dags`). Without `dag_bucket` it is only output (`dag_yaml`) |
 | `airflow` | `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable` (`lake_airflow.ingest_needed`), db `ingest_route_callable` (`lake_airflow.ingest_route`), `pool` (`silver__<source_id>`), `ingest_timeout_min` (720: how long a state machine ingest is waited for), `aws_conn_id` |
@@ -118,6 +120,9 @@ function keeps a reserved concurrency of 1.
 `dag_yaml` holds one DAG per group and, for a source with incremental tables,
 `<source_id>__manual`. Every DAG has a `run_date` param; every templated field uses
 `params.run_date or dag_run.run_after.strftime('%Y-%m-%d')` (the UTC date of the run when unset).
+Every DAG has `catchup: false` and `max_active_runs: 1` and is tagged `<source_id>` and
+`api_bronze` / `db_bronze`, plus `airflow.tags`. A group's DAG runs on its `schedule` in its
+`timezone`; the manual DAG has no schedule.
 
 1. `ingest_needed`: a `ShortCircuitOperator` calling `ingest_needed_callable(run_date, force_ingest)`
    (shipped with the Airflow scaffolding, [docs/orchestration/airflow.md](../docs/orchestration/airflow.md)). It skips only `ingest` (`ignore_downstream_trigger_rules: false`).
@@ -144,7 +149,7 @@ table), anything else invokes the function; the silver tasks wait for whichever 
 ### The Airflow role
 
 The Airflow role lives outside this repo. Output `airflow_policy_json` is the policy it needs
-for one pipeline, on exactly that pipeline's resources: `lambda:InvokeFunction` on the
+for one pipeline (null with `orchestrator = "aws"`), on exactly that pipeline's resources: `lambda:InvokeFunction` on the
 function the DAGs invoke, `states:StartExecution` on the state machines they start and
 `states:DescribeExecution` on their executions, and `glue:StartJobRun`, `GetJobRun`,
 `GetJobRuns`, `GetJob`, `BatchStopJobRun` on the silver jobs (what `GlueJobOperator` calls).
@@ -152,6 +157,12 @@ The parallel function is never in it: only its state machines invoke it.
 
 Validate the rendered documents before apply: `config_json` (and db `parallel_config_json`),
 `silver_configs` and `dag_yaml` are outputs.
+
+The other outputs: `function_name`, `function_arn`, `role_arn`, `state_machine_role_arn`,
+`loop_state_machine_arn`, `schedule_arns`, `grants`, `silver_jobs` (the Glue job per table),
+`custom_job`, `dag_ids` and `dag_s3_uri`; db also `security_group_id`,
+`parallel_function_name`, `parallel_security_group_id` and `snapshot_state_machine_arn`. Allow
+both security groups in the database's ingress: the parallel function has its own.
 
 ## What a source module encodes
 
@@ -183,18 +194,34 @@ one of each pair. A role the module did not create gets nothing attached: `grant
 what it must allow ([docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
 The outputs `role_name`, `role_arn` and `state_machine_role_arn` are the same either way.
 
-Defaults (module variables): `orchestrator = "aws"`, 900 s timeout (`timeout_s`), `SAFETY_MARGIN_S` 120
+Defaults (module variables): `orchestrator = "aws"`, 900 s timeout (`timeout_s`; 60 to 900, and
+more than `safety_margin_s` + 60), `SAFETY_MARGIN_S` 120
 (`safety_margin_s`), reserved concurrency 1 (override with `null` only for a function
-whose config has its own `pipeline_name`). Fixed by the modules: container image,
+whose config has its own `pipeline_name`), memory 1536 MB api / 1024 MB db (`memory_mb`),
+2048 MB of `/tmp` (`ephemeral_storage_mb`), api `architecture` `arm64`, `LOG_LEVEL` `INFO`
+(`log_level`), 30 days of logs (`log_retention_days`). Fixed by the modules: container image,
 Lambda's own async retries off (a failed run lands nothing and holds the
 cursor; the next scheduled run retries), `Errors` alarm, a failure alarm on every state
-machine, and on api sources a `BrokenPageError` log-metric alarm. db functions are x86_64 in a VPC; their subnets need a
+machine, and on api sources a `BrokenPageError` log-metric alarm (names in
+[docs/deployment.md](../docs/deployment.md#alarms)). db functions are x86_64 in a VPC; their subnets need a
 path to S3 and Secrets Manager (VPC endpoints or NAT).
 
-**Schedules** (`schedules = { name = { expression, event, loop } }`) use EventBridge
-Scheduler. `event` defaults to `{"source_id": ...}`. `loop = true` runs the event through
+**Names**: the function is `api-bronze-<source_id>` or `db-bronze-<source_id>` (underscores
+as dashes) unless `function_name` is set. The rest is named from it: the roles
+`<function_name>-function`, `-states` and `-scheduler`, the state machines
+`<function_name>-loop`, `-snapshot` and `-backfill`, the schedules `<function_name>-<name>`.
+
+**Network** (db): the function runs in `subnet_ids` of `vpc_id` with a security group of its
+own (output `security_group_id`: allow it in the database's ingress). Its egress is TCP
+`db_port` (default `connection.port`) to `db_cidr_blocks` and/or `db_security_group_id` (at
+least one), and HTTPS to `https_egress_cidr_blocks` (default `0.0.0.0/0`) for S3, Secrets Manager
+and CloudWatch. `extra_security_group_ids` adds further groups.
+
+**Schedules** (`schedules = { name = { expression, event, loop, timezone, enabled } }`) use EventBridge
+Scheduler. `event` defaults to `{"source_id": ...}`, `timezone` to `UTC`; `enabled = false`
+creates the schedule disabled. `loop = true` runs the event through
 a state machine that re-invokes while `is_empty` is false, capped by
-`max_loop_iterations` (reaching it fails the execution, which alarms). Only incremental
+`max_loop_iterations` (48; reaching it fails the execution, which alarms). Only incremental
 events may loop: a full or backfill run returns `is_empty: false` whenever it lands rows.
 The loop fixes `partition_date` once (the event's own, else the UTC date the execution
 started) and passes it to every invocation. Start it with `{"event": <Lambda event>}`.
@@ -205,8 +232,10 @@ creates the drain-loop state machine, for Airflow to start. Output `schedule_arn
 what was created.
 
 **Paged snapshots** (db, `snapshot_state_machine = true`): the state machine is
-`config/examples/stepfunctions/db_snapshot.asl.json` rendered with the function ARN; `tests/repo/test_terraform_examples.py`
-keeps the two identical. Start an execution with
+`config/examples/stepfunctions/db_snapshot.asl.json` rendered with the function ARN and
+`snapshot_max_concurrency` (4) as its `MaxConcurrency`; `tests/repo/test_terraform_examples.py`
+keeps the two identical. Only on a function whose config has its own `pipeline_name`, with
+`reserved_concurrency = null` (or at least `snapshot_max_concurrency`). Start an execution with
 `{"source_id": "...", "table": "...", "page_size": N}` and optionally `"partition_date"`;
 every page lands under the plan's date.
 
@@ -237,7 +266,8 @@ docker push "$repo:$tag"
 terraform apply -var image_tag="$tag"               # everything else
 ```
 
-The db example is the same with `db_repository_url` and `mise run docker:build --db`.
+The db example is the same with `db_repository_url` and `mise run docker:build --db`; allow
+both of its `function_security_group_ids` in the database's ingress.
 Repositories are immutable-tagged, so every build needs a new tag. Changing a config is a
 `terraform apply` (it updates the function's `CONFIG_JSON` and the DAG YAML; the next run uses
 them). Create each output `pools` entry in Airflow with 1 slot and attach `airflow_policy_json`
@@ -257,5 +287,6 @@ mise run tf:configs    # the examples' rendered configs through config.py, their
 ```
 
 They need the Terraform registry and GitHub (tflint plugin) but no AWS credentials, so
-they are not part of the offline `mise run check`. `tf:configs` also installs the `airflow` uv
+they are not part of the offline `mise run check`; CI runs `mise run tf`
+([docs/testing.md](../docs/testing.md#ci)). `tf:configs` also installs the `airflow` uv
 group ([docs/orchestration/airflow.md](../docs/orchestration/airflow.md#checking-before-apply)).

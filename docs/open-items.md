@@ -4,7 +4,10 @@ What has not been validated yet, across both packages.
 
 1. Run against **real S3** and a **real Lambda** (db: in a VPC against production
    databases): IAM minimal set, s3fs credentials from the function role, timing,
-   cold-start import time. The Terraform has not been applied to a real account.
+   cold-start import time. The Terraform has not been applied to a real account, so no
+   state machine has run on Step Functions: the db snapshot and backfill definitions run
+   only through the small ASL interpreter in `tests/db/test_db_asl.py` (Retry and Catch
+   not simulated).
 2. **Lambda memory**: api with the largest realistic page, db with peak RSS on the
    largest real table; set the function memory from the measurement.
 3. **Glue 6.0** run of `silver_glue` (tested locally on pyspark 4.1.1 with an Iceberg
@@ -23,7 +26,9 @@ What has not been validated yet, across both packages.
    Intelligent-Tiering leaves objects under 128 KB in the frequent tier. Revisit if their
    count becomes a cost.
 7. Database versions accepted but not run: **Oracle 19c/21c** (images do not start on
-   arm64; run the suite on x86_64, see [db/design.md](db/design.md#spikes) S9) and **Db2 11.1/10.5**.
+   arm64; run the suite on x86_64, see [db/design.md](db/design.md#spikes) S9). **Db2
+   11.1/10.5** have no Community image, so they were never run and stay below the Db2
+   preflight minimum (11.5): they fail preflight.
 8. **Kerberos** database auth is a placeholder ([db/kerberos.md](db/kerberos.md)).
 9. **Airflow**: the generated DAGs have only been loaded into a local `DagBag`
    (`mise run tf:configs`), not run. To run: [SP2](#sp2-airflow-3).
@@ -60,7 +65,7 @@ pipeline module; Athena in af-south-1.
    `mise run silver:args <silver config> --partition-date <date> --bronze-root ... --warehouse ...`
    (the pipeline module outputs the rendered silver config). Run it once per bronze run date.
 4. Check, and keep the evidence (job run id, log lines, query ids):
-   - the job imports `silver_glue` under Python 3.13 and finishes;
+   - the job imports `silver` from `silver_glue.zip` under Python 3.13 and finishes;
    - the table is Iceberg format v2 and the `MERGE INTO` committed (the job's summary `rows`);
    - SCD2: a changed key has a closed version (`_valid_to` set) and one open one;
    - the summary's `current_view` (null means the view was skipped, item 5);
@@ -102,8 +107,8 @@ The Glue checks need SP1's environment.
 2. **Scheduled run**: let one run fire, or trigger the scheduled DAG. Check the rendered
    template fields (Rendered Template tab) of `ingest` (`partition_date`) and a silver task
    (`--partition_date`): today's UTC date.
-3. **Manual run without `run_date`**: same check on `<source_id>__manual`; also the rendered
-   default of the `run_date` param.
+3. **Manual run without `run_date`**: same check on `<source_id>__manual`. The param itself
+   stays empty; only the templated fields fall back to `run_after`.
 4. **Manual run with a past `run_date`**: `ingest_needed` returns false, `ingest` is skipped, the
    silver tasks run (`none_failed`) and render that date.
 5. **Assets**: after a silver task succeeds, the Asset `silver.<source_id>__<table>` shows an

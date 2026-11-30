@@ -1,4 +1,4 @@
-"""JSON Schemas for both config documents (config/schemas/*.config.schema.json) agree with config.py.
+"""JSON Schemas for the three config documents (config/schemas/*.config.schema.json) agree with config.py.
 
 config.py is authoritative. The schemas mirror it for editors and CI; these tests fail when the two
 drift: a dataclass field or enum the schema lacks, or a config one accepts and the other rejects.

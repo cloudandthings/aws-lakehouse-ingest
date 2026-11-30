@@ -27,7 +27,7 @@ block. Two constraints shape everything below:
 | Target Airflow: **3.x**, self-managed on Kubernetes, DAG files synced from S3, AWS access through the pod's role, same account as the Lambdas and Glue. | user |
 | astronomer **dag-factory 1.1.0** (7 May 2026) supports Airflow 2.9–3.2. Any operator can be named by dotted path. `+task_id` XCom references resolve only in TaskFlow (`decorator:`) tasks; operator kwargs need Jinja. | *researched*: dag-factory v1.1.0 source |
 | `LambdaInvokeFunctionOperator` returns the payload to XCom as a JSON **string**; `GlueJobOperator` passes `script_args` as `Arguments` and splats `run_job_kwargs` into StartJobRun (per-run `NumberOfWorkers`, `WorkerType`, `Timeout`). | *researched*: apache-airflow-providers-amazon 9.41.0 source |
-| In Airflow 3 a manually triggered run may have **no `logical_date`**; `run_after` is always set. | *researched*; template confirmed in SP2 |
+| In Airflow 3 a manually triggered run may have **no `logical_date`**; `run_after` is always set. | *researched*; the template is to be confirmed in SP2 (open) |
 | af-south-1: Lambda python3.13 images, Step Functions and EventBridge Scheduler are available (Step Functions has the lower "other Regions" default quotas). af-south-1 is an opt-in region. | *researched* |
 | An S3 bucket has **one** lifecycle configuration; `aws_s3_bucket_lifecycle_configuration` replaces it whole. | *researched*: Terraform AWS provider |
 
@@ -71,17 +71,19 @@ so there is no migration.
 ### O4. The run date: `partition_date` on every mode
 
 - Both Lambdas accept **`partition_date`** (`YYYY-MM-DD`) on **every** mode (db already
-  accepts it for snapshot pages). Bronze writes `year/month/day` from it through dlt
-  `extra_placeholders`. Absent (console run, EventBridge), it defaults to the UTC date when
-  the invocation starts. Future dates are rejected; past dates are allowed.
+  accepts it for snapshot pages). Bronze writes `year/month/day` from it through dlt's
+  `current_datetime` (the mode goes through `extra_placeholders`). Absent (console run,
+  EventBridge), it defaults to the UTC date when the invocation starts. Future dates are
+  rejected; past dates are allowed.
 - **Backfills are dated by the run date**, no longer by window start.
 - Pages of a planned db snapshot keep the plan's `partition_date`, which is the plan's own
   run date, so a snapshot whose pages cross midnight stays in one folder.
 - State machines pass `partition_date` unchanged to every invocation (drain-loop
   iterations, pages, windows); `plan` returns the date it was given.
-- **In Airflow**, every DAG has a `run_date` param defaulting to the UTC date of
-  `dag_run.run_after` (SP2 confirms the template); the manual DAG can override it. It is
-  passed to ingestion as `partition_date` and to every Glue run as `--partition_date`.
+- **In Airflow**, every DAG has a `run_date` param; left empty, every templated field falls
+  back to the UTC date of `dag_run.run_after` (SP2 is to confirm the template); the manual
+  DAG can override it. It is passed to ingestion as `partition_date` and to every Glue run as
+  `--partition_date`.
 
 A fixed date per run means a run that crosses midnight lands in one folder, and silver for
 that run reads exactly that folder ([silver S4](../silver/design.md#s4-what-a-run-reads-table-mode-partition_date)).
@@ -108,11 +110,12 @@ harmless.
 A state machine wraps **ingestion only**, and only for the three shapes that need more
 than one invocation, so they can run without Airflow:
 
-1. **Drain loop** (split loading): invoke until `is_empty`, capped by `max_iterations`.
+1. **Drain loop** (split loading): invoke until `is_empty`, capped by `max_loop_iterations`.
    Exists today in `bronze_function/schedule.tf`.
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
    (`config/examples/stepfunctions/db_snapshot.asl.json`).
-3. **Windowed db backfill:** `plan` with `plan=windows` → Map over windows. **New.**
+3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now
+   built (`db_bronze_source/backfill.tf`, `config/examples/stepfunctions/db_backfill.asl.json`).
 
 Terraform creates a state machine only when the pipeline's config needs it. Single-
 invocation ingestion is invoked by Airflow directly. Silver and everything after it is
@@ -134,18 +137,21 @@ Generated as **dag-factory 1.1.0 YAML** by two Terraform modules, `api_pipeline`
 `db_pipeline` (the existing `*_bronze_source` modules become their internal building
 blocks). For each source:
 
-- One **scheduled DAG per distinct (mode, schedule)** among its tables, e.g.
-  `<src>__incremental`, `<src>__snapshot`. A mixed source (incremental orders, daily-full
-  countries) gets both; each passes `tables` to select its own.
+- One **scheduled DAG per schedule group** (a mode, a schedule and its tables, declared in
+  the module's `schedules`), `<src>__<group>`, e.g. `<src>__incremental`,
+  `<src>__daily_full`. A mixed source (incremental orders, daily-full countries) gets both;
+  each passes `tables` to select its own.
 - A **`<src>__manual`** DAG for any source with incremental tables: params `mode`,
-  `window_start`/`window_end`, `tables`, `run_date`, `force_ingest`, for backfills and
-  ad hoc full reloads.
+  `window_start`/`window_end`, `tables`, `run_date`, `force_ingest` (and `windows` with a
+  windowed-backfill state machine), for backfills and ad hoc full reloads.
 
 Every DAG:
 
 1. `ingest_needed` (O5)
 2. `ingest`: `LambdaInvokeFunctionOperator`, or a deferrable
-   `StepFunctionStartExecutionOperator` that waits for the execution (O6)
+   `StepFunctionStartExecutionOperator` that waits for the execution (O6). The manual DAG with
+   a windowed-backfill state machine has both (`ingest`, `ingest_windows`), and an
+   `ingest_route` branch picks one.
 3. One static **`GlueJobOperator` per silver table**, in parallel (the shared job, or the
    table's custom job), `trigger_rule: none_failed`, in a per-source **pool of size 1**,
    sizing in `run_job_kwargs`. The table list is known when Terraform renders the DAG, so
@@ -172,11 +178,12 @@ designed and set aside:
 - Each pipeline module writes `dags/<src>.yaml` to a bucket and prefix you pass in (your
   S3 sync picks it up) and also outputs the rendered YAML.
 - The repo scaffolds `deploy/airflow/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
-  (owner, retries, pool naming) and the `ingest_needed` callable; you deploy those once.
+  (owner, retries; Terraform names the pools) and the `ingest_needed` and `ingest_route`
+  callables (`lake_airflow.py`); you deploy those once.
 - Terraform outputs an **IAM policy document** for the Airflow role, which lives outside
   this repo: `lambda:InvokeFunction` on the pipeline Lambdas, `states:StartExecution` /
-  `DescribeExecution` on its state machines, `glue:StartJobRun` / `GetJobRun` on its
-  jobs.
+  `DescribeExecution` on its state machines, `glue:StartJobRun` / `GetJobRun` /
+  `GetJobRuns` / `GetJob` / `BatchStopJobRun` on its jobs.
 
 ### O11. `lake_platform`: every component optional
 
@@ -217,7 +224,7 @@ also output as data to merge wherever that bucket's lifecycle is managed.
 | Prefix | Rule |
 |---|---|
 | `bronze/` | Transition to Intelligent-Tiering after 30 days. **Never expire**: bronze is the replayable source of truth. |
-| `silver/` (and any other Iceberg prefix, including gold's) | **No expiration and no transition rules.** Iceberg owns these files; deleting or archiving data or metadata files corrupts tables. Only abort incomplete multipart uploads. Retention is done by `expire_snapshots` / `remove_orphan_files` ([silver S11](../silver/design.md#s11-maintenance)). |
+| `silver/` (and any other Iceberg prefix, including gold's) | **No expiration and no transition rules.** Iceberg owns these files; deleting or archiving data or metadata files corrupts tables. Only abort incomplete multipart uploads and expire noncurrent versions (objects Iceberg already deleted; versioning is bucket-wide). Retention is done by `expire_snapshots` / `remove_orphan_files` ([silver S11](../silver/design.md#s11-maintenance)). |
 | `artifacts/` | Versioning on; expire noncurrent versions (keeps a rollback window for a bad deploy) |
 
 The `silver/` rule is also written as a comment in the module, next to the lifecycle

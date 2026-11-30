@@ -6,27 +6,29 @@ backends.
 
 | Layer | Command |
 |---|---|
-| Lint + every unit test | `mise run check` |
+| Lint + every test but integration (Spark and `DagBag` tests skip without their dependency groups) | `mise run check` (`mise run test` for the tests alone) |
 | Unit tests without Spark/Java | `mise run test:unit` |
-| Spark (silver) tests: pyspark 4.1.1 with a local Iceberg Hadoop catalog (fetches the Iceberg 1.11.0 runtime jar into `.cache/jars/`, checksum-verified) | `mise run test:spark` |
+| Spark (silver) tests: pyspark 4.1.1 with a local Iceberg Hadoop catalog (installs the silver group; fetches the Iceberg 1.11.0 runtime jar into `.cache/jars/`, checksum-verified, or set `ICEBERG_SPARK_RUNTIME_JAR`) | `mise run test:spark` |
 | One test | `mise run test tests/api/test_api_modes.py::test_name` |
-| db integration in docker-compose: Postgres, MySQL and SQL Server by default (Oracle with `--image`/`--inside`, Db2 with `--inside` or on x86_64 Linux; `--engines` picks) | `mise run test:integration [--engines a,b] [--keep]` |
+| Stale lock files (`uv.lock`, `deploy/docker/*.lock`) | `mise run lock:check` |
+| db integration in docker-compose: Postgres, MySQL and SQL Server by default (Oracle with `--image`/`--inside`, Db2 with `--inside` or on x86_64 Linux; `--engines` picks) | `mise run test:integration [--engines a,b] [--keep] [-- pytest args]` |
 | The same suite through the Lambda emulator in the db image | `mise run test:integration --image` |
 | pytest inside the db image (Oracle ConnectorX spikes, Db2 off x86_64) | `mise run test:integration --inside` |
 | Image smoke tests | `mise run docker:smoke`, `mise run docker:smoke --db` |
 | Split benchmark | `mise run bench` |
 | Config files against the JSON Schemas | `mise run config:validate config/examples/*/*.json` |
-| Terraform (needs the registry, no AWS credentials) | `mise run tf` |
+| Terraform: format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |
 | The examples' rendered configs through `config.py`, their DAG YAML into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
-| Airflow scaffolding tests: `ingest_needed` runs everywhere, the `DagBag` tests need the airflow group (installs it) | `mise run test:airflow` |
+| Airflow scaffolding: the `airflow`-marked `DagBag` tests (installs the airflow group). The plain-Python tests in the same file (`ingest_needed`, `ingest_route`, `scripts/tf_configs.py`) run in `test` and `test:unit` | `mise run test:airflow` |
 
 
 SQL Server needs Rosetta on arm64; Db2 runs on x86_64 only (see [db integration harness](#db-integration-harness)).
 
 ## CI
 
-`.github/workflows/ci.yml` runs on every pull request and on pushes to `main`. Each step is a
-mise task, so a failure reproduces locally with the same command:
+`.github/workflows/ci.yml` runs on every pull request, on pushes to `main` and on demand
+(`workflow_dispatch`). Each step is a mise task, so a failure reproduces locally with the
+same command:
 
 | Job | Tasks |
 |---|---|
@@ -41,8 +43,8 @@ mise task, so a failure reproduces locally with the same command:
 `UV_LOCKED=1` makes every `uv run`/`uv sync` fail on a stale `uv.lock`. The integration suite
 (`test:integration`) does not run in CI.
 
-The `CI OK` job is the only required status check: it fails if any other job failed. Add
-jobs to its `needs` list, not to the ruleset.
+The `CI OK` job is the only required status check: it fails if any other job failed or was
+cancelled. Add jobs to its `needs` list, not to the ruleset.
 
 Repository rules (set with `gh`, not stored in the repo): pull requests merge by squash only
 (PR title becomes the commit title, PR body the message), merged branches are deleted, and
@@ -67,7 +69,9 @@ The db schema includes the rules that tie a table to its dialect and resolved ba
 (ConnectorX support, isolation levels, Kerberos, `partition`, `max_time_s`). What JSON
 Schema cannot express is checked only by `config.py` (and `validate` mode): unique
 table/resource names, keyset `order_by` starting with the cursor and lying inside
-`columns`, a real IANA `naive_timezone`, and calendar ranges inside timestamps.
+`columns`, a real IANA `naive_timezone`, and calendar ranges inside timestamps; for
+silver, unique column names and `key`, `cursor` and `hash_exclude` naming configured
+columns.
 `tests/repo/test_config_schema.py` fails when a schema misses a dataclass field or enum
 value, or when the schema and `config.py` disagree on a config (including every
 combination of dialect, backend, isolation level, auth, `partition`, `max_time_s` and
@@ -88,15 +92,28 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
   in a second Spark session whose `glue_catalog` is Iceberg's in-memory catalog (the Hadoop
   catalog has no views). `tests/silver/test_silver_glue_db.py` does the same for bronze written by
   the db handler on SQLite (both backends): column selection, manifest completeness, paged
-  snapshots. `tests/repo/test_config_schema.py` covers the silver schema.
+  snapshots. `tests/silver/test_silver_maintenance.py` runs the maintenance job (snapshot
+  expiry, compaction, quarantine retention) on the same catalog. Without a Spark session:
+  `test_silver_config.py` (config rules), `test_silver_docs.py` (every config key, write
+  mode and maintenance argument is in `docs/silver/`; the maintenance check skips without
+  pyspark) and `test_silver_tasks.py` (`silver:package` builds an importable zip,
+  `silver:args`; runs `mise`).
+  `tests/repo/test_config_schema.py` covers the silver schema.
+- orchestration: `tests/orchestration/test_airflow.py`: `ingest_needed` and `ingest_route`
+  from `deploy/airflow/`, the checks `scripts/tf_configs.py` runs on rendered configs, and
+  (airflow group) a pipeline DAG loaded into a `DagBag`.
+- repo: `tests/repo/`: the config schemas against `config.py`
+  (`test_config_schema.py`), the Terraform state machine templates against
+  `config/examples/stepfunctions/` (`test_terraform_examples.py`), and the docs index and
+  Terraform variable names in the docs (`test_docs_sweep.py`).
 - db: the layers below. The landed type matrix the integration suite pins is in
   [db/types.md](db/types.md).
 
 | Layer | What | Where it runs |
 |---|---|---|
-| Unit | Config validation, default-backend resolution, URL building (SQLAlchemy and ConnectorX), query compilation for every dialect (offline `compile()`), keyset and paging SQL, the preflight rules against fake reflected metadata, `naive_timezone` conversion, error wrapping (including a synthetic `PanicException`), the backend-change guard. An end-to-end run against **SQLite** on both the `connectorx` and `pyarrow` backends: modes, state restore, lag, keyset, plan/page/finalize, manifests. | Anywhere. No network, no Docker. |
-| Integration (`-m integration`) | The same scenarios against docker-compose: Postgres, MySQL 8.4, SQL Server 2022, Oracle Free, Db2 Community (x86 only). Type matrices per engine, including the deny-listed and high-scale decimal columns. Server-version floors. Spike measurements ([db/design.md](db/design.md#spikes)). | Dev machine or CI with Docker |
-| Image | The integration scenarios invoked through the Lambda Runtime Interface Emulator inside the built `bronze-db` image (`mise run test:integration --image`; `docker:smoke --db` runs a SQLite smoke test), proving drivers, Instant Client and ODBC registration. | Dev machine or CI with Docker |
+| Unit | Config validation, default-backend resolution, URL building (SQLAlchemy and ConnectorX), query compilation for every dialect (offline `compile()`), keyset and paging SQL, the preflight rules against fake reflected metadata, `naive_timezone` conversion, error wrapping (including a synthetic `PanicException`), the backend-change guard. An end-to-end run against **SQLite** on both the `connectorx` and `pyarrow` backends: modes, state restore, lag, keyset, plan/page/finalize, manifests, and the example Step Function (`config/examples/stepfunctions/db_snapshot.asl.json`) driving the handler (`test_db_asl.py`). | Anywhere. No network, no Docker. |
+| Integration (`-m integration`) | The same scenarios against docker-compose: Postgres 17, MySQL 8.4, SQL Server 2022, Oracle Free 23.26, Db2 Community 12.1.5 (x86 only). Type matrices per engine, including the deny-listed and high-scale decimal columns. Server-version floors. Spike measurements ([db/design.md](db/design.md#spikes)). | Dev machine with Docker; not in CI |
+| Image | The integration scenarios invoked through the Lambda Runtime Interface Emulator inside the built `bronze-db` image (`mise run test:integration --image`; `docker:smoke --db` runs a SQLite smoke test), proving drivers, Instant Client and ODBC registration. | Dev machine with Docker; CI runs only `docker:smoke --db` |
 
 Kerberos is not tested ([db/design.md](db/design.md#decisions) D11). The db layers run through `test:integration`, plus `--db` flags on `docker:lock`, `docker:build` and `docker:smoke`.
 
@@ -109,7 +126,9 @@ a `conftest.py` that gives every test a fresh database per engine and runs the
 handler into a `file://` bucket. The tests carry the `integration` marker, which
 the default pytest run deselects, so `mise run test` never needs Docker.
 `mise run test:integration` brings the engines up, runs the suite and takes them
-down (`--keep` leaves them running). Later engines join by adding a service and
+down (`--keep` leaves them running). `--image` and `--inside` build the image first;
+`--no-build` reuses the one already tagged (`-t`, default `bronze-db:test`). Arguments
+after `--` go to pytest. Later engines join by adding a service and
 an `Engine` entry, plus their entry in the per-engine tables of the scenario
 modules (the type matrix, `UNREADABLE`, `TRADITIONAL_STREAM_STOPS_EARLY`).
 `COMPOSE_PROJECT_NAME` and the port variables run a second stack beside the first.
@@ -129,10 +148,11 @@ when it starts `/usr/bin/env` or `/bin/bash`, so they do not reach pytest throug
 `DB_BRONZE_IT_ENGINES=mssql DYLD_LIBRARY_PATH=... .venv/bin/python -m pytest -m integration`.
 
 The handler-level scenarios of the SQLite suite run against every engine on both
-backends (`test_it_modes.py`, `test_it_keyset.py`, `test_it_paged.py`,
-`test_it_preflight.py`, `test_it_partition.py`): modes, `lag`, keyset and the
-time budget, preflight and `validate`, the error types, paged snapshots and
-partitioned reads. `mise run test:integration --image` builds the image and runs
+backends (`test_it_incremental.py`, `test_it_modes.py`, `test_it_keyset.py`,
+`test_it_paged.py`, `test_it_preflight.py`, `test_it_partition.py`): incremental
+runs, modes, `lag`, keyset and the time budget, preflight and `validate`, the error
+types, paged snapshots and partitioned reads (ConnectorX only). `test_it_types.py` pins the landed type
+matrix and `test_it_spikes.py` the spike measurements. `mise run test:integration --image` builds the image and runs
 the same suite inside it: the `run` fixture then invokes the handler through the
 Runtime Interface Emulator on the compose network, with the buckets in a folder
 mounted at the same path, and a failed invocation raises an exception named after

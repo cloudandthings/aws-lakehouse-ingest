@@ -7,7 +7,7 @@ What a run writes. Arguments and config keys are in [configuration.md](configura
 `kind: db` reads typed db bronze. `table` is the db_bronze table `name` (the folder name).
 Every silver column is the bronze column `source` renamed to `name` (source names may contain
 spaces or capitals); with `type` it is cast with `try_cast`. Bronze columns not listed (including
-`_extracted_at` and the `_dlt_*` columns) do not reach silver. A value whose cast fails becomes
+`_extracted_at`) do not reach silver. A value whose cast fails becomes
 null and is kept in `_rescued_data` (`{"<name>": "<source value>"}`); `_unknown_keys` is always null
 (it exists so api and db tables share one layout). A row with a null `key`, or (for `append` and
 `scd2` with a `cursor`) a null cursor, is a reject. The landing time used for tie-breaks (and
@@ -22,18 +22,20 @@ scd2's `_valid_from` when there is no `cursor`) is `_extracted_at`. Write modes 
 - `_rescued_data` is a JSON object of fields present but failing their cast.
   `_unknown_keys` lists top-level payload keys no column covers. `_bronze_load_id` is the
   bronze load the row came from.
-- The table is created on the first run that has rows: format v2, partitioned as below,
+- The table is created by the first run whose bronze folder exists (even if no row reaches
+  silver): format v2, partitioned as below,
   `commit.retry.num-retries` = 20 (concurrent runs on one table conflict at commit; the write
   is idempotent, so a retried commit is safe).
 
 | `write_mode` | Behaviour |
 |---|---|
 | `scd2` (default) | Full history, one row per version (below). Partitioned by `years(_valid_to)` (`history_partition: months`: `months(_valid_to)`), then `partition_by`. |
-| `scd1` | One row per `key`. Within a run the highest `cursor` wins (ties: latest landing). Across runs a row is replaced only by a strictly newer `cursor`; without a `cursor`, by a row whose values differ. |
+| `scd1` | One row per `key`. Within a run the highest `cursor` wins (ties: latest landing). Across runs a row is replaced only by a strictly newer `cursor`; without a `cursor`, by a row whose values differ. Partitioned by `partition_by`. |
 | `append` | One row per `key` + `cursor`, inserted once, never updated. Partitioned by `partition_by`. |
 
-All three write nothing when nothing would change: re-running the same `{table,
-partition_date, mode}` adds no Iceberg snapshot.
+`scd1` and `append` tables have the configured columns, then `_rescued_data`, `_unknown_keys`
+and `_bronze_load_id`. All three write nothing when nothing would change: re-running the same
+`{table, partition_date, mode}` adds no Iceberg snapshot.
 
 ## `scd2`
 

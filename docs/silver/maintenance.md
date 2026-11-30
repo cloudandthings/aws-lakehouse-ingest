@@ -1,9 +1,11 @@
 # Silver maintenance: `iceberg_maintenance`
 
-One Glue job, `silver.maintenance`, keeps Iceberg tables healthy. Managed optimizers are
-not available in af-south-1, so Airflow runs it weekly (design: [design.md](design.md#s11-maintenance)):
-`lake_platform` renders the DAG `iceberg_maintenance` (schedule `maintenance_schedule`, extra arguments
-`maintenance_arguments`; [terraform/README.md](../../terraform/README.md#the-lake-platform)).
+One Glue job, `<name_prefix>-iceberg-maintenance` (module `silver.maintenance`), keeps Iceberg
+tables healthy. Managed optimizers are not available in af-south-1, so Airflow runs it weekly
+(design: [design.md](design.md#s11-maintenance)):
+`lake_platform` renders the DAG `iceberg_maintenance` (schedule `maintenance_schedule`, default
+`0 3 * * 0` UTC; extra arguments `maintenance_arguments`;
+[terraform/README.md](../../terraform/README.md#the-lake-platform)).
 `silver:package` builds its entry script, `maintenance_job.py`, next to `silver_job.py`; both
 use `silver_glue.zip`.
 
@@ -19,8 +21,9 @@ use `silver_glue.zip`.
 | `--orphan_days` | Orphan files must be older than this many days | 3 |
 | `--quarantine_retention_days` | Delete quarantine rows older than this | keep forever |
 
-Glue's own arguments (`--JOB_NAME`, ...) are ignored. Gold (another repo) runs the same job
-with `--database gold`.
+Glue's own arguments (`--JOB_NAME`, ...) are ignored. The deployed job has `--database` (the
+`silver` database) and `--warehouse` as default arguments; the DAG passes `--database` and
+`maintenance_arguments`. Gold (another repo) runs the same job with `--database gold`.
 
 ## What it does, per table
 
@@ -45,8 +48,8 @@ A table property wins over the argument for that table:
 | `silver.quarantine-retention-days` | `--quarantine_retention_days` |
 
 The silver job sets `silver.quarantine-retention-days` on a table's quarantine table from the
-config's `quarantine_retention_days` whenever a run quarantines rows, so the config is the
-usual way to set it.
+config's `quarantine_retention_days` whenever a run has rows to quarantine, so the config is the
+usual way to set it. Removing the key from the config leaves the property in place.
 
 ## Failures
 

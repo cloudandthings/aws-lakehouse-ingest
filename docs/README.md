@@ -21,6 +21,7 @@ There are three kinds of document:
 ```
 docs/
   README.md               this guide
+  data-engineering-concepts.md   the data engineering patterns implemented here, and those deliberately not
   bronze-contract.md      what bronze looks like; what silver can rely on (both packages)
   deployment.md           running on Lambda (both packages)
   silver/                 config-driven silver on Glue: configuration.md, scd2.md, maintenance.md, design.md
@@ -36,7 +37,8 @@ docs/
 
 | I want to... | Read |
 |---|---|
-| Understand what this project is | [../README.md](../README.md), then [bronze-contract.md](bronze-contract.md) |
+| Understand what this project is | [../README.md](../README.md), then [data-engineering-concepts.md](data-engineering-concepts.md) and [bronze-contract.md](bronze-contract.md) |
+| Know which data engineering patterns are used (SCD2, at-least-once, completeness markers, re-runs...) and which are not | [data-engineering-concepts.md](data-engineering-concepts.md) |
 | Onboard a new **REST API** source | [api/configuration.md](api/configuration.md) → [api/runs.md](api/runs.md) → [deployment.md](deployment.md) |
 | Onboard a new **database** source | [db/configuration.md](db/configuration.md) → [db/modes.md](db/modes.md) → run `{"mode": "validate"}` ([db/preflight.md](db/preflight.md)) → [deployment.md](deployment.md) |
 | Load a big table or a historical period | [db/modes.md](db/modes.md) (keyset, paged snapshots, backfills), [deployment.md](deployment.md#orchestration) |
@@ -60,6 +62,7 @@ docs/
 
 | Document | Contents |
 |---|---|
+| [data-engineering-concepts.md](data-engineering-concepts.md) | The data engineering patterns this repo implements (medallion layers, ELT, raw fidelity, cursors, load modes, at-least-once, completeness markers, SCD2, deletes, idempotency, Iceberg maintenance, run dates, re-runs), the choice made for each, and the patterns deliberately not used. A map into the other docs |
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
 | [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lake platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |
 | [silver/configuration.md](silver/configuration.md) | The silver Glue job `silver_glue`: job arguments, every config key, expressions, quarantine, schema evolution |

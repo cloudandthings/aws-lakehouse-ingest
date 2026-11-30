@@ -130,25 +130,13 @@ A single combined image would also be workable — roughly 1–1.5 GB against a 
 
 ### 5.3 Architecture
 
-```
-  REST APIs        Databases
-      |                |
-      +--------+-------+
-               |
-     dlt ingestion functions
-   (one image, one function per source)
-               |
-               v
-      Bronze landing on S3
-       (append-only parquet)
-               |
-               v
-       Promote to silver
-     (serialised, single writer)
-               |
-               v
-         Iceberg tables
-       (Glue catalog, Athena)
+```mermaid
+flowchart TD
+    api[REST APIs] --> ing
+    db[Databases] --> ing
+    ing["dlt ingestion functions<br/>(one image, one function per source)"] --> bronze["Bronze landing on S3<br/>(append-only parquet)"]
+    bronze --> promote["Promote to silver<br/>(serialised, single writer)"]
+    promote --> ice["Iceberg tables<br/>(Glue catalog, Athena)"]
 ```
 
 ---

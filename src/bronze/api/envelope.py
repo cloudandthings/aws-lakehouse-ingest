@@ -20,8 +20,9 @@ Broken-response policy:
                             `error` set, cursor null. The run continues.
 
   One bad record         not an object, id or cursor missing, cursor unparseable
-                         -> the row lands verbatim with `error` set, cursor null.
-                            The run continues; good records advance the cursor.
+                         -> the row lands verbatim with `error` set; its cursor is
+                            null unless it parsed. The run continues; parseable
+                            cursors advance the cursor, even on a row with a bad id.
 
   NaN / Infinity token   not RFC 8259, but accepted: pagination and splitting both
   in a record            use stdlib `json`, so the record lands verbatim like any

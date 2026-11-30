@@ -23,14 +23,14 @@ config in the function's `CONFIG_JSON`.
 |---|---|
 | `CONFIG_JSON` | The source config as inline JSON. Read first: it wins over the event's `config` and over `CONFIG_URI`, and `source_id` is then optional. Invalid JSON fails with `ConfigError` naming the variable. |
 | `CONFIG_URI` | Where `source_id` configs live (fsspec URL, e.g. `s3://config-bucket/sources`); config is read from `${CONFIG_URI}/${source_id}.json`. Required with `source_id` when neither `CONFIG_JSON` nor the event's `config` is given. The Terraform modules do not set it. |
-
-Lambda allows **4 KB of environment variables in total** (not adjustable), so the config
-in `CONFIG_JSON` has to fit beside the other variables. The Terraform modules fail `plan`
-when it does not, measured conservatively as the UTF-8 size of the whole variable map as JSON.
 | `SAFETY_MARGIN_S` | Seconds kept free before the Lambda timeout. Default 120; the budget is never under 60 s. |
 | `LOG_LEVEL` | Default `INFO`. |
 | `ORACLE_CLIENT_LIB_DIR` | db image only, set by the image: Instant Client directory. When set, oracledb enters thick mode at import and a broken client fails the cold start. |
 | `DATA_WRITER__COMPRESSION` | Set from `parquet_compression` on every run; don't set it by hand. |
+
+Lambda allows **4 KB of environment variables in total** (not adjustable), so the config
+in `CONFIG_JSON` has to fit beside the other variables. The Terraform modules fail `plan`
+when it does not, measured conservatively as the UTF-8 size of the whole variable map as JSON.
 
 Both images set `DLT_DATA_DIR=/tmp/dlt`, `DLT_PROJECT_DIR=/tmp` (only `/tmp` is
 writable) and turn dlt telemetry off.
@@ -59,6 +59,9 @@ mise run docker:smoke --db       # drivers, Instant Client, SQLite on both backe
 ```
 
 What goes into the db image, and why, is in [db/design.md](db/design.md#packaging).
+
+CI builds the api image on an arm64 runner and builds and smoke-tests the db image; the api
+smoke test runs locally only ([testing.md](testing.md#ci)).
 
 ## Memory sizing
 
@@ -116,14 +119,23 @@ real table has **not** been measured yet.
 
 ## Alarms
 
-- Lambda `Errors` per function.
+The source modules create these; each notifies `alarm_actions` (also on return to OK), and
+each name starts with the function name.
+
+- Lambda `Errors` per function (`<function_name>-errors`).
 - Step Functions: every state machine alarms on a failed execution (the drain loop also
-  on a timed-out one), since state machines run without Airflow too.
-- api: a log metric filter on `BrokenPageError` separates "vendor sent garbage" from
-  other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
+  on a timed-out one), since state machines run without Airflow too
+  (`<function_name>-loop-executionsfailed`, `-loop-executionstimedout`, `-snapshot-failed`,
+  `-backfill-failed`).
+- api: a log metric filter on `BrokenPageError` (metric `BrokenPage.<pipeline_name>` in the
+  namespace `api_bronze`, alarm `<function_name>-broken-page`) separates "vendor sent garbage"
+  from other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
 - db: the EMF metrics `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` per table
+  (namespace `db_bronze`, dimensions `pipeline` and `table`; alarm
+  `<function_name>-<table>-<metric>`, the table with `_` as `-`, the metric in lower case)
   ([db/errors.md](db/errors.md)); watch `NullCursorRows`.
+- Glue jobs get no alarm: they run from Airflow, which reports their failures.
 
 ## Terraform
 
@@ -141,19 +153,22 @@ what they share ([Lake platform](#lake-platform)). See
 
 `terraform/modules/lake_platform` is instantiated once per environment. It holds what every
 pipeline shares: one **lake bucket** with three prefixes, the ECR repositories, the Glue
-database `silver`, the Glue role(s), and the shared silver and `iceberg_maintenance` Glue
-jobs. Nothing for gold is created.
+database `silver`, the Glue role(s), the shared silver and `iceberg_maintenance` Glue
+jobs, and the weekly maintenance DAG ([orchestration/airflow.md](orchestration/airflow.md#the-maintenance-dag)).
+Nothing for gold is created.
 
 | Prefix (variable, default) | Holds |
 |---|---|
 | `bronze_prefix`, `bronze` | Bronze data, `_dlt_loads`, `_dlt_pipeline_state`, `_manifests`, `_quarantine` (`bucket_url` = output `bronze_root`) |
 | `silver_prefix`, `silver` | The Iceberg warehouse (`--warehouse` = output `warehouse`) |
-| `artifacts_prefix`, `artifacts` | `glue/silver_glue.zip`, `glue/silver_job.py`, `glue/maintenance_job.py` from `mise run silver:package` |
+| `artifacts_prefix`, `artifacts` | `glue/silver_glue.zip`, `glue/silver_job.py`, `glue/maintenance_job.py` from `mise run silver:package`; a pipeline's custom job script under `glue/pipelines/<source_id>/` |
 
 ### Create or bring each component
 
 Each component is either created (named from `name_prefix`) or brought in. Set exactly one
-of the pair; setting both, or neither, fails `plan`. The outputs are the same either way.
+of the pair; setting both, or neither, fails `plan`. The maintenance role is the exception:
+set at most one, and with neither the maintenance job uses the Glue role. The outputs are
+the same either way.
 
 | Component | Create (default) | Bring |
 |---|---|---|
@@ -173,7 +188,8 @@ point at the `silver:package` output, which is uploaded to `<artifacts_prefix>/g
 | Shared silver | `<name_prefix>-silver` | Glue 6.0, `glueetl`, G.1X × 2, 60 min, no retries (Airflow retries), `silver_job_max_concurrent_runs` (20) concurrent runs; default arguments `--bronze_root`, `--warehouse` |
 | `iceberg_maintenance` | `<name_prefix>-iceberg-maintenance` | Glue 6.0, `glueetl`, G.1X × 2, 240 min, no retries, 2 concurrent runs; default arguments `--database silver`, `--warehouse` |
 
-Both get `--extra-py-files` (the zip), `--datalake-formats iceberg` and a `--conf` with the
+Both get `--extra-py-files` (the zip), `--datalake-formats iceberg`,
+`--enable-continuous-cloudwatch-log true`, `--job-language python` and a `--conf` with the
 Iceberg extensions and the `glue_catalog` catalog (Glue Data Catalog, `S3FileIO`, the
 warehouse). Runs override sizing through `run_job_kwargs` and pass the per-run arguments
 ([silver/configuration.md](silver/configuration.md#job-arguments),
@@ -181,7 +197,14 @@ warehouse). Runs override sizing through `run_job_kwargs` and pass the per-run a
 
 `kms_key_arn` (optional): encrypts a created bucket and created repositories with the key,
 grants created Glue roles `kms:Decrypt` and `kms:GenerateDataKey` on it, and runs both jobs
-under a Glue security configuration `<name_prefix>-lake` (S3 SSE-KMS with the key).
+under a Glue security configuration `<name_prefix>-lake` (S3 SSE-KMS with the key). The
+functions need `kms:Decrypt` and `kms:GenerateDataKey` on it too: pass it in the pipeline
+or source modules' `kms_key_arns`.
+
+Created ECR repositories are immutable-tagged, scan on push and keep the last
+`ecr_keep_images` (20) images. `force_destroy` (default false) lets Terraform destroy a
+non-empty bucket and repositories; keep it off outside a sandbox, since the bucket holds the
+dlt state and the silver tables. `tags` go on every resource.
 
 ### Lake bucket lifecycle
 
@@ -237,10 +260,14 @@ An existing function role must trust `lambda.amazonaws.com` and allow:
 | `kms:Decrypt`, `kms:GenerateDataKey` | The bucket and secrets keys, when they are customer managed |
 | `AWSLambdaVPCAccessExecutionRole` (managed policy) | db only: the function runs in a VPC |
 
-An existing state machine role (one per source, for the drain loop and the db snapshot)
-must trust `states.amazonaws.com` and allow `lambda:InvokeFunction` on the function's ARN
-and `<arn>:*`. With `orchestrator = "aws"` the module still creates the EventBridge
-Scheduler role for the schedules.
+An existing state machine role (one per source, for the drain loop and the db snapshot and
+backfill state machines) must trust `states.amazonaws.com` and allow `lambda:InvokeFunction`
+on the function's ARN and `<arn>:*`. With `orchestrator = "aws"` the module still creates the
+EventBridge Scheduler role for the schedules.
+
+`db_pipeline` gives existing roles to both of its functions: the function role's log
+permissions and the state machine role's `lambda:InvokeFunction` must then also cover the
+parallel function, `<function_name>-parallel`.
 
 The **Airflow role** lives outside this repo. Each pipeline module outputs the policy it
 needs, `airflow_policy_json` ([terraform/README.md](../terraform/README.md#the-airflow-role)):

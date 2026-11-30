@@ -139,9 +139,10 @@ The rule: **stop when the page is not data; continue when one record is bad.**
   - dlt's RESTClient turns a missing or `null` records key into an **empty
     page with only a WARNING**. Without this policy, a 200 `{"error": "rate
     limited"}` looks like a quiet day.
-- **Bad record** (not an object, id or cursor missing or unparseable): it lands
-  verbatim with `error` set and a null cursor. Only parseable cursors advance
-  state. *Verified.*
+- **Bad record** (not an object, id missing or not a scalar, cursor missing or
+  unparseable): it lands verbatim with `error` set; its cursor is null unless it
+  parsed. Only parseable cursors advance state, including one on a row whose id
+  is bad. *Verified.*
 - **Multiple endpoints in one config** share one run: a broken page in any of
   them stops all of them from landing. *Verified.*
 
@@ -243,9 +244,11 @@ with each other, not with real-world sizes.
   table with a reason.
 - Fields present but failing their cast go to `_rescued_data`. Top-level keys
   not covered by the spec are listed in `_unknown_keys`.
-- Every row carries a `_bronze` lineage struct. Dedup: latest
-  `updated_at_utc`, then latest `fetched_at`, per id. Then MERGE with `>=` on
-  the cursor, so a replay never overwrites newer data with older.
+- Every row carries `_bronze_load_id`, the bronze load it came from. Tables
+  are SCD2 by default. Under `scd1`, the highest `cursor` per `key` wins within
+  a run (ties: latest `fetched_at`), and a MERGE replaces a row only with a
+  strictly newer cursor, so a replay never overwrites newer data with older
+  ([../silver/design.md](../silver/design.md#s5-scd2-by-default-idempotent-by-construction)).
 
 ## 6. Cost (measured, Apple M2, single thread)
 
@@ -258,7 +261,7 @@ with each other, not with real-world sizes.
 End to end, 100k records to local Parquet: **2.7 s** for the record envelope
 vs **7.1 s** for dlt's standard normaliser (4 tables). The split costs about two
 parses, but skipping normalisation more than pays for it.
-`scripts/bench_split.py` reproduces the split numbers on any machine.
+`scripts/bench_split.py` (`mise run bench`) reproduces the split numbers on any machine.
 
 ## 7. dlt gotchas found along the way
 
@@ -297,15 +300,16 @@ parses, but skipping normalisation more than pays for it.
   (§5.6).
 - **A quiet run leaves no trace in bronze** (no rows, no load marker). Monitor
   runs through Lambda metrics, not bronze.
-- Untested so far: real S3, a real Lambda, Glue 6.0, the Iceberg MERGE.
+- Untested so far: real S3, a real Lambda, Glue 6.0. The Iceberg MERGE runs
+  only against a local catalog.
 
 ## 9. What the tests prove
 
 | Test file | Covers |
 |---|---|
-| `test_split.py` | Byte-identical slices for every §3 edge case, BOM, root arrays, dotted paths, duplicate records key, unusable shapes |
-| `test_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. NaN / Infinity. Invalid UTF-8. Quiet run. A broken resource blocks its siblings |
-| `test_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + window-dated, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref |
-| `test_handler_and_config.py` | Config from `CONFIG_URI`, inline backfill, `BrokenPageError` surfaced as itself, unsafe `source_id`s, strict config and event validation |
-| `test_silver_glue.py` | Bronze from the handler through `silver.job.main` into Iceberg: completeness filter (incomplete load excluded), typed columns, offset-aware timestamps, rescued cast failures, unknown keys, Spark's NaN rejection and bronze errors kept out of silver, scd1 newer cursor wins, append, idempotent re-runs, missing partition |
+| `tests/api/test_api_split.py` | Byte-identical slices for every §3 edge case, BOM, root arrays, dotted paths, duplicate records key, unusable shapes |
+| `tests/api/test_api_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. NaN / Infinity. Invalid UTF-8. Quiet run. A broken resource blocks its siblings |
+| `tests/api/test_api_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + dated by the run date, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref, `tables` runs only the named resources |
+| `tests/api/test_api_handler_and_config.py` | Config from `CONFIG_URI`, `CONFIG_JSON` first, inline backfill, `partition_date` in the path, `BrokenPageError` surfaced as itself, unsafe `source_id`s, strict config and event validation |
+| `tests/silver/test_silver_glue.py` | Bronze from the handler through `silver.job.main` into Iceberg: completeness filter (incomplete load excluded), typed columns, offset-aware timestamps, rescued cast failures, unknown keys, Spark's NaN rejection and bronze errors kept out of silver, scd1 newer cursor wins, append, idempotent re-runs, missing partition |
 | `scripts/smoke_image.py` | The built Lambda image via the emulator: incremental, quiet rerun with state from bronze, broken page → `BrokenPageError` + quarantine |

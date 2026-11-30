@@ -2,8 +2,10 @@
 
 One config document = one database connection = one dlt pipeline = one Lambda function.
 Unknown keys are rejected, and every static rule fails with `ConfigError` and a message
-that says how to fix it. Configs live at `${CONFIG_URI}/${source_id}.json` (any fsspec
-URL) or inline in the event as `config`. Example: `config/examples/db/core_banking.json`.
+that says how to fix it. The config is read from the environment variable `CONFIG_JSON`
+(what the Terraform modules set; it wins), else inline in the event as `config`, else from
+`${CONFIG_URI}/${source_id}.json` (any fsspec URL; see [../deployment.md](../deployment.md#environment)).
+Example: `config/examples/db/core_banking.json`.
 JSON Schema: `config/schemas/db_bronze.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
 
 ```json
@@ -62,10 +64,10 @@ JSON Schema: `config/schemas/db_bronze.config.schema.json` (see [../testing.md](
 | `host`, `port`, `database` | Required with `host` + `database` for `mssql`, `postgres`, `mysql`, `db2`. |
 | `service_name` | Oracle only, instead of `database` (host + `service_name` required). Oracle reads the connecting user's schema unless the table sets `schema`. |
 | `path` | SQLite only: the database file. SQLite takes no other address key. |
-| `username`, `password` | A literal, or a secret reference. Any connection field may be a reference: `{"env": "NAME"}`, `{"secret_id": "id"}` (whole SecretString) or `{"secret_id": "id", "key": "k"}` (one key of a JSON SecretString). Secrets Manager values are cached per container. |
+| `username`, `password` | A literal, or a secret reference. `host`, `port`, `database`, `service_name`, `path`, `username`, `password` and each `driver_options` value may be a reference: `{"env": "NAME"}`, `{"secret_id": "id"}` (whole SecretString) or `{"secret_id": "id", "key": "k"}` (one key of a JSON SecretString). Secrets Manager values are cached per container. |
 | `auth` | `{"type": "password"}` (default). `{"type": "kerberos", "principal", "keytab", "krb5_conf"}` parses but fails at run start with `NotImplementedError`; see [kerberos.md](kerberos.md). `principal`, `keytab` (a secret reference) and `krb5_conf` are only valid with `kerberos`. |
-| `driver_options` | Object of strings, numbers or secret references, passed to the traditional driver (e.g. ODBC keywords for SQL Server). Db2 passes on only `CurrentSchema`, `Security` and `SSL...` keywords and drops others silently; set a short schema per table with `schema` instead of `CurrentSchema`. |
-| `isolation_level` | `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`, `SNAPSHOT` or `AUTOCOMMIT`. Applied to the traditional backend. ConnectorX applies it only on Postgres (the four standard levels) and SQL Server (five levels, not on a `partition` read); elsewhere the combination fails validation. Db2 takes the four standard levels only. |
+| `driver_options` | Object of strings, numbers or secret references, passed to the traditional driver (e.g. ODBC keywords for SQL Server). Db2 passes on only `CurrentSchema`, `Security` and `SSL...` keywords and drops others silently; set a short schema per table with `schema` instead of `CurrentSchema`. On SQL Server the traditional driver gets `driver=ODBC Driver 18 for SQL Server` unless `driver_options` sets `driver`. ConnectorX gets only the options it has an equivalent for: on SQL Server `Encrypt` (on unless set otherwise, as with ODBC Driver 18) and `TrustServerCertificate`, on Postgres `sslmode` and `options`; any other is left out, with a warning in the log. |
+| `isolation_level` | `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`, `SNAPSHOT` or `AUTOCOMMIT`. Applied to the traditional backend. ConnectorX applies it only on Postgres (the four standard levels) and SQL Server (five levels, not on a `partition` read); elsewhere the combination fails validation. Db2 takes the four standard levels only. A level the engine's SQLAlchemy dialect does not take passes validation but fails the run with `ArgumentError`: `SNAPSHOT` anywhere but SQL Server, and on Oracle anything but `READ COMMITTED`, `SERIALIZABLE` and `AUTOCOMMIT`. |
 | `naive_timezone` | IANA zone name, default `UTC`. See [../bronze-contract.md](../bronze-contract.md#database-rows-db_bronze). |
 
 ## `defaults`
@@ -131,7 +133,7 @@ All fail with `ConfigError` before anything runs.
 - `backend: connectorx` on an engine ConnectorX does not read (Db2, other dialects): set `"backend": "pyarrow"`.
 - `backend: sqlalchemy` (not built yet): set `"backend": "pyarrow"`.
 - `backend: connectorx` with `auth.type: kerberos` on any engine except SQL Server.
-- `isolation_level` that ConnectorX cannot apply on that engine (anything on MySQL and Oracle): use `pyarrow`, or remove it. On SQL Server not on a table with `partition`.
+- `isolation_level` that ConnectorX cannot apply on that engine (anything on MySQL, Oracle and SQLite): use `pyarrow`, or remove it. On SQL Server not on a table with `partition`.
 - `isolation_level` `SNAPSHOT` or `AUTOCOMMIT` on `db2`.
 - `partition` on anything but `connectorx` with `chunking: stream`.
 - `max_time_s` with a table whose stream cannot stop early (below).
@@ -139,4 +141,5 @@ All fail with `ConfigError` before anything runs.
 - `cursor.lag` without `primary_key`; a non-integer `lag` on an integer cursor.
 - a source column named `_extracted_at` in `columns`, `primary_key`, `order_by`, `cursor` or `partition`.
 - unknown keys; `name` not a lowercase identifier; duplicate `name`; `tables` empty.
+- a table with neither `table` nor `query`; `query` beside `schema`, `table`, `columns` or `where`.
 - `service_name` on a non-Oracle dialect, `database` on Oracle, `path` on a non-SQLite dialect, server keys on SQLite; a missing `host`/`database`/`service_name`/`path`.
