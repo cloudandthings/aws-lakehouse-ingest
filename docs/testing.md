@@ -43,15 +43,15 @@ same command:
 `UV_LOCKED=1` makes every `uv run`/`uv sync` fail on a stale `uv.lock`. The integration suite
 (`test:integration`) does not run in CI.
 
-On a pull request the `Detect changes` job (`dorny/paths-filter`) runs a job only when the
-pull request touches a path that job reads; pushes to `main` and manual runs run every job.
-A change to `.github/workflows/`, `mise.toml`, `pyproject.toml`, `uv.lock` or the `setup` task
-runs everything. A `docs/` change runs only the unit tests (they check the docs against the
-code); a change to the root `README.md` or `CLAUDE.md` alone runs no job.
+On a pull request the `Detect changes` job (`dorny/paths-filter`) skips jobs when the pull
+request touches only files no job builds or tests from: `docs/**` (runs only the unit tests,
+which check the docs against the code), root `*.md`, `LICENSE`, `.gitignore` and
+`.github/dependabot.yml` (no job). Any other path runs every job, so a new folder needs no CI
+change. Pushes to `main` and manual runs run every job.
 
 The `CI OK` job is the only required status check: it fails if any other job failed or was
 cancelled, and counts a skipped job as passing. Add jobs to its `needs` list, not to the
-ruleset, and give each new job a filter in `Detect changes`.
+ruleset. A new job uses `if: needs.changes.outputs.all == 'true'` (or no `if`).
 
 Repository rules (set with `gh`, not stored in the repo): pull requests merge by squash only
 (PR title becomes the commit title, PR body the message), merged branches are deleted, and
