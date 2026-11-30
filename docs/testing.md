@@ -58,7 +58,9 @@ Repository rules (set with `gh`, not stored in the repo): pull requests merge by
 auto-merge is allowed. The `main` ruleset blocks deletion and force pushes, requires linear
 history, a pull request (no approval needed, review threads resolved) and `CI OK`.
 Repository admins can bypass it on a pull request, never by pushing straight to `main`.
-Dependabot (`.github/dependabot.yml`) bumps GitHub Actions monthly; Python dependencies stay
+Actions are pinned to full commit SHAs, with the release tag in a trailing comment
+(`uses: owner/action@<sha> # vX.Y.Z`); pin new ones the same way. Dependabot
+(`.github/dependabot.yml`) bumps them monthly, SHA and comment together; Python dependencies stay
 manual because every bump must regenerate the image lock files.
 
 ## Config schemas
