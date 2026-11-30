@@ -249,7 +249,7 @@ run "manual_dag_starts_the_windowed_backfill" {
   }
 
   assert {
-    condition = contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:states:eu-west-1:123456789012:stateMachine:db-bronze-core-banking-parallel-backfill") && contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:states:eu-west-1:123456789012:execution:db-bronze-core-banking-parallel-backfill:*")
+    condition     = contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:states:eu-west-1:123456789012:stateMachine:db-bronze-core-banking-parallel-backfill") && contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:states:eu-west-1:123456789012:execution:db-bronze-core-banking-parallel-backfill:*")
     error_message = "The Airflow role may start and watch the backfill state machine."
   }
 }
