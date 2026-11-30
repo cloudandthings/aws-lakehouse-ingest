@@ -1,7 +1,7 @@
 [project]
-name = "api-bronze"
+name = "aws-lakehouse-ingest"
 version = "1.0.0"
-description = "REST API -> raw record-grain Parquet bronze with dlt, for AWS Lambda"
+description = "REST API and database sources to an S3 lakehouse on AWS: dlt Lambdas to bronze, Glue to Iceberg silver, Airflow orchestration"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     # Pinned exactly: the envelope relies on RESTClient internals (response hooks,
@@ -35,7 +35,7 @@ airflow = [
 ]
 # The tests cover both packages, so dev pulls in the db extra.
 dev = [
-    "api-bronze[db]",
+    "aws-lakehouse-ingest[db]",
     "jsonschema>=4.26.0",
     "pytest>=8",
     "ruff>=0.8",
@@ -72,4 +72,4 @@ select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 ignore = ["RUF001", "RUF002", "RUF003"]  # deliberate non-ASCII in docs and test data
 
 [tool.uv.sources]
-api-bronze = { workspace = true }
+aws-lakehouse-ingest = { workspace = true }

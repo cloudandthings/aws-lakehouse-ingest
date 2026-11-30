@@ -1,4 +1,10 @@
-# Bronze ingestion on AWS Lambda
+# aws-lakehouse-ingest
+
+Lands REST API and relational database sources in an S3 lakehouse on AWS. dlt-based
+Lambda functions write raw bronze Parquet, a Glue (Spark) job turns bronze into typed
+Iceberg silver tables, and Airflow schedules both. Terraform modules deploy everything.
+
+## Bronze
 
 Two dlt-based Lambda functions that land source data in an S3 bronze layer as Parquet.
 dlt does the plumbing (pagination or querying, incremental cursor state restored from

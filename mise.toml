@@ -1,4 +1,4 @@
-# Tooling and tasks for api-bronze. Tasks are bash scripts under .mise/tasks/
+# Tooling and tasks for aws-lakehouse-ingest. Tasks are bash scripts under .mise/tasks/
 # (path = task name, e.g. .mise/tasks/docker/build -> `mise run docker:build`).
 #
 #   mise install          install the tools below

@@ -52,7 +52,7 @@ attrs==26.1.0 \
 boto3==1.43.117 \
     --hash=sha256:a5b6cd7e67653987fcf0e212187c16f7b58af2ae192e368f7212ddab7c05b25d \
     --hash=sha256:f3d314908d866b577ee6b74ed432c21e565c4c4dbd640ef3fd5e0da30fa13a98
-    # via api-bronze
+    # via aws-lakehouse-ingest
 botocore==1.43.117 \
     --hash=sha256:5920ef9b3002e1361846549078549d9154a6e0004c22853c01ce7b279d05d495 \
     --hash=sha256:71993702832cc37c2495048b9945f2929d306fccb3fb767e9964e437e637fa6c
@@ -133,7 +133,7 @@ connectorx==0.4.6 \
     --hash=sha256:937391d0ba510ce3686863234b3b671dfaaed955469cc2d223cf3da93b0ae3b9 \
     --hash=sha256:ff2619fb6b7a46cce9f109ceda59e554e11bd3a98bde052e3018543198dd4241 \
     --hash=sha256:fffc777550e96aae8d4e91d6b8d1febfeb23525b9ffb686595a654a5e2557e07
-    # via api-bronze
+    # via aws-lakehouse-ingest
 croniter==7.0.0 \
     --hash=sha256:92090bce3cef195a037a46b78430c4cdd6250e90671d9d7dcd9e486147daaca4 \
     --hash=sha256:a0b2568303c774f6a4ea2d4ce2e72b1ee911029c7070d64a1befe05cdb107f5a
@@ -183,7 +183,7 @@ cryptography==50.0.2 \
 dlt==1.32.0 \
     --hash=sha256:254274f208a04b8fff7fe5739cb1cb6655afceb2a4ac74cbd5e4fee60d2b2f10 \
     --hash=sha256:7d46a5259dabd7255d366198e93ba92d646f767c13051e40319561b3b96aaeb0
-    # via api-bronze
+    # via aws-lakehouse-ingest
 frozenlist==1.8.0 \
     --hash=sha256:032efa2674356903cd0261c4317a561a6850f3ac864a63fc1583147fb05a79b0 \
     --hash=sha256:03ae967b4e297f58f8c774c7eabcce57fe3c2434817d4385c50661845a058121 \
@@ -248,12 +248,12 @@ ibm-db==3.3.0 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:75c6749957d202e0b6b37e1e823583bfc37b65293ee123fb287e409d7426b53d \
     --hash=sha256:d12a9bb6f3a3eb4cd87e907b25efc2ad487e2e85e481fa5be590fa0722d86db8
     # via
-    #   api-bronze
+    #   aws-lakehouse-ingest
     #   ibm-db-sa
 ibm-db-sa==0.4.4 ; platform_machine == 'x86_64' and sys_platform == 'linux' \
     --hash=sha256:db0464d87d39a6a3ec8716515ec1dbb7f4620596295e433be53375cdeab9d631 \
     --hash=sha256:f2567853fd095821964d6a6880e54fddee249d68cc835a3fd0c7d1cdd6a01055
-    # via api-bronze
+    # via aws-lakehouse-ingest
 idna==3.20 \
     --hash=sha256:a7db850025b95ded1eae8a46181a1a6c56c92c96f0e2b005d9ff8dc0210cab44 \
     --hash=sha256:ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c
@@ -319,7 +319,7 @@ oracledb==26.1.0 \
     --hash=sha256:a280b65d55ddeeb39f259d48dd99b81b5385bce5de2d9a517ba1bedacead7abf \
     --hash=sha256:bff0cb102bd147c9f7546aeab64300f970695fe3f3da4bb861bde58293a12dee \
     --hash=sha256:fb5ae69a25c45d6fdff7ed52dc2110b59ef156beee6f82f78c8966d8d3c35a4e
-    # via api-bronze
+    # via aws-lakehouse-ingest
 orjson==3.13.0 ; platform_python_implementation != 'PyPy' and sys_platform != 'emscripten' \
     --hash=sha256:3ef75ed7e81dae34a3649f82df52cd85f9ac839a7d6ec78ab355b33b3b27ef7f \
     --hash=sha256:45e34deb3437509f4ec9888dd9ee5dc426cfe21be10f1eb4ea3a9e4d33034f9e \
@@ -387,7 +387,7 @@ propcache==0.5.4 \
 psycopg==3.3.9 \
     --hash=sha256:87c1d85c3e0e88e811d3c0b3808f947bd967c6faf34af6cd86fd021f77793d6c \
     --hash=sha256:d2d7d04a1ce6dab4f5b27316bea3b52585cafa2f2d631e5b09dd69823f5c26f6
-    # via api-bronze
+    # via aws-lakehouse-ingest
 psycopg-binary==3.3.9 ; implementation_name != 'pypy' \
     --hash=sha256:13bfe814718c8a1b9b656c0d754962e0027cc3e43630661825fe197babc99320 \
     --hash=sha256:14666a85aa330058929e4abedd940f754f0e5589efae6366d95c513288856fb5 \
@@ -422,7 +422,7 @@ pygments==2.21.0 \
 pymysql==1.2.4 \
     --hash=sha256:491558165b8e11f3644c5f9cfb30cc9c9111ffd54e53d3aa91b9a0a20be2294f \
     --hash=sha256:e169bed906168fffd0088925f45b3df024c2775c6fd128da0df773d47c458840
-    # via api-bronze
+    # via aws-lakehouse-ingest
 pyodbc==5.5.0 \
     --hash=sha256:04687c8179c7e583172b1315a32957d19d9df12e8197dccc9325002a9a19f813 \
     --hash=sha256:07aebc0790fe36537dff60e178901dd3491fb8fa2cc24279ba9de4633052c1aa \
@@ -434,7 +434,7 @@ pyodbc==5.5.0 \
     --hash=sha256:d69c8f41bfaabd1856534843672043c64e04cbbe36033c23adb314dd2fe530d2 \
     --hash=sha256:eb5ac58938238e6759b9e5ef4b582d2bdcd360db2f33afcc777ed4f53680c7d9 \
     --hash=sha256:fd3fbf8c41aecbede38888403f24706b63dc1853bddca80fd0f11e4c608bc9ee
-    # via api-bronze
+    # via aws-lakehouse-ingest
 python-dateutil==2.9.0.post0 \
     --hash=sha256:37dd54208da7e1cd875388217d5e00ebd4179249f90fb72437e91a35459a0ad3 \
     --hash=sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427
@@ -538,7 +538,7 @@ sqlalchemy==2.1.9 \
     --hash=sha256:c3f64ba66781c76c22e092188ac138a25b046ddf55bb5bd341722bb5e787f8cd \
     --hash=sha256:d700a8b2edfb26282a470333d6bc4a454c4acda4d201a3bea7b72fa76c217d28
     # via
-    #   api-bronze
+    #   aws-lakehouse-ingest
     #   ibm-db-sa
 sqlglot==30.33.0 \
     --hash=sha256:9c007e0471c93e778d8613f25853543b959a3f793d9dadf1341b3d6bd53246a8 \
