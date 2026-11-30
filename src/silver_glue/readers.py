@@ -24,6 +24,15 @@ LANDED_AT = "_landed_at"
 class Batch:
     rows: DataFrame  # the configured columns plus metadata, one row per bronze record
     rejects: DataFrame  # `reason` plus the bronze reference: rows that cannot reach silver
+    # The key of every reject whose key could be read: present in a `full` snapshot, so never tombstoned
+    rejected_keys: DataFrame
+
+
+def _rejected_keys(cfg: SilverConfig, flagged: DataFrame) -> DataFrame:
+    readable = F.lit(True)
+    for k in cfg.key:
+        readable = readable & F.col(k).isNotNull()
+    return flagged.where(F.col("reason").isNotNull() & readable).select(*cfg.key).distinct()
 
 
 def exists(spark: SparkSession, path: str) -> bool:
@@ -117,7 +126,7 @@ def read_api(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str
     rejects = flagged.where(F.col("reason").isNotNull()).select(
         "reason", "record_id", "payload", "payload_raw", BRONZE_LOAD_ID, LANDED_AT
     )
-    return Batch(rows, rejects)
+    return Batch(rows, rejects, _rejected_keys(cfg, flagged))
 
 
 def _reject_reason(cfg: SilverConfig) -> Column:
@@ -180,4 +189,4 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
         BRONZE_LOAD_ID,
         LANDED_AT,
     )
-    return Batch(rows, rejects)
+    return Batch(rows, rejects, _rejected_keys(cfg, flagged))

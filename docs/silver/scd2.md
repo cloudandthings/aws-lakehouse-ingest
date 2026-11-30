@@ -91,8 +91,11 @@ Only `scd2` has `_is_deleted`; `soft_delete` with another `write_mode` fails wit
   with no live keys has nothing to protect, so an empty snapshot there does nothing.
 - `filter` runs before the snapshot is compared: a key whose record the filter drops is absent
   from the snapshot and is tombstoned. A run the guard fails quarantines nothing either.
-- Known limits: a key whose only record in the snapshot is a reject (bronze error, bad payload)
-  is absent and so tombstoned until a good snapshot brings it back. Tombstones are dated by
+- A key whose record in the snapshot is quarantined (a bronze error, a null cursor) is **present**:
+  it is not tombstoned and its versions stay as they are. Its key counts towards the guard.
+- Known limits: a reject whose key cannot be read (a payload Spark cannot parse, a null key)
+  names no key, so if it was a key's only record that key is tombstoned until a good snapshot
+  brings it back. Tombstones are dated by
   landing time and versions by source time; clock skew between vendor and AWS can misorder the
   two within seconds.
 

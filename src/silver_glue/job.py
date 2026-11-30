@@ -99,7 +99,7 @@ def main(argv: Sequence[str] | None = None) -> dict:
         return summary
     rows = apply_expressions(cfg, batch.rows)
     if cfg.write_mode == "scd2":
-        summary["rows"] = write_scd2(spark, cfg, rows, name, args.mode)
+        summary["rows"] = write_scd2(spark, cfg, rows, name, args.mode, batch.rejected_keys)
         summary["current_view"] = current_view(spark, name)
     else:
         summary["rows"] = write(spark, cfg, rows, name)

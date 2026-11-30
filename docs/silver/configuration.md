@@ -99,6 +99,9 @@ the other `try_*` functions where dirty data is expected.
 
 Rows that cannot reach silver (a bronze `error`, an api payload Spark cannot parse, a null
 `key`, a null `cursor` for `append`/`scd2`) are written to `silver.<source_id>__<table>__quarantine`.
+A null key cannot be merged, and a null cursor cannot date an `append` row or an `scd2` version,
+so those are quarantined too. In a `full` run, a quarantined record whose key can be read still
+counts as in the snapshot: its key is not tombstoned ([scd2.md](scd2.md#deletes)).
 The table is **created only by a run that has such a row**; a table with clean data never gets
 one. Columns: `reason`, `record_id` (api), `payload` (the api payload text, or for db the
 bronze row as JSON), `payload_raw` (api, undecodable bodies), `_bronze_load_id`, `_landed_at`,
