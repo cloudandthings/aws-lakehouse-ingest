@@ -8,7 +8,8 @@ jar=".cache/jars/iceberg-spark-runtime-4.1_2.13-1.11.0.jar"
 sha256="d6ea6c5d099288daeb7d5a92061bd3d7d8f296492632b42378e5f2f0e3066242"
 if [[ ! -f "$jar" ]] || ! echo "$sha256  $jar" | shasum -a 256 -c --status; then
   mkdir -p "$(dirname "$jar")"
-  curl -fsSL -o "$jar.part" \
+  # --retry-all-errors: Maven Central has returned a transient 404 to CI runners
+  curl -fsSL --retry 4 --retry-all-errors -o "$jar.part" \
     "https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-4.1_2.13/1.11.0/$(basename "$jar")"
   echo "$sha256  $jar.part" | shasum -a 256 -c --status || { echo "checksum mismatch: $jar" >&2; rm -f "$jar.part"; exit 1; }
   mv "$jar.part" "$jar"

@@ -142,7 +142,8 @@ def flat(stmt: sa.Select, dialect) -> str:
         ("mysql", "LIMIT %s"),
         ("mssql", "SELECT TOP __[POSTCOMPILE_param_"),
         ("oracle", "FETCH FIRST __[POSTCOMPILE_param_"),
-        ("db2", "FETCH FIRST"),
+        # ibm_db_sa 0.4.4 renders LIMIT for Db2 (accepted since Db2 11.1); only runs on x86_64 Linux
+        ("db2", "LIMIT __[POSTCOMPILE_param_"),
     ],
 )
 def test_keyset_page_compiles_offline_with_the_dialects_own_row_limit(dialect, row_limit):
