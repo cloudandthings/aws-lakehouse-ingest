@@ -1,9 +1,8 @@
 # Design: config-driven silver on Glue (`silver_glue`)
 
-**Status:** designed, not built (27 November 2026). The build is tracked in
-`.scratch/silver-orchestration/` (gitignored). Until it lands, the code in the repo is
-the reference transform in `silver/silver_transform.py`, described in
-[../silver.md](../silver.md); this document replaces that page when the package is built.
+**Status:** built, tested locally only; real Glue 6.0 is spike SP1
+([../open-items.md](../open-items.md)). The operator docs for the built
+package are [configuration.md](configuration.md) and [scd2.md](scd2.md).
 
 How bronze and silver runs are scheduled, how the run date travels, and the Terraform
 that deploys all of it are in [../orchestration/design.md](../orchestration/design.md).
@@ -210,7 +209,7 @@ run. Worker type, count and timeout go into the run as `run_job_kwargs`, not arg
 
 - `src/silver_glue/`: `config.py`, readers (`read_api`, `read_db`), `scd2.py`, `quarantine.py`,
   `job.py` (thin Glue entry point), packaged as a zip by a mise task and uploaded by
-  Terraform under `artifacts/`. `silver/silver_transform.py` and its tests are absorbed.
+  Terraform under `artifacts/`.
 - It may use `bronze_common.config.strict_builder` only; `bronze_common` stays free of dlt,
   so the Glue zip does not pull dlt in.
 - Tests: pyspark 4.1.1 with a **local Iceberg Hadoop catalog** (the
@@ -244,7 +243,7 @@ same job with `--database gold` (the job name and role are `lake_platform` outpu
 
 | # | Question | Settles |
 |---|---|---|
-| SP1 | On Glue 6.0 **in af-south-1**: CreateJob with `GlueVersion 6.0` succeeds; Iceberg `MERGE INTO` works on v2 tables with the extensions configured; `WHERE _valid_to IS NULL` prunes to the null partition of `years(_valid_to)` in Spark **and Athena**; the job zip imports under Python 3.13 | S2, S5, S6 |
+| SP1 | On Glue 6.0 **in af-south-1**: CreateJob with `GlueVersion 6.0` succeeds; Iceberg `MERGE INTO` works on v2 tables with the extensions configured; `WHERE _valid_to IS NULL` prunes to the null partition of `years(_valid_to)` in Spark **and Athena**; the job zip imports under Python 3.13 | S2, S5, S6. Runbook: [open-items.md](../open-items.md#sp1-glue-60-in-af-south-1) |
 
 ## Alternatives kept for later
 

@@ -1,0 +1,563 @@
+# Offline: mocked AWS provider, plan only. Two variants of one environment: everything
+# created ("create_all") and everything brought in ("bring_all"). Outputs must have the
+# same shape either way.
+
+mock_provider "aws" {
+  override_during = plan
+
+  mock_data "aws_region" {
+    defaults = { region = "eu-west-1" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_ecr_repository" {
+    defaults = { repository_url = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/existing", arn = "arn:aws:ecr:eu-west-1:123456789012:repository/existing" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+}
+
+override_resource {
+  target          = aws_s3_bucket.lake[0]
+  override_during = plan
+  values          = { id = "test-lake", arn = "arn:aws:s3:::test-lake" }
+}
+
+override_resource {
+  target          = aws_iam_role.glue["silver"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/test-silver-glue" }
+}
+
+override_resource {
+  target          = aws_iam_role.glue["maintenance"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/test-iceberg-maintenance" }
+}
+
+variables {
+  name_prefix        = "test"
+  glue_artifacts_dir = "tests/fixtures/silver" # stands in for `mise run silver:package` output
+}
+
+run "create_all" {
+  command = plan
+
+  assert {
+    condition     = aws_s3_bucket.lake[0].bucket == "test-lake"
+    error_message = "A created lake bucket is named <name_prefix>-lake."
+  }
+
+  assert {
+    condition     = { for k, r in aws_ecr_repository.this : k => r.name } == { api = "test-api-bronze", db = "test-db-bronze" }
+    error_message = "Created repositories are named <name_prefix>-api-bronze and <name_prefix>-db-bronze."
+  }
+
+  assert {
+    condition     = aws_glue_catalog_database.silver[0].name == "silver" && output.database_name == "silver"
+    error_message = "The created Glue database is `silver`: silver_glue.job writes there."
+  }
+
+  assert {
+    condition     = keys(aws_iam_role.glue) == ["silver"] && aws_iam_role.glue["silver"].name == "test-silver-glue"
+    error_message = "One Glue role by default, <name_prefix>-silver-glue."
+  }
+
+  assert {
+    condition     = output.maintenance_role_arn == output.glue_role_arn
+    error_message = "The maintenance job shares the silver role by default."
+  }
+
+  assert {
+    condition = (
+      aws_glue_job.silver[0].name == "test-silver" &&
+      aws_glue_job.silver[0].glue_version == "6.0" &&
+      aws_glue_job.silver[0].role_arn == output.glue_role_arn &&
+      aws_glue_job.silver[0].command[0].name == "glueetl" &&
+      aws_glue_job.silver[0].command[0].script_location == "s3://test-lake/artifacts/glue/silver_job.py" &&
+      aws_glue_job.silver[0].execution_property[0].max_concurrent_runs == 20 &&
+      output.silver_job_name == "test-silver"
+    )
+    error_message = "The shared silver job: Glue 6.0, the silver role, the packaged entry script, parallel runs."
+  }
+
+  assert {
+    condition = (
+      aws_glue_job.silver[0].default_arguments["--extra-py-files"] == "s3://test-lake/artifacts/glue/silver_glue.zip" &&
+      aws_glue_job.silver[0].default_arguments["--datalake-formats"] == "iceberg" &&
+      aws_glue_job.silver[0].default_arguments["--bronze_root"] == "s3://test-lake/bronze" &&
+      aws_glue_job.silver[0].default_arguments["--warehouse"] == "s3://test-lake/silver"
+    )
+    error_message = "The silver job gets the zip, Iceberg and the lake roots as default arguments."
+  }
+
+  assert {
+    condition = aws_glue_job.silver[0].default_arguments["--conf"] == join(" --conf ", [
+      "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
+      "spark.sql.catalog.glue_catalog=org.apache.iceberg.spark.SparkCatalog",
+      "spark.sql.catalog.glue_catalog.type=glue",
+      "spark.sql.catalog.glue_catalog.io-impl=org.apache.iceberg.aws.s3.S3FileIO",
+      "spark.sql.catalog.glue_catalog.warehouse=s3://test-lake/silver",
+    ])
+    error_message = "Iceberg conf: the extensions and the glue_catalog silver_glue.job expects."
+  }
+
+  assert {
+    condition = (
+      aws_glue_job.maintenance[0].name == "test-iceberg-maintenance" &&
+      aws_glue_job.maintenance[0].glue_version == "6.0" &&
+      aws_glue_job.maintenance[0].role_arn == output.maintenance_role_arn &&
+      aws_glue_job.maintenance[0].command[0].script_location == "s3://test-lake/artifacts/glue/maintenance_job.py" &&
+      aws_glue_job.maintenance[0].default_arguments["--database"] == "silver" &&
+      aws_glue_job.maintenance[0].default_arguments["--warehouse"] == "s3://test-lake/silver" &&
+      aws_glue_job.maintenance[0].default_arguments["--extra-py-files"] == "s3://test-lake/artifacts/glue/silver_glue.zip" &&
+      aws_glue_job.maintenance[0].default_arguments["--conf"] == aws_glue_job.silver[0].default_arguments["--conf"] &&
+      output.maintenance_job_name == "test-iceberg-maintenance"
+    )
+    error_message = "The maintenance job: Glue 6.0, the maintenance role, --database silver."
+  }
+
+  assert {
+    condition = { for k, o in aws_s3_object.artifact : k => o.key } == {
+      "silver_glue.zip"    = "artifacts/glue/silver_glue.zip"
+      "silver_job.py"      = "artifacts/glue/silver_job.py"
+      "maintenance_job.py" = "artifacts/glue/maintenance_job.py"
+    }
+    error_message = "silver:package output is uploaded under artifacts/glue/."
+  }
+
+  assert {
+    condition     = length(aws_glue_security_configuration.lake) == 0 && aws_glue_job.silver[0].security_configuration == null
+    error_message = "No security configuration without kms_key_arn."
+  }
+
+  assert {
+    condition = jsonencode({
+      for st in data.aws_iam_policy_document.glue["silver"].statement : st.sid => sort(tolist(st.resources))
+      if contains(["ReadBronze", "ReadArtifacts", "ReadWriteSilver"], st.sid)
+      }) == jsonencode({
+      ReadArtifacts   = ["arn:aws:s3:::test-lake/artifacts/*"]
+      ReadBronze      = ["arn:aws:s3:::test-lake/bronze/*"]
+      ReadWriteSilver = ["arn:aws:s3:::test-lake/silver/*"]
+    })
+    error_message = "The silver role reads bronze/ and artifacts/ and writes silver/."
+  }
+
+  assert {
+    condition     = length([for st in data.aws_iam_policy_document.glue["silver"].statement : st if st.sid == "Kms"]) == 0
+    error_message = "No KMS grant without kms_key_arn."
+  }
+
+  assert {
+    condition = (
+      output.bucket == "test-lake" &&
+      output.bronze_root == "s3://test-lake/bronze" &&
+      output.warehouse == "s3://test-lake/silver" &&
+      output.artifacts_root == "s3://test-lake/artifacts"
+    )
+    error_message = "Prefix roots are s3://<bucket>/<prefix>."
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_versioning.lake) == 1 &&
+      length(aws_s3_bucket_server_side_encryption_configuration.lake) == 1 &&
+      one(aws_s3_bucket_server_side_encryption_configuration.lake[0].rule).apply_server_side_encryption_by_default[0].sse_algorithm == "AES256"
+    )
+    error_message = "A created bucket is versioned and encrypted (SSE-S3 without kms_key_arn)."
+  }
+
+  assert {
+    condition = {
+      for r in aws_s3_bucket_lifecycle_configuration.lake[0].rule : r.filter[0].prefix => {
+        transition = [for t in r.transition : { days = t.days, storage_class = t.storage_class }]
+        expiration = length(r.expiration)
+        abort      = r.abort_incomplete_multipart_upload[0].days_after_initiation
+      }
+      } == {
+      "bronze/"    = { transition = [{ days = 30, storage_class = "INTELLIGENT_TIERING" }], expiration = 1, abort = 7 }
+      "silver/"    = { transition = [], expiration = 1, abort = 7 }
+      "artifacts/" = { transition = [], expiration = 1, abort = 7 }
+    }
+    error_message = "Lifecycle per O12: bronze tiers after 30 days, silver gets no transition, nothing expires a current object."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in aws_s3_bucket_lifecycle_configuration.lake[0].rule :
+      r.expiration[0].expired_object_delete_marker == true && r.noncurrent_version_expiration[0].noncurrent_days == 30
+    ])
+    error_message = "Expiration removes only expired delete markers and noncurrent versions (versioning is bucket-wide)."
+  }
+
+  assert {
+    condition     = output.lifecycle_rules[1] == { id = "silver", prefix = "silver/", transition = null, noncurrent_version_expiration_days = 30, abort_incomplete_multipart_upload_days = 7, expired_object_delete_marker = true }
+    error_message = "The required rules are output as data, for an existing bucket's owner to merge."
+  }
+}
+
+run "bring_all" {
+  command = plan
+
+  variables {
+    create_bucket                = false
+    existing_bucket_name         = "test-lake"
+    create_api_repository        = false
+    existing_api_repository_name = "shared-api-bronze"
+    create_db_repository         = false
+    existing_db_repository_name  = "shared-db-bronze"
+    create_database              = false
+    existing_database_name       = "silver"
+    create_glue_role             = false
+    existing_glue_role_arn       = "arn:aws:iam::123456789012:role/shared-glue"
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role.glue) == 0 && length(aws_iam_role_policy.glue) == 0 &&
+      output.glue_role_arn == "arn:aws:iam::123456789012:role/shared-glue" &&
+      output.maintenance_role_arn == output.glue_role_arn
+    )
+    error_message = "An existing role is used as is: no role, no policy attached to it."
+  }
+
+  assert {
+    condition     = length(aws_glue_catalog_database.silver) == 0 && output.database_name == run.create_all.database_name
+    error_message = "An existing silver database is used as is."
+  }
+
+  assert {
+    condition     = length(aws_ecr_repository.this) == 0 && output.api_repository_url != null && output.db_repository_url != null
+    error_message = "Existing repositories are looked up, not created; their URLs are output."
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket.lake) == 0 &&
+      length(aws_s3_bucket_lifecycle_configuration.lake) == 0 &&
+      length(aws_s3_bucket_versioning.lake) == 0 &&
+      length(aws_s3_bucket_server_side_encryption_configuration.lake) == 0 &&
+      length(aws_s3_bucket_public_access_block.lake) == 0 &&
+      length(aws_s3_bucket_ownership_controls.lake) == 0
+    )
+    error_message = "An existing bucket gets no bucket-level resources (lifecycle, versioning, encryption, access)."
+  }
+
+  assert {
+    condition = (
+      output.bucket == run.create_all.bucket &&
+      output.bronze_root == run.create_all.bronze_root &&
+      output.warehouse == run.create_all.warehouse &&
+      output.artifacts_root == run.create_all.artifacts_root &&
+      output.lifecycle_rules == run.create_all.lifecycle_rules
+    )
+    error_message = "Bucket outputs are the same whether the bucket is created or brought in."
+  }
+
+  assert {
+    condition = (
+      output.silver_job_name == run.create_all.silver_job_name &&
+      output.maintenance_job_name == run.create_all.maintenance_job_name &&
+      aws_glue_job.silver[0].role_arn == output.glue_role_arn
+    )
+    error_message = "The jobs are created either way, on the brought-in role."
+  }
+}
+
+run "bucket_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_bucket_name = "other"
+  }
+
+  expect_failures = [var.create_bucket]
+}
+
+run "bucket_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_bucket = false
+  }
+
+  expect_failures = [var.create_bucket]
+}
+
+run "api_repository_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_api_repository_name = "x"
+  }
+
+  expect_failures = [var.create_api_repository]
+}
+
+run "api_repository_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_api_repository = false
+  }
+
+  expect_failures = [var.create_api_repository]
+}
+
+run "db_repository_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_db_repository_name = "x"
+  }
+
+  expect_failures = [var.create_db_repository]
+}
+
+run "db_repository_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_db_repository = false
+  }
+
+  expect_failures = [var.create_db_repository]
+}
+
+run "database_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_database_name = "silver"
+  }
+
+  expect_failures = [var.create_database]
+}
+
+run "database_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_database = false
+  }
+
+  expect_failures = [var.create_database]
+}
+
+run "database_existing_must_be_silver" {
+  command = plan
+
+  variables {
+    create_database        = false
+    existing_database_name = "lake_silver"
+  }
+
+  expect_failures = [var.existing_database_name]
+}
+
+run "separate_maintenance_role" {
+  command = plan
+
+  variables {
+    create_maintenance_role = true
+  }
+
+  assert {
+    condition     = aws_iam_role.glue["maintenance"].name == "test-iceberg-maintenance" && output.maintenance_role_arn != output.glue_role_arn
+    error_message = "create_maintenance_role gives the maintenance job its own role."
+  }
+
+  assert {
+    condition     = jsonencode(sort([for st in data.aws_iam_policy_document.glue["maintenance"].statement : st.sid if startswith(st.sid, "Read")])) == jsonencode(["ReadArtifacts", "ReadWriteSilver"])
+    error_message = "The maintenance role does not read bronze."
+  }
+}
+
+run "existing_maintenance_role" {
+  command = plan
+
+  variables {
+    existing_maintenance_role_arn = "arn:aws:iam::123456789012:role/maint"
+  }
+
+  assert {
+    condition     = keys(aws_iam_role.glue) == ["silver"] && output.maintenance_role_arn == "arn:aws:iam::123456789012:role/maint"
+    error_message = "An existing maintenance role is used as is."
+  }
+}
+
+run "kms_key" {
+  command = plan
+
+  variables {
+    kms_key_arn = "arn:aws:kms:eu-west-1:123456789012:key/k"
+  }
+
+  assert {
+    condition     = jsonencode([for st in data.aws_iam_policy_document.glue["silver"].statement : sort(tolist(st.actions)) if st.sid == "Kms"]) == jsonencode([["kms:Decrypt", "kms:GenerateDataKey"]])
+    error_message = "With kms_key_arn, created roles may use the key."
+  }
+
+  assert {
+    condition     = one(aws_s3_bucket_server_side_encryption_configuration.lake[0].rule).apply_server_side_encryption_by_default[0].kms_master_key_id == "arn:aws:kms:eu-west-1:123456789012:key/k"
+    error_message = "A created bucket is encrypted with the key."
+  }
+
+  assert {
+    condition = (
+      aws_glue_security_configuration.lake[0].name == "test-lake" &&
+      one(aws_glue_security_configuration.lake[0].encryption_configuration[0].s3_encryption).s3_encryption_mode == "SSE-KMS" &&
+      one(aws_glue_security_configuration.lake[0].encryption_configuration[0].s3_encryption).kms_key_arn == "arn:aws:kms:eu-west-1:123456789012:key/k" &&
+      aws_glue_job.silver[0].security_configuration == "test-lake" &&
+      aws_glue_job.maintenance[0].security_configuration == "test-lake"
+    )
+    error_message = "With kms_key_arn, both jobs run under a security configuration that uses the key."
+  }
+}
+
+run "glue_role_both_created_and_existing" {
+  command = plan
+
+  variables {
+    existing_glue_role_arn = "arn:aws:iam::123456789012:role/x"
+  }
+
+  expect_failures = [var.create_glue_role]
+}
+
+run "glue_role_neither_created_nor_existing" {
+  command = plan
+
+  variables {
+    create_glue_role = false
+  }
+
+  expect_failures = [var.create_glue_role]
+}
+
+run "maintenance_role_both_created_and_existing" {
+  command = plan
+
+  variables {
+    create_maintenance_role       = true
+    existing_maintenance_role_arn = "arn:aws:iam::123456789012:role/x"
+  }
+
+  expect_failures = [var.create_maintenance_role]
+}
+
+run "jobs_off" {
+  command = plan
+
+  variables {
+    create_silver_job      = false
+    create_maintenance_job = false
+    glue_artifacts_dir     = null
+  }
+
+  assert {
+    condition = (
+      length(aws_glue_job.silver) == 0 && length(aws_glue_job.maintenance) == 0 && length(aws_s3_object.artifact) == 0 &&
+      output.silver_job_name == null && output.maintenance_job_name == null
+    )
+    error_message = "Turned-off jobs create nothing and upload nothing."
+  }
+
+  assert {
+    condition     = output.maintenance_dag_yaml == null && length(aws_s3_object.maintenance_dag) == 0
+    error_message = "No maintenance job, no maintenance DAG."
+  }
+}
+
+run "maintenance_job_only" {
+  command = plan
+
+  variables {
+    create_silver_job = false
+  }
+
+  assert {
+    condition     = length(aws_glue_job.silver) == 0 && length(aws_glue_job.maintenance) == 1 && keys(aws_s3_object.artifact) == ["maintenance_job.py", "silver_glue.zip"]
+    error_message = "Only the artifacts of the jobs that are on are uploaded."
+  }
+}
+
+run "jobs_need_artifacts" {
+  command = plan
+
+  variables {
+    glue_artifacts_dir = null
+  }
+
+  expect_failures = [var.glue_artifacts_dir]
+}
+
+# --- The weekly maintenance DAG (docs/orchestration/design.md O8, O11) ----------------
+
+run "maintenance_dag" {
+  command = plan
+
+  variables {
+    dag_bucket = "airflow-dags"
+  }
+
+  assert {
+    condition     = keys(yamldecode(output.maintenance_dag_yaml)) == ["iceberg_maintenance"] && output.maintenance_dag_id == "iceberg_maintenance"
+    error_message = "One DAG, iceberg_maintenance (no \"__\": it can never be a pipeline's <source_id>__<group>)."
+  }
+
+  assert {
+    condition     = yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.schedule == "0 3 * * 0"
+    error_message = "Weekly by default."
+  }
+
+  assert {
+    condition = [for t in yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks : [t.task_id, t.operator, t.job_name, t.script_args["--database"]]] == [
+      ["iceberg_maintenance", "airflow.providers.amazon.aws.operators.glue.GlueJobOperator", "test-iceberg-maintenance", "silver"],
+    ]
+    error_message = "One Glue task runs the maintenance job on the silver database."
+  }
+
+  assert {
+    condition     = aws_s3_object.maintenance_dag[0].bucket == "airflow-dags" && aws_s3_object.maintenance_dag[0].key == "dags/iceberg_maintenance.yaml"
+    error_message = "The YAML is written next to the pipelines' DAGs."
+  }
+
+  assert {
+    condition = toset(flatten([for s in jsondecode(output.maintenance_airflow_policy_json).Statement : s.Resource])) == toset([
+      "arn:aws:glue:eu-west-1:123456789012:job/test-iceberg-maintenance",
+    ])
+    error_message = "The Airflow role may run the maintenance job and nothing else."
+  }
+}
+
+run "maintenance_dag_schedule" {
+  command = plan
+
+  variables {
+    maintenance_schedule = "0 1 * * 6"
+  }
+
+  assert {
+    condition     = yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.schedule == "0 1 * * 6" && length(aws_s3_object.maintenance_dag) == 0
+    error_message = "The schedule is a variable; without dag_bucket the YAML is output only."
+  }
+}
+
+run "maintenance_dag_off" {
+  command = plan
+
+  variables {
+    create_maintenance_dag = false
+  }
+
+  assert {
+    condition     = output.maintenance_dag_yaml == null && output.maintenance_airflow_policy_json == null && length(aws_glue_job.maintenance) == 1
+    error_message = "The DAG can be turned off on its own; the job stays."
+  }
+}

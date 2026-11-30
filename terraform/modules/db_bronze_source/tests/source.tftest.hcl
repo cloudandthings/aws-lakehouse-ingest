@@ -15,6 +15,12 @@ mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/created" }
+  }
+  mock_resource "aws_sfn_state_machine" {
+    defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:sm" }
+  }
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot" }
   }
@@ -23,8 +29,6 @@ mock_provider "aws" {
 variables {
   source_id      = "core_banking"
   config         = jsondecode(file("../../../examples/core_banking.json"))
-  config_bucket  = "cfg"
-  config_prefix  = "sources"
   image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
   vpc_id         = "vpc-1"
   subnet_ids     = ["subnet-1"]
@@ -70,6 +74,11 @@ run "snapshot" {
     condition     = jsondecode(aws_sfn_state_machine.snapshot[0].definition) == jsondecode(file("../../../examples/db_snapshot.asl.json"))
     error_message = "The rendered state machine must equal examples/db_snapshot.asl.json (same ARN, MaxConcurrency 4)."
   }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.snapshot_failed[0].metric_name == "ExecutionsFailed" && aws_cloudwatch_metric_alarm.snapshot_failed[0].namespace == "AWS/States"
+    error_message = "The snapshot state machine alarms on a failed execution."
+  }
 }
 
 run "snapshot_needs_concurrency" {
@@ -82,6 +91,49 @@ run "snapshot_needs_concurrency" {
   expect_failures = [var.snapshot_state_machine]
 }
 
+run "backfill" {
+  command = plan
+
+  variables {
+    reserved_concurrency   = null
+    backfill_state_machine = true
+  }
+
+  assert {
+    condition     = jsondecode(aws_sfn_state_machine.backfill[0].definition) == jsondecode(file("../../../examples/db_backfill.asl.json"))
+    error_message = "The rendered state machine must equal examples/db_backfill.asl.json (same ARN, MaxConcurrency 4)."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.backfill_failed[0].metric_name == "ExecutionsFailed" && aws_cloudwatch_metric_alarm.backfill_failed[0].namespace == "AWS/States"
+    error_message = "The backfill state machine alarms on a failed execution."
+  }
+
+  assert {
+    condition     = aws_sfn_state_machine.backfill[0].role_arn == "arn:aws:iam::123456789012:role/created"
+    error_message = "A backfill state machine gets a created state machine role."
+  }
+}
+
+run "backfill_needs_concurrency" {
+  command = plan
+
+  variables {
+    backfill_state_machine = true
+  }
+
+  expect_failures = [var.backfill_state_machine]
+}
+
+run "no_backfill_unless_asked" {
+  command = plan
+
+  assert {
+    condition     = output.backfill_state_machine_arn == null
+    error_message = "No backfill state machine unless asked."
+  }
+}
+
 run "needs_a_route_to_the_db" {
   command = plan
 
@@ -90,4 +142,62 @@ run "needs_a_route_to_the_db" {
   }
 
   expect_failures = [var.db_security_group_id]
+}
+
+run "airflow_plans_no_schedules" {
+  command = plan
+
+  variables {
+    orchestrator = "airflow"
+    schedules    = { incremental = { expression = "rate(30 minutes)", event = jsonencode({ source_id = "core_banking", tables = ["transactions"] }), loop = true } }
+  }
+
+  assert {
+    condition     = length(output.schedule_arns) == 0
+    error_message = "With orchestrator = airflow, no EventBridge schedules."
+  }
+
+  assert {
+    condition     = output.loop_state_machine_arn != null
+    error_message = "The drain loop state machine stays for Airflow to start."
+  }
+}
+
+run "existing_roles" {
+  command = plan
+
+  variables {
+    create_function_role            = false
+    existing_function_role_arn      = "arn:aws:iam::123456789012:role/db-bronze-fn"
+    create_state_machine_role       = false
+    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/db-bronze-states"
+    reserved_concurrency            = null
+    snapshot_state_machine          = true
+    orchestrator                    = "airflow"
+    schedules                       = { incremental = { expression = "rate(30 minutes)", event = "{\"source_id\":\"core_banking\",\"tables\":[\"transactions\"]}", loop = true } }
+  }
+
+  assert {
+    condition     = output.role_arn == var.existing_function_role_arn && output.role_name == "db-bronze-fn"
+    error_message = "The function runs under the role brought in."
+  }
+
+  assert {
+    condition     = aws_sfn_state_machine.snapshot[0].role_arn == var.existing_state_machine_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    error_message = "The snapshot state machine runs under the state machine role brought in."
+  }
+}
+
+run "snapshot_creates_a_state_machine_role" {
+  command = plan
+
+  variables {
+    reserved_concurrency   = null
+    snapshot_state_machine = true
+  }
+
+  assert {
+    condition     = aws_sfn_state_machine.snapshot[0].role_arn == "arn:aws:iam::123456789012:role/created"
+    error_message = "A snapshot state machine without a loop still gets a created role."
+  }
 }

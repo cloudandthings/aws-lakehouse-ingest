@@ -2,7 +2,7 @@
 
 Two dlt-based Lambda functions that land source data in an S3 bronze layer as Parquet.
 dlt does the plumbing (pagination or querying, incremental cursor state restored from
-S3 on every run, the `mode=/year=/month=/day=` layout, completeness markers); the two
+S3 on every run, the `year=/month=/day=/mode=` layout, completeness markers); the two
 packages differ in what a row is.
 
 | Package | Source | What lands |
@@ -34,9 +34,8 @@ The most used documents:
 | `src/api_bronze` (library + Lambda handler) | Tested against an in-process fake API, local filesystem as the bucket |
 | `src/db_bronze` (library + Lambda handler) | Tested end to end on SQLite on both backends; integration suite passed on Postgres, MySQL, SQL Server, Oracle and Db2 in docker-compose, in-process and through the image (exceptions in [open items](docs/open-items.md)) |
 | `docker/Dockerfile.api`, `docker/Dockerfile.db` | Built and smoke-tested through the Lambda Runtime Interface Emulator (`scripts/smoke_image.py`, `scripts/smoke_db_image.py`) |
-| `silver/silver_transform.py`: read, completeness filter, parse, quarantine split, rescue, dedup | Tested locally with pyspark 4.1.1 on bronze written by `api_bronze` |
-| `silver/silver_transform.py`: `merge_into_iceberg`, `main` | **Untested sketch**: no Iceberg catalog was available |
-| `terraform/` | Planned against a mocked AWS provider only; never applied to a real account |
+| `src/silver_glue`: api and db readers, `scd2` (history), `scd1` and `append` into Iceberg v2, Glue entry point | Tested locally with pyspark 4.1.1 and a local Iceberg 1.11.0 Hadoop catalog on bronze written by the `api_bronze` and `db_bronze` handlers. `derived`/`filter`, quarantine, schema evolution and deletes (tombstones, `soft_delete`, snapshot guard) are built ([docs/silver/configuration.md](docs/silver/configuration.md), [docs/silver/scd2.md](docs/silver/scd2.md)) |
+| `terraform/` (lake platform, source and pipeline modules) and `airflow/` (DAG loader, `ingest_needed`) | Planned against a mocked AWS provider and loaded into a local Airflow `DagBag` only; never applied to a real account or run in Airflow ([open items](docs/open-items.md)) |
 | Kerberos database auth | **Placeholder**: parses, fails at run start ([docs/db/kerberos.md](docs/db/kerberos.md)) |
 | Real S3, real Lambda, Glue 6.0, Iceberg write, memory on real data | **Not yet validated**: see [open items](docs/open-items.md) |
 
@@ -62,12 +61,12 @@ src/db_bronze/
   errors.py, metrics.py  handler-visible errors and their EMF metrics
   pipeline.py, handler.py, secrets.py
 src/bronze_common/  shared by both: strict config building, secrets, handler helpers (no dlt)
-silver/silver_transform.py   API bronze -> silver reference (Spark 4.1 / Glue 6.0)
+src/silver_glue/  config-driven silver Glue job (Spark 4.1 / Glue 6.0): config, readers, write modes, job.py
 tests/            pytest suite: fake API in conftest.py, SQLite for db, integration/ (Docker)
 docker/           one Lambda image per package + pinned, hashed requirements-*.lock
 scripts/          image smoke tests (smoke_image.py, smoke_db_image.py), bench_split.py
 examples/         sample source configs, invocation events, the db snapshot state machine
-schemas/          JSON Schemas for both config documents (editor and CI validation)
+schemas/          JSON Schemas for the api, db and silver config documents (editor and CI validation)
 terraform/        deployment modules + examples (platform, api and db sources)
 docs/             all other documentation; start at docs/README.md
 .mise/tasks/      mise tasks (bash): setup, lint, check, bench, config/*, test/*, docker/*, tf/*, dev/*
@@ -75,7 +74,7 @@ docs/             all other documentation; start at docs/README.md
 
 ## Quick start
 
-Tools (Python 3.12, [uv](https://docs.astral.sh/uv/), Java 21 for Spark) and tasks are
+Tools (Python 3.13, [uv](https://docs.astral.sh/uv/), Java 21 for Spark) and tasks are
 managed with [mise](https://mise.jdx.dev/). `mise tasks` lists them; each is a bash
 script under `.mise/tasks/`.
 
@@ -83,8 +82,10 @@ script under `.mise/tasks/`.
 mise install                    # python, uv, java
 mise run setup                  # both packages, db drivers, pytest, ruff (--silver adds pyspark)
 mise run check                  # lint + every unit test (Spark tests skip without pyspark)
-mise run test:spark             # installs pyspark, runs the Spark tests
+mise run test:spark             # installs pyspark, fetches the Iceberg jar, runs the Spark tests
 mise run test:integration       # db_bronze against docker-compose engines (see docs/testing.md)
+mise run silver:package         # build/silver/silver_glue.zip + silver_job.py for Glue (--extra-py-files)
+mise run silver:args <config.json> --mode full --partition-date 2026-01-02   # print the Glue job arguments
 
 mise run docker:smoke           # api image, invoked through the Lambda emulator (-p linux/amd64 for x86_64)
 mise run docker:smoke --db      # db image (x86_64 only): drivers, Instant Client, SQLite on both backends

@@ -9,17 +9,20 @@ Event:
     {"source_id": ..., "mode": "validate"}  preflight only: per-table report, nothing extracted or written
     {"source_id": ..., "mode": "plan", "plan": "snapshot", "page_size": N}
                                             no extract: pages [{table, offset, limit}] per table (the last
-                                            open-ended), plus a fresh snapshot_id and partition_date
+                                            open-ended), plus a fresh snapshot_id and the partition_date given
     {"source_id": ..., "mode": "full", "tables": [t], "page": {"offset": ..., "limit": ...},
      "snapshot_id": ..., "partition_date": "YYYY-MM-DD"}
                                             one page of a planned snapshot, ordered by the primary key
-                                            (or keyset order_by), under mode=full/<partition_date>; no manifest
+                                            (or keyset order_by), under the plan's partition_date; no manifest
     {"source_id": ..., "mode": "plan", "plan": "backfill", "windows": N | "window_size": S}
                                             no extract: the cursor's [MIN, MAX] as half-open windows
                                             [{table, window_start, window_end}], timestamps in UTC
     {"source_id": ..., "mode": "finalize", "table": t, "snapshot_id": ..., "load_ids": [...]}
                                             writes _manifests/<t>/<snapshot_id>.json (examples/db_snapshot.asl.json)
     "tables": [...]                         on any event: run only these tables
+    "partition_date": "YYYY-MM-DD"          on any event: the run date in the bronze path
+                                            (year=/month=/day=); default the UTC date at
+                                            invocation start; future dates fail
     {"config": {...}}                       inline config (tests, ad hoc)
 Unknown event keys fail with ConfigError. Paged and parallel runs use their own
 config with a pipeline_name of their own, never the incremental's.
@@ -28,6 +31,7 @@ Config lookup when `source_id` is given: `${CONFIG_URI}/${source_id}.json`, wher
 CONFIG_URI is any fsspec URL (`s3://config-bucket/sources`, `file:///opt/config`).
 
 Environment:
+    CONFIG_JSON         the whole config as JSON (wins over event config and CONFIG_URI; source_id optional)
     CONFIG_URI          where source configs live (required with source_id)
     SAFETY_MARGIN_S     seconds kept free before the Lambda timeout (default 120)
     LOG_LEVEL           default INFO
@@ -53,7 +57,7 @@ import os
 from bronze_common.handler import find_in_chain, lambda_budget, load_config
 
 from . import metrics
-from .config import RunRequest, SourceConfig
+from .config import ConfigError, RunRequest, SourceConfig
 from .errors import DbBronzeError
 from .pipeline import run_pipeline
 
@@ -67,7 +71,7 @@ if lib_dir := os.environ.get("ORACLE_CLIENT_LIB_DIR"):
     oracledb.init_oracle_client(lib_dir=lib_dir)
 
 def handler(event: dict, context) -> dict:
-    cfg = load_config(event, SourceConfig)
+    cfg = load_config(event, SourceConfig, ConfigError)
     req = RunRequest.from_event(event)
     budget = lambda_budget(context) if req.mode == "incremental" else None
     log.info(json.dumps({"event": "run start", "pipeline": cfg.pipeline_name, "mode": req.mode}))

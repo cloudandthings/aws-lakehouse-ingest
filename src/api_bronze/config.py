@@ -10,10 +10,10 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
-from bronze_common.config import strict_builder
+from bronze_common.config import partition_date, strict_builder, today_utc
 
 from .envelope import CURSOR_TYPES, parse_cursor
 from .split import path_keys
@@ -142,6 +142,16 @@ class SourceConfig:
             resources.append(_build(ResourceConfig, r, where, incremental=inc_cfg))
         return _build(cls, data, "config", client=client, resources=tuple(resources))
 
+    def resources_for(self, req: RunRequest) -> tuple[ResourceConfig, ...]:
+        """The resources one invocation runs: all of them, or the event's `tables` subset."""
+        if req.tables is None:
+            return self.resources
+        known = [r.name for r in self.resources]
+        unknown = [n for n in req.tables if n not in known]
+        if unknown:
+            raise ConfigError(f'event "tables": unknown resources {unknown}; this config has {known}')
+        return tuple(r for r in self.resources if r.name in req.tables)
+
     @classmethod
     def from_json(cls, text: str | bytes) -> SourceConfig:
         return cls.from_dict(json.loads(text))
@@ -152,14 +162,23 @@ class RunRequest:
     """What one invocation should do. Built from the Lambda event."""
 
     mode: str = "incremental"
+    tables: tuple[str, ...] | None = None  # a subset of the config's resource names; None runs them all
     window_start: datetime | None = None  # backfill only, inclusive
     window_end: datetime | None = None  # backfill only, exclusive
+    # the run date: the bronze path's year/month/day, every mode (event "partition_date"; default today, UTC)
+    partition_date: date = field(default_factory=today_utc)
 
     @classmethod
     def from_event(cls, event: dict) -> RunRequest:
         mode = event.get("mode", "incremental")
         if mode not in MODES:
             raise ConfigError(f"mode {mode!r} not in {MODES}")
+        day = partition_date(event.get("partition_date"), ConfigError)
+        tables = event.get("tables")
+        if tables is not None:
+            if not isinstance(tables, list) or not tables or not all(isinstance(n, str) for n in tables):
+                raise ConfigError(f'event "tables": expected a non-empty list of resource names, got {tables!r}')
+            tables = tuple(tables)
         if mode == "backfill":
             if not event.get("window_start") or not event.get("window_end"):
                 raise ConfigError("mode=backfill needs window_start and window_end")
@@ -167,7 +186,7 @@ class RunRequest:
             end = parse_utc(event["window_end"], "window_end")
             if end <= start:
                 raise ConfigError("window_end must be after window_start")
-            return cls(mode, start, end)
+            return cls(mode, tables, start, end, partition_date=day)
         if event.get("window_start") or event.get("window_end"):
             raise ConfigError(f"window_start/window_end are only valid with mode=backfill, not {mode}")
-        return cls(mode)
+        return cls(mode, tables, partition_date=day)

@@ -11,11 +11,11 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from bronze_common.config import strict_builder
+from bronze_common.config import partition_date, strict_builder, today_utc
 
 from . import dialects, secrets
 from .dialects import CONNECTORX_DIALECTS, ISOLATION_LEVELS, Dialect
@@ -26,10 +26,10 @@ MODES = ("incremental", "full", "backfill", "validate", "plan", "finalize")
 PLANS = ("snapshot", "backfill")
 # Every key a Lambda event may carry; any other key is a typo, so it fails instead of being ignored.
 EVENT_KEYS = frozenset({
-    "source_id", "config", "mode", "tables",  # every event
+    "source_id", "config", "mode", "tables", "partition_date",  # every event
     "window_start", "window_end",  # backfill
     "plan", "page_size", "windows", "window_size",  # plan
-    "page", "snapshot_id", "partition_date",  # a page of a planned snapshot (mode=full)
+    "page", "snapshot_id",  # a page of a planned snapshot (mode=full), with the plan's partition_date
     "table", "load_ids",  # finalize
 })
 BACKENDS = ("connectorx", "pyarrow")
@@ -548,19 +548,10 @@ class RunRequest:
     window_size: int | float | None = None  # ...or into windows this wide (seconds, or an integer delta)
     page: Page | None = None  # mode=full: one page of a planned snapshot
     snapshot_id: str | None = None  # page and finalize: the snapshot the loads belong to (from the plan)
-    partition_date: str | None = None  # page: the date in the bronze path (from the plan), YYYY-MM-DD
     table: str | None = None  # finalize: the table the snapshot is of
     load_ids: tuple[str, ...] = ()  # finalize: every page's load ids
-
-    @property
-    def partition_datetime(self) -> datetime | None:
-        """The date bronze paths carry instead of the load date: a timestamp backfill's window start (UTC)."""
-        if self.page is not None:
-            return datetime.combine(date.fromisoformat(self.partition_date), time(), UTC)
-        if self.mode != "backfill" or not isinstance(self.window_start, str):
-            return None
-        dt = parse_iso(self.window_start, "window_start")
-        return dt.astimezone(UTC) if dt.tzinfo else dt.replace(tzinfo=UTC)
+    # the run date: the bronze path's year/month/day, every mode (a page: the plan's); default today, UTC
+    partition_date: date = field(default_factory=today_utc)
 
     @classmethod
     def from_event(cls, event: dict) -> RunRequest:
@@ -570,6 +561,7 @@ class RunRequest:
         mode = event.get("mode", "incremental")
         if mode not in MODES:
             raise ConfigError(f"mode {mode!r} not in {MODES}")
+        day = partition_date(event.get("partition_date"), ConfigError)
         start, end = event.get("window_start"), event.get("window_end")
         if mode == "backfill":
             _check_window(start, end)
@@ -600,7 +592,7 @@ class RunRequest:
         _only_with(event, ("page_size",), mode == "plan" and plan == "snapshot", "plan=snapshot")
         _only_with(event, ("windows", "window_size"), mode == "plan" and plan == "backfill", "plan=backfill")
         page = _page(event, tables) if mode == "full" else None
-        _only_with(event, ("page", "partition_date"), mode == "full", "mode=full (a page of a planned snapshot)")
+        _only_with(event, ("page",), mode == "full", "mode=full (a page of a planned snapshot)")
         _only_with(event, ("snapshot_id",), mode in ("full", "finalize"), "mode=full (a page) or mode=finalize")
         _only_with(event, ("table", "load_ids"), mode == "finalize", "mode=finalize")
         table, load_ids = event.get("table"), event.get("load_ids")
@@ -625,9 +617,9 @@ class RunRequest:
             window_size=window_size,
             page=page,
             snapshot_id=event.get("snapshot_id"),
-            partition_date=event.get("partition_date"),
             table=table,
             load_ids=tuple(load_ids or ()),
+            partition_date=day,
         )
 
 
@@ -649,10 +641,13 @@ def check_snapshot_id(value: Any) -> None:
 
 
 def _page(event: dict, tables: tuple[str, ...] | None) -> Page | None:
-    """A page event: `page`, `snapshot_id` and `partition_date` together, for exactly one table."""
+    """A page event: `page`, `snapshot_id` and the plan's `partition_date` together, for exactly one table.
+
+    `partition_date` alone is any run's date, so only `page` or `snapshot_id` makes the event a page.
+    """
     keys = ("page", "snapshot_id", "partition_date")
     given = [k for k in keys if event.get(k) is not None]
-    if not given:
+    if not {"page", "snapshot_id"} & set(given):
         return None
     if len(given) < len(keys):
         missing = [k for k in keys if k not in given]
@@ -668,10 +663,6 @@ def _page(event: dict, tables: tuple[str, ...] | None) -> Page | None:
     if page.limit is not None and not _positive_int(page.limit):
         raise ConfigError(f"page.limit must be a positive integer, or null for the last page: {page.limit!r}")
     check_snapshot_id(event["snapshot_id"])
-    try:
-        date.fromisoformat(event["partition_date"])
-    except (TypeError, ValueError):
-        raise ConfigError(f'"partition_date" must be a date, YYYY-MM-DD: {event["partition_date"]!r}') from None
     return page
 
 

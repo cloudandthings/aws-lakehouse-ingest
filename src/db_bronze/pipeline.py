@@ -17,6 +17,9 @@ import dlt
 from dlt.common.schema import Schema
 from dlt.destinations import filesystem
 
+from bronze_common.config import partition_datetime
+from bronze_common.layout import LAYOUT
+
 from .config import ConfigError, RunRequest, SourceConfig, TableConfig
 from .manifest import finalize, new_snapshot_id, write_manifest
 from .plan import make_plan
@@ -26,14 +29,11 @@ from .source import RunStats, make_engine, make_resource
 
 log = logging.getLogger(__name__)
 
-LAYOUT = "{table_name}/mode={mode}/year={YYYY}/month={MM}/day={DD}/{load_id}.{file_id}.{ext}"
-
-
 def bronze_destination(cfg: SourceConfig, req: RunRequest):
     """Filesystem destination with the bronze layout.
 
-    The date in the path is the load date, except for timestamp backfills, where
-    it is the window start, so a backfill window is self-describing.
+    The date in the path is the run date (`partition_date`) in every mode,
+    backfills included; a page of a planned snapshot carries the plan's.
     `direct` naming lets `/` appear in table names, which dlt warns makes the
     layout ambiguous. Bronze table names are validated lowercase identifiers,
     so the warning is turned off.
@@ -42,7 +42,7 @@ def bronze_destination(cfg: SourceConfig, req: RunRequest):
         bucket_url=cfg.bucket_url,
         layout=LAYOUT,
         extra_placeholders={"mode": req.mode},
-        current_datetime=req.partition_datetime,  # None: the load date
+        current_datetime=partition_datetime(req.partition_date),
         warn_unsafe_layout_separators=False,
     )
 
@@ -195,6 +195,7 @@ def run_pipeline(
     return {
         "pipeline_name": cfg.pipeline_name,
         "mode": req.mode,
+        "partition_date": req.partition_date.isoformat(),
         "window_start": req.window_start,
         "window_end": req.window_end,
         "page": dataclasses.asdict(req.page) if req.page else None,

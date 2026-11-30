@@ -4,15 +4,15 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`api_bronze`: a dlt-based AWS Lambda that lands REST API records into an S3 bronze layer as Parquet, **one row per record, with the record's JSON text cut verbatim** from the response body (never parsed and re-serialised). A separate Spark/Glue job (`silver/silver_transform.py`) parses bronze into typed silver columns.
+`api_bronze`: a dlt-based AWS Lambda that lands REST API records into an S3 bronze layer as Parquet, **one row per record, with the record's JSON text cut verbatim** from the response body (never parsed and re-serialised). A separate Spark/Glue job (`src/silver_glue/`, entry `silver_glue.job.main(argv)`) parses bronze into typed Iceberg silver tables.
 
-Documentation: README.md is the only documentation in the repo root besides this CLAUDE.md (overview, status, quick start, and a pointer to `docs/README.md`, the documentation guide); keep it that way. Everything else lives under `docs/`: `bronze-contract.md` (shared layout and what silver relies on), `deployment.md`, `silver.md`, `testing.md`, `open-items.md`, `api/` (`configuration.md`, `runs.md`, `broken-responses.md`, `design.md`), `db/` (see below), `silver/design.md` and `orchestration/design.md` (config-driven silver on Glue, Airflow orchestration and the lake platform: designed, not built yet; read them before building either) and `background/` (the earlier feasibility study, background only). Operator docs state only what the code accepts; each package's `design.md` explains every design decision and the evidence behind it. Read `docs/api/design.md` before changing api_bronze behaviour. Put new docs in the topic file they belong to (or a new file under `docs/`, added to `docs/README.md`), not in README.
+Documentation: README.md is the only documentation in the repo root besides this CLAUDE.md (overview, status, quick start, and a pointer to `docs/README.md`, the documentation guide); keep it that way. Everything else lives under `docs/`: `bronze-contract.md` (shared layout and what silver relies on), `deployment.md`, `testing.md`, `open-items.md`, `api/` (`configuration.md`, `runs.md`, `broken-responses.md`, `design.md`), `db/` (see below), `silver/` (`configuration.md`, `scd2.md` and `maintenance.md` operator docs for `silver_glue`, `design.md`), `orchestration/` (`airflow.md`, the operator doc for the `airflow/` scaffolding and generated DAGs; `design.md`: Airflow orchestration and the lake platform, built in `airflow/` and `terraform/modules/` (`lake_platform`, `api_pipeline`, `db_pipeline`, `pipeline_dags`); read both design docs before changing silver or orchestration) and `background/` (the earlier feasibility study, background only). Operator docs state only what the code accepts; each package's `design.md` explains every design decision and the evidence behind it. Read `docs/api/design.md` before changing api_bronze behaviour. Put new docs in the topic file they belong to (or a new file under `docs/`, added to `docs/README.md`), not in README.
 
 `db_bronze` is the sibling package for relational sources: typed Parquet with source column names, same bronze layout. Its operator spec is `docs/db/configuration.md`, `modes.md`, `preflight.md`, `errors.md` and `types.md`; its design record is `docs/db/design.md` (decisions D1–D12, spikes S1–S9) and its engine research `docs/db/engines.md`. Read `docs/db/design.md` before changing db_bronze behaviour. `tests/test_db_docs.py` fails when a config key, event key, mode, errorType or metric is missing from the four operator docs `configuration.md`, `modes.md`, `preflight.md`, `errors.md` (errors from the `## Errors` section of `errors.md`, server minimums from `preflight.md`'s table), so update them in the same change and keep those headings.
 
 ## Commands
 
-Tooling (Python 3.12, uv, Temurin 21 for Spark, Terraform and tflint for `tf:*`) is pinned in `mise.toml`. Tasks are bash scripts in `.mise/tasks/`; the path is the task name (`.mise/tasks/docker/build` → `docker:build`, `test/_default` → `test`). Add new tasks there as executable bash files with `#MISE description=...` headers (and `#USAGE` for flags). Don't add inline `[tasks]` to `mise.toml`.
+Tooling (Python 3.13, uv, Temurin 21 for Spark, Terraform and tflint for `tf:*`) is pinned in `mise.toml`. Tasks are bash scripts in `.mise/tasks/`; the path is the task name (`.mise/tasks/docker/build` → `docker:build`, `test/_default` → `test`). Add new tasks there as executable bash files with `#MISE description=...` headers (and `#USAGE` for flags). Don't add inline `[tasks]` to `mise.toml`.
 
 ```sh
 mise install                               # tools
@@ -23,7 +23,9 @@ mise run test:unit                         # no Spark/Java
 mise run test:spark                        # installs silver group, runs Spark tests
 mise run test tests/test_modes.py::test_name   # extra args go to pytest (also test:unit / test:spark)
 mise run check                             # lint + test
-mise run config:validate examples/*.json   # config files against schemas/ (api or db by client/connection key)
+mise run config:validate examples/*.json   # config files against schemas/ (api, db or silver by client/connection/kind key)
+mise run silver:package                    # build/silver/silver_glue.zip (silver_glue + bronze_common), silver_job.py, maintenance_job.py
+mise run silver:args cfg.json --mode full --partition-date 2026-01-02   # print Glue job arguments
 mise run docker:lock                       # regenerate docker/requirements-api.lock from uv.lock (--db: requirements-db.lock)
 mise run docker:build                      # lock + image (-t tag, -p linux/arm64|linux/amd64; --db: db_bronze image, amd64 only)
 mise run docker:smoke                      # build + invoke via Lambda Runtime Interface Emulator (--db: db_bronze image)
@@ -33,15 +35,17 @@ mise run test:integration --inside         # pytest inside the image on the comp
 mise run test:integration --engines mssql  # limit engines; --keep leaves them up; --no-build reuses the image; -t tag
 mise run bench                             # split benchmark
 mise run tf                                # Terraform: tf:fmt (--fix), tf:validate, tf:test (mocked AWS), tf:lint; needs network, not in `check`
+mise run tf:configs                        # validate every example's rendered bronze/silver configs and load its DAG YAML into a DagBag (airflow group, network)
+mise run test:airflow                      # airflow/ scaffolding tests (installs the airflow group: Airflow 3, dag-factory)
 ```
 
-`terraform/` holds deployment modules and examples (see terraform/README.md). Its db snapshot state machine template must stay identical to `examples/db_snapshot.asl.json` (`tests/test_terraform_examples.py`); change both together.
+`terraform/` holds deployment modules and examples (see terraform/README.md). Its db snapshot and windowed-backfill state machine templates must stay identical to `examples/db_snapshot.asl.json` and `examples/db_backfill.asl.json` (`tests/test_terraform_examples.py`); change both together.
 
-`schemas/api_bronze.config.schema.json` and `schemas/db_bronze.config.schema.json` mirror the two `config.py` files (config.py is authoritative; the Lambda never reads them). `tests/test_config_schema.py` checks fields, enums and that schema and config.py agree on a corpus of configs plus a dialect/backend matrix, so change a schema in the same change as its `config.py`. Rules JSON Schema can't express are marked `PYTHON_ONLY` there.
+`schemas/api_bronze.config.schema.json`, `schemas/db_bronze.config.schema.json` and `schemas/silver.config.schema.json` mirror the three `config.py` files (config.py is authoritative; the Lambda never reads them). `tests/test_config_schema.py` checks fields, enums and that schema and config.py agree on a corpus of configs plus a dialect/backend matrix, so change a schema in the same change as its `config.py`. Rules JSON Schema can't express are marked `PYTHON_ONLY` there.
 
 `docker/requirements-api.lock` and `docker/requirements-db.lock` must be regenerated whenever dependencies change; the image installs with `--require-hashes` (`docker:build` does it automatically).
 
-Tests need no network or AWS: `tests/conftest.py` runs an in-process fake REST API (`EventsAPI`, routable bytes overrides, 500s, auth checks) and uses a local directory as the bucket (`file://`). `tests/test_silver.py` imports `silver_transform` by inserting `silver/` on `sys.path`.
+Tests need no network or AWS: `tests/conftest.py` runs an in-process fake REST API (`EventsAPI`, routable bytes overrides, 500s, auth checks) and uses a local directory as the bucket (`file://`). Silver tests (`tests/test_silver_glue.py`) run `silver_glue.job.main` against a local Iceberg Hadoop catalog through the session-scoped `spark` fixture in `tests/conftest.py`; it skips without pyspark or without the Iceberg runtime jar, which `mise run test:spark` downloads once into `.cache/jars/` (network needed the first time).
 
 db_bronze unit tests (`tests/test_db_*.py`) run end to end on SQLite (a file in `tmp_path`) on both backends. `tests/integration/` needs Docker; SQL Server needs Rosetta on arm64, Db2 and its tests are x86_64 only (see docs/testing.md).
 
@@ -52,13 +56,13 @@ Request flow: `handler.handler` → `config.SourceConfig` / `RunRequest` → `pi
 - **`split.py`** — the core trick. Uses `json.JSONDecoder.raw_decode` to find record boundaries and slices the original text, so payload bytes are identical to what the vendor sent. Rejects duplicate records keys (json.loads would take the last, a naive scanner the first).
 - **`envelope.py`** — drives `RESTClient.paginate` and turns each page into an Arrow table matching `RECORD_SCHEMA`. Yielding Arrow tables bypasses dlt's normaliser (no flattening/renaming/coercion). Implements the broken-response policy: unusable 2xx page → raw body written to `_quarantine/` via fsspec and `BrokenPageError` (whole run fails, nothing lands, cursor holds); bad individual record → row lands with `error` set and null cursor; invalid UTF-8 → single `payload_raw` row.
 - **`source.py`** — builds dlt resources. Run mode (`incremental` / `full` / `backfill`) maps to `initial_value`/`end_value` on `dlt.sources.incremental` over the `updated_at_utc` column. Endpoints without `incremental` are snapshot resources (mode=full only).
-- **`pipeline.py`** — portable core (handler is a thin wrapper so the same code could run on ECS). Calls `pipe.drop()` every invocation so state is always restored from the destination (warm container == cold start). Bronze path layout set via filesystem `layout` + `extra_placeholders={"mode": ...}`; backfills date the path by window start. Split loading (`add_limit(max_time=...)`) applies only in incremental mode when every resource is `sorted_ascending`.
-- **`handler.py`** — loads config from `${CONFIG_URI}/${source_id}.json` or inline `config`, computes time budget from Lambda remaining time minus `SAFETY_MARGIN_S`, and unwraps `BrokenPageError` from dlt's `PipelineStepFailed` so it becomes the Lambda `errorType`.
+- **`pipeline.py`** — portable core (handler is a thin wrapper so the same code could run on ECS). Calls `pipe.drop()` every invocation so state is always restored from the destination (warm container == cold start). Bronze path layout (`<name>/year=/month=/day=/mode=`) set via filesystem `layout` + `extra_placeholders={"mode": ...}`; the date comes from the event's `partition_date` (default: UTC today) through dlt's `current_datetime`, on every mode including backfills. Split loading (`add_limit(max_time=...)`) applies only in incremental mode when every resource is `sorted_ascending`.
+- **`handler.py`** — loads config from env `CONFIG_JSON` (what Terraform sets), else inline `config`, else `${CONFIG_URI}/${source_id}.json`, computes time budget from Lambda remaining time minus `SAFETY_MARGIN_S`, and unwraps `BrokenPageError` from dlt's `PipelineStepFailed` so it becomes the Lambda `errorType`.
 - **`config.py`** — strict dataclasses; unknown keys are rejected. **`secrets.py`** resolves `{"env": ...}` / `{"secret_id": ...}` references in `client.auth` and `client.headers` (Secrets Manager values cached per container).
 
 ## bronze_common
 
-`src/bronze_common/` holds what api_bronze and db_bronze share and that touches **no dlt internals** (docs/db/design.md D1): `config.strict_builder` (unknown-key-rejecting dataclass builder, raising the package's own `ConfigError`), `secrets` (`REF_KEYS`, `lookup`, the Secrets Manager cache, `clear_cache`), and `handler` (`load_config`, `lambda_budget` with `SAFETY_MARGIN_S`/`MIN_BUDGET_S`, `find_in_chain`). Both packages' `handler`/`config`/`secrets` are thin over it, and both Dockerfiles copy it into the image. Keep dlt-facing code out of it: a dlt behaviour one package relies on must never bind the other.
+`src/bronze_common/` holds what api_bronze and db_bronze share and that touches **no dlt internals** (docs/db/design.md D1): `config.strict_builder` (unknown-key-rejecting dataclass builder, raising the package's own `ConfigError`), `config.partition_date`, `layout` (`LAYOUT`, the bronze path template both Lambdas give dlt, and `partition_folder`, which silver_glue reads), `secrets` (`REF_KEYS`, `lookup`, the Secrets Manager cache, `clear_cache`), and `handler` (`load_config`, `lambda_budget` with `SAFETY_MARGIN_S`/`MIN_BUDGET_S`, `find_in_chain`). Both packages' `handler`/`config`/`secrets` are thin over it, and both Dockerfiles copy it into the image. Keep dlt-facing code out of it: a dlt behaviour one package relies on must never bind the other.
 
 ## Invariants and dlt gotchas (don't break these)
 
@@ -97,7 +101,7 @@ Request flow: `handler.handler` → `config.SourceConfig` / `RunRequest` → `pi
 
 ## Status
 
-Unit/integration tested locally and image smoke-tested via the emulator. Not yet validated: real S3, real Lambda, Glue 6.0. db_bronze additionally passed its integration suite on Postgres, MySQL, SQL Server, Oracle and Db2, with the unverified items listed in docs/open-items.md. `silver_transform.merge_into_iceberg` and `main` are untested sketches. See docs/open-items.md.
+Unit/integration tested locally and image smoke-tested via the emulator. Not yet validated: real S3, real Lambda, Glue 6.0. db_bronze additionally passed its integration suite on Postgres, MySQL, SQL Server, Oracle and Db2, with the unverified items listed in docs/open-items.md. `silver_glue` is tested only against a local Iceberg catalog, never on Glue. See docs/open-items.md.
 
 ## Agent skills
 

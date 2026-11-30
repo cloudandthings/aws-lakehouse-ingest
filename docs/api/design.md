@@ -3,7 +3,7 @@
 This records why `api_bronze` works the way it does: the requirement, what dlt
 does by default, the options that were compared, the chosen design, and the
 evidence behind each choice. Everything marked *verified* was checked by
-running code against dlt 1.32.0, pyarrow 26.0.1, Python 3.12 (November 2026).
+running code against dlt 1.32.0, pyarrow 26.0.1, Python 3.13 (November 2026).
 Most of it is covered by this package's own tests; the rest was measured in a
 separate evaluation workspace, and the numbers are reproduced here.
 
@@ -17,7 +17,7 @@ What the package accepts and does is specified in [configuration.md](configurati
 - Land a **bronze** layer in S3, which a separate **Glue/Spark** job promotes to
   **Iceberg** silver.
 - Bronze is addressed by **path**, not by a catalog:
-  `<table>/mode=<full|incremental|backfill>/year=/month=/day=`.
+  `<table>/year=/month=/day=/mode=<full|incremental|backfill>` (orchestration O3).
 - Bronze must keep what the vendor sent. The original worry was that dlt
   flattens and rewrites nested payloads, which makes bronze useless for audit
   and for reprocessing when parsing rules change.
@@ -174,17 +174,21 @@ filters each record. The same scenario kept exactly the in-window records
 
 ### 5.7 Modes, layout and append-only (verified)
 
-- Layout: `{table_name}/mode={mode}/year={YYYY}/month={MM}/day={DD}/{load_id}.{file_id}.{ext}`.
-  dlt allows only `{schema_name}` before `{table_name}`, so `mode` cannot be
-  placed above the table.
+- Layout: `{table_name}/year={YYYY}/month={MM}/day={DD}/mode={mode}/{load_id}.{file_id}.{ext}`
+  ([orchestration O3](../orchestration/design.md#o3-bronze-layout-yearmonthdaymode); it
+  was `mode=` above the date until then). dlt allows only `{schema_name}` before
+  `{table_name}`, so `mode` cannot be placed above the table.
 - **`replace` deletes sibling partitions.** A `replace` load with `mode=full`
   deleted the whole `mode=incremental` partition, because dlt truncates
   everything under the table prefix. Every mode therefore appends, and
   `replace` cannot be configured.
 - `full` and `backfill` use `end_value`. That makes dlt's incremental
   stateless: the cursor is neither read nor advanced, and windows are
-  half-open `[start, end)`. Backfills date their partition by the window start
-  (`current_datetime`), so a window is self-describing.
+  half-open `[start, end)`. Every mode, backfills included, dates its path by the
+  run's `partition_date` (`current_datetime`;
+  [orchestration O4](../orchestration/design.md#o4-the-run-date-partition_date-on-every-mode)),
+  so a silver run reads exactly the run's folder. Backfills were dated by the window
+  start until then.
 - dlt's own tables (`_dlt_loads`, `_dlt_pipeline_state`, `_dlt_version`) ignore
   the layout and sit flat under the dataset. That keeps state restore a single
   listing.
@@ -303,5 +307,5 @@ parses, but skipping normalisation more than pays for it.
 | `test_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. NaN / Infinity. Invalid UTF-8. Quiet run. A broken resource blocks its siblings |
 | `test_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + window-dated, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref |
 | `test_handler_and_config.py` | Config from `CONFIG_URI`, inline backfill, `BrokenPageError` surfaced as itself, unsafe `source_id`s, strict config and event validation |
-| `test_silver.py` | Completeness filter (incomplete load excluded), typed fields, offset-aware timestamps, rescued cast failures, unknown keys, Spark's NaN rejection → quarantine, bronze errors → quarantine, latest-per-id, missing prefix |
+| `test_silver_glue.py` | Bronze from the handler through `silver_glue.job.main` into Iceberg: completeness filter (incomplete load excluded), typed columns, offset-aware timestamps, rescued cast failures, unknown keys, Spark's NaN rejection and bronze errors kept out of silver, scd1 newer cursor wins, append, idempotent re-runs, missing partition |
 | `scripts/smoke_image.py` | The built Lambda image via the emulator: incremental, quiet rerun with state from bronze, broken page → `BrokenPageError` + quarantine |

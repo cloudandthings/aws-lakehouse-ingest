@@ -1,6 +1,7 @@
 # Schedules, and the split-loading loop. An incremental run that stops at its time budget
 # returns is_empty=false; the state machine re-invokes until a run lands nothing
-# (docs/api/runs.md, docs/db/modes.md "Time budget and re-invocation").
+# (docs/api/runs.md, docs/db/modes.md "Time budget and re-invocation"). The loop fixes the
+# run date once, so a drain that crosses midnight lands in one year/month/day folder.
 
 locals {
   # Transient Lambda service errors only. A handler error (BrokenPageError, ConfigError,
@@ -24,12 +25,19 @@ locals {
   ]
 
   loop_definition = {
-    Comment = "Split loading for ${var.function_name}: invoke while is_empty is false. Input: {\"event\": <incremental Lambda event>}."
-    StartAt = "Init"
+    Comment = "Split loading for ${var.function_name}: invoke while is_empty is false. Input: {\"event\": <incremental Lambda event>}. Every invocation gets the same partition_date: the event's own, else the UTC date the execution started."
+    StartAt = "RunDate"
     States = {
-      Init = {
+      RunDate = {
         Type       = "Pass"
-        Parameters = { "event.$" = "$.event", iteration = 1 }
+        Parameters = { "partition_date.$" = "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)" }
+        ResultPath = "$.default"
+        Next       = "Init"
+      }
+      Init = {
+        # The event's own partition_date wins (the second object of JsonMerge overrides the first).
+        Type       = "Pass"
+        Parameters = { "event.$" = "States.JsonMerge($.default, $.event, false)", iteration = 1 }
         Next       = "Run"
       }
       Run = {
@@ -71,7 +79,7 @@ locals {
   }
 }
 
-# --- Split-loading state machine ----------------------------------------------------
+# --- State machine role and the split-loading state machine ------------------------
 
 data "aws_iam_policy_document" "states_assume" {
   statement {
@@ -83,10 +91,10 @@ data "aws_iam_policy_document" "states_assume" {
   }
 }
 
-resource "aws_iam_role" "loop" {
-  count = local.loop_enabled ? 1 : 0
+resource "aws_iam_role" "states" {
+  count = local.create_states_role ? 1 : 0
 
-  name               = "${var.function_name}-loop"
+  name               = "${var.function_name}-states"
   assume_role_policy = data.aws_iam_policy_document.states_assume.json
   tags               = var.tags
 }
@@ -98,11 +106,11 @@ data "aws_iam_policy_document" "invoke_function" {
   }
 }
 
-resource "aws_iam_role_policy" "loop" {
-  count = local.loop_enabled ? 1 : 0
+resource "aws_iam_role_policy" "states" {
+  count = local.create_states_role ? 1 : 0
 
   name   = "invoke-function"
-  role   = aws_iam_role.loop[0].id
+  role   = aws_iam_role.states[0].id
   policy = data.aws_iam_policy_document.invoke_function.json
 }
 
@@ -110,12 +118,12 @@ resource "aws_sfn_state_machine" "loop" {
   count = local.loop_enabled ? 1 : 0
 
   name       = "${var.function_name}-loop"
-  role_arn   = aws_iam_role.loop[0].arn
+  role_arn   = local.state_machine_role_arn
   definition = jsonencode(local.loop_definition)
   tags       = var.tags
 }
 
-# --- Schedules ----------------------------------------------------------------------
+# --- Schedules (orchestrator = aws only) ----------------------------------------------
 
 data "aws_iam_policy_document" "scheduler_assume" {
   statement {
@@ -133,7 +141,7 @@ data "aws_iam_policy_document" "scheduler_assume" {
 }
 
 resource "aws_iam_role" "scheduler" {
-  count = length(var.schedules) > 0 ? 1 : 0
+  count = length(local.scheduled) > 0 ? 1 : 0
 
   name               = "${var.function_name}-scheduler"
   assume_role_policy = data.aws_iam_policy_document.scheduler_assume.json
@@ -153,7 +161,7 @@ data "aws_iam_policy_document" "scheduler" {
 }
 
 resource "aws_iam_role_policy" "scheduler" {
-  count = length(var.schedules) > 0 ? 1 : 0
+  count = length(local.scheduled) > 0 ? 1 : 0
 
   name   = "start-runs"
   role   = aws_iam_role.scheduler[0].id
@@ -161,7 +169,7 @@ resource "aws_iam_role_policy" "scheduler" {
 }
 
 resource "aws_scheduler_schedule" "this" {
-  for_each = var.schedules
+  for_each = local.scheduled
 
   name                         = "${var.function_name}-${each.key}"
   schedule_expression          = each.value.expression

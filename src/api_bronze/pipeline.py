@@ -16,27 +16,25 @@ from typing import Any
 import dlt
 from dlt.destinations import filesystem
 
+from bronze_common.config import partition_datetime
+from bronze_common.layout import LAYOUT
+
 from .config import ConfigError, RunRequest, SourceConfig
 from .source import make_resource
 
 log = logging.getLogger(__name__)
 
-LAYOUT = "{table_name}/mode={mode}/year={YYYY}/month={MM}/day={DD}/{load_id}.{file_id}.{ext}"
-
-
 def bronze_destination(cfg: SourceConfig, req: RunRequest):
     """Filesystem destination with the bronze layout.
 
-    The date in the path is the load date, except for backfills, where it is the
-    window start so a backfill window is self-describing and re-runnable.
-    `{table_name}` must come first: dlt rejects anything but `{schema_name}`
-    before it.
+    The date in the path is the run date (`partition_date`) in every mode,
+    backfills included, so a run that crosses midnight lands in one folder.
     """
     return filesystem(
         bucket_url=cfg.bucket_url,
         layout=LAYOUT,
         extra_placeholders={"mode": req.mode},
-        current_datetime=req.window_start if req.mode == "backfill" else None,
+        current_datetime=partition_datetime(req.partition_date),
     )
 
 
@@ -50,8 +48,9 @@ def run_pipeline(
     only when every resource is `sorted_ascending`. Callers loop while the
     result's `is_empty` is false.
     """
+    selected = cfg.resources_for(req)
     if req.mode in ("incremental", "backfill"):
-        missing = [r.name for r in cfg.resources if r.incremental is None]
+        missing = [r.name for r in selected if r.incremental is None]
         if missing:
             raise ConfigError(
                 f"mode={req.mode} needs `incremental` on every resource; missing on {missing}. "
@@ -68,12 +67,12 @@ def run_pipeline(
         pipelines_dir=pipelines_dir,
     )
     pipe = pipe.drop()  # every invocation is a cold start: state comes from bronze
-    resources = [make_resource(cfg, rc, req, run_started) for rc in cfg.resources]
+    resources = [make_resource(cfg, rc, req, run_started) for rc in selected]
 
     limits = [x for x in (max_time_s, cfg.max_time_s) if x is not None]
     limited = False
     if limits and req.mode == "incremental":
-        if all(rc.incremental.sorted_ascending for rc in cfg.resources):
+        if all(rc.incremental.sorted_ascending for rc in selected):
             resources = [r.add_limit(max_time=min(limits)) for r in resources]
             limited = True
         elif cfg.max_time_s is not None:
@@ -88,6 +87,7 @@ def run_pipeline(
     return {
         "pipeline_name": cfg.pipeline_name,
         "mode": req.mode,
+        "partition_date": req.partition_date.isoformat(),
         "window_start": req.window_start.isoformat() if req.window_start else None,
         "window_end": req.window_end.isoformat() if req.window_end else None,
         "load_ids": list(info.loads_ids),

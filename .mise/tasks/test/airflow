@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Run the Airflow scaffolding tests (installs the airflow group: Airflow 3, dag-factory, amazon provider). Extra args go to pytest"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+
+uv sync --group airflow
+uv run pytest -m airflow tests/test_airflow.py "$@"

@@ -43,8 +43,8 @@ def test_layout_codec_and_row_metadata(bucket, api, pipelines_dir):
     [f] = data_files(bucket)
     today = datetime.now(UTC)
     assert f.parent.relative_to(bucket).as_posix() == (
-        f"vendor/events_raw/mode=incremental/year={today:%Y}/month={today:%m}/day={today:%d}"
-    )
+        f"vendor/events_raw/year={today:%Y}/month={today:%m}/day={today:%d}/mode=incremental"
+    )  # no partition_date: today (UTC)
     assert pq.ParquetFile(f).metadata.row_group(0).column(0).compression == "ZSTD"
     [row] = pq.read_table(f).to_pylist()
     assert row["endpoint"] == "events" and row["status"] == 200 and row["page_seq"] == 1
@@ -54,7 +54,7 @@ def test_layout_codec_and_row_metadata(bucket, api, pipelines_dir):
     assert any(f.name.startswith(load) for load in [p.name.split("__")[1].split(".jsonl")[0] for p in loads])
 
 
-def test_backfill_is_stateless_bounded_and_partitioned_by_window(bucket, api, pipelines_dir):
+def test_backfill_is_stateless_bounded_and_dated_by_the_run_date(bucket, api, pipelines_dir):
     cfg = cfg_for(bucket, api)
     api.upsert(
         event(1, "2025-02-28T23:00:00Z"),
@@ -72,7 +72,8 @@ def test_backfill_is_stateless_bounded_and_partitioned_by_window(bucket, api, pi
     }
     # API since is exclusive, so EV-002 at exactly window_start is the API's call, not ours
     assert ids(bucket, "backfill") == ["EV-003"]
-    assert all("mode=backfill/year=2025/month=03/day=01" in str(f) for f in data_files(bucket))
+    today = datetime.now(UTC)  # the run date, not the window start
+    assert all(f"year={today:%Y}/month={today:%m}/day={today:%d}/mode=backfill/" in str(f) for f in data_files(bucket))
     assert cursor_state(bucket, pipelines_dir) is None  # backfill never writes the cursor
 
 
@@ -208,3 +209,35 @@ def test_auth_header_from_secret_ref(bucket, api, pipelines_dir, monkeypatch):
     run_pipeline(SourceConfig.from_dict(cfg), RunRequest(), pipelines_dir=pipelines_dir)
     assert ids(bucket) == ["EV-001"]
     assert "s3cr3t" not in json.dumps(cfg)  # the config document itself holds only the reference
+
+
+def two_resource_cfg(bucket, api) -> SourceConfig:
+    data = make_config(bucket, api.base_url)
+    second = json.loads(json.dumps(data["resources"][0]))
+    second["name"] = "events_b"
+    data["resources"].append(second)
+    return SourceConfig.from_dict(data)
+
+
+def test_tables_runs_only_the_named_resources_and_leaves_other_cursors(bucket, api, pipelines_dir):
+    cfg = two_resource_cfg(bucket, api)
+    api.upsert(event(1, "2026-11-20T10:00:00Z"))
+    req = RunRequest.from_event({"tables": ["events_b"]})
+    result = run_pipeline(cfg, req, pipelines_dir=pipelines_dir)
+    assert result["rows"] == {"events_b": 1}
+    assert cursor_state(bucket, pipelines_dir, table="events_b") == datetime(2026, 11, 20, 10, tzinfo=UTC)
+    assert cursor_state(bucket, pipelines_dir, table="events_raw") is None
+    assert bronze_rows(bucket, "events_raw") == []
+
+
+@pytest.mark.parametrize("tables", [[], "events_b", [1], ["events_b", 3]])
+def test_tables_must_be_a_non_empty_list_of_names(tables):
+    with pytest.raises(ConfigError, match="tables"):
+        RunRequest.from_event({"tables": tables})
+
+
+def test_unknown_table_name_is_a_config_error(bucket, api, pipelines_dir):
+    cfg = two_resource_cfg(bucket, api)
+    with pytest.raises(ConfigError, match="nope"):
+        run_pipeline(cfg, RunRequest.from_event({"tables": ["nope"]}), pipelines_dir=pipelines_dir)
+    assert bronze_rows(bucket, "events_raw") == []

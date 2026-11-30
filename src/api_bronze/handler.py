@@ -8,10 +8,14 @@ Event:
      "window_start": "2025-03-01T00:00:00Z", "window_end": "2025-04-01T00:00:00Z"}
     {"config": {...}, "mode": ...}                                     inline config (tests, ad hoc)
 
+Every event may carry "partition_date": "YYYY-MM-DD", the run date in the bronze path
+(year=/month=/day=); absent, the UTC date when the invocation starts. Future dates fail.
+
 Config lookup when `source_id` is given: `${CONFIG_URI}/${source_id}.json`, where
 CONFIG_URI is any fsspec URL (`s3://config-bucket/sources`, `file:///opt/config`).
 
 Environment:
+    CONFIG_JSON         the whole config as JSON (wins over event config and CONFIG_URI; source_id optional)
     CONFIG_URI          where source configs live (required with source_id)
     SAFETY_MARGIN_S     seconds kept free before the Lambda timeout (default 120)
     LOG_LEVEL           default INFO
@@ -31,7 +35,7 @@ import os
 from bronze_common.handler import find_in_chain, lambda_budget, load_config
 
 # module scope: imported during the init phase, not on every invocation
-from .config import RunRequest, SourceConfig
+from .config import ConfigError, RunRequest, SourceConfig
 from .envelope import BrokenPageError
 from .pipeline import run_pipeline
 
@@ -39,7 +43,7 @@ logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), force=True)
 log = logging.getLogger("api_bronze")
 
 def handler(event: dict, context) -> dict:
-    cfg = load_config(event, SourceConfig)
+    cfg = load_config(event, SourceConfig, ConfigError)
     req = RunRequest.from_event(event)
     budget = lambda_budget(context) if req.mode == "incremental" else None
     log.info(
@@ -48,6 +52,7 @@ def handler(event: dict, context) -> dict:
             {
                 "pipeline": cfg.pipeline_name,
                 "mode": req.mode,
+                "partition_date": req.partition_date.isoformat(),
                 "window_start": event.get("window_start"),
                 "window_end": event.get("window_end"),
             }

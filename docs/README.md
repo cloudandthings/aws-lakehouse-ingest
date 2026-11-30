@@ -9,11 +9,12 @@ There are three kinds of document:
 
 - **Operator docs** say what the code accepts and does: config keys, events, modes,
   errors. A key that is not documented here is rejected by the code. `tests/test_db_docs.py`
-  fails if the db operator docs miss a key, mode, error or metric.
+  fails if the db operator docs miss a key, mode, error or metric; `tests/test_silver_docs.py`
+  does the same for silver config keys.
 - **Design docs** (`api/design.md`, `db/design.md`, `db/engines.md`) explain why it is
   built this way, what else was considered, and the evidence. Read them before changing
-  behaviour. `silver/design.md` and `orchestration/design.md` are designs **not built
-  yet**: config-driven silver on Glue, Airflow orchestration and the lake platform.
+  behaviour. `silver/design.md` explains the built `silver_glue`; `orchestration/design.md` explains the built
+  Airflow orchestration, Step Functions and lake platform.
 - **Background** (`background/`) is the earlier feasibility study. It is kept for
   history and is not maintained.
 
@@ -22,9 +23,8 @@ docs/
   README.md               this guide
   bronze-contract.md      what bronze looks like; what silver can rely on (both packages)
   deployment.md           running on Lambda (both packages)
-  silver.md               the Spark / Glue silver transform (reference, until silver/ is built)
-  silver/                 config-driven silver on Glue (design, not built yet)
-  orchestration/          Airflow, run dates, Step Functions, lake platform (design, not built yet)
+  silver/                 config-driven silver on Glue: configuration.md, scd2.md, maintenance.md, design.md
+  orchestration/          Airflow (airflow.md: scaffolding, params, re-runs), run dates, Step Functions, lake platform (design.md)
   testing.md              tests, config schemas, the db integration harness
   open-items.md           what has not been validated yet
   api/                    REST API sources (api_bronze)
@@ -42,10 +42,12 @@ docs/
 | Load a big table or a historical period | [db/modes.md](db/modes.md) (keyset, paged snapshots, backfills), [deployment.md](deployment.md#orchestration) |
 | Deal with a failed run or an alarm | API: [api/broken-responses.md](api/broken-responses.md). Database: [db/errors.md](db/errors.md). Both: [deployment.md](deployment.md#alarms) |
 | Re-run a period or reset a cursor | [deployment.md](deployment.md#operations) |
-| Write or run a silver job | [bronze-contract.md](bronze-contract.md), then [silver.md](silver.md) |
+| Write or run a silver job | [bronze-contract.md](bronze-contract.md), then [silver/configuration.md](silver/configuration.md) and [silver/scd2.md](silver/scd2.md) |
 | Know what type a database column lands as | [db/types.md](db/types.md) |
 | Size a function's memory or timeout | [deployment.md](deployment.md#function-settings), [deployment.md](deployment.md#memory-sizing) |
+| Onboard a source end to end (bronze, silver, DAGs) | `api_pipeline` / `db_pipeline` in [../terraform/README.md](../terraform/README.md#pipelines-api_pipeline-and-db_pipeline), render with `mise run tf:configs`, then [orchestration/airflow.md](orchestration/airflow.md) |
 | Deploy with Terraform | [../terraform/README.md](../terraform/README.md), with [deployment.md](deployment.md) |
+| Deploy the Airflow scaffolding, re-run a date | [orchestration/airflow.md](orchestration/airflow.md) |
 | Run or add tests | [testing.md](testing.md) |
 | Change api_bronze behaviour | [api/design.md](api/design.md) first |
 | Change db_bronze behaviour | [db/design.md](db/design.md) and [db/engines.md](db/engines.md) first |
@@ -59,15 +61,18 @@ docs/
 | Document | Contents |
 |---|---|
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
-| [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, day-to-day operations |
-| [silver.md](silver.md) | The reference Spark transform for API bronze; what a database silver job must follow |
+| [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lake platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |
+| [silver/configuration.md](silver/configuration.md) | The silver Glue job `silver_glue`: job arguments, every config key, expressions, quarantine, schema evolution |
+| [silver/scd2.md](silver/scd2.md) | What a run writes: write modes, `scd2` columns and history, deletes and tombstones |
 | [testing.md](testing.md) | Test commands, config JSON Schemas, what the tests cover, the docker-compose integration harness |
 | [open-items.md](open-items.md) | Not yet validated: real S3 and Lambda, Glue, memory on real data, older database versions |
 
-**Silver and orchestration (designed, not built yet)**
+**Silver and orchestration**
 
 | Document | Contents |
 |---|---|
+| [orchestration/airflow.md](orchestration/airflow.md) | Deploying `airflow/` (loader, `defaults.yml`, `ingest_needed`), DAG params, re-runs, pools, Assets, `mise run tf:configs` |
+| [silver/maintenance.md](silver/maintenance.md) | The `iceberg_maintenance` Glue job: arguments, per-table steps, retention overrides |
 | [silver/design.md](silver/design.md) | Shared config-driven Glue job and custom jobs, config keys, SCD2 (`_valid_from`/`_valid_to`, tombstones, late arrivals), Iceberg layout, quarantine, maintenance job, spike SP1 |
 | [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, `CONFIG_JSON`, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lake_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
 

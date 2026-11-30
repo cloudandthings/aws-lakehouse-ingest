@@ -61,7 +61,14 @@ def partitions(bucket: Path, table: str = "transactions") -> set[str]:
 
 def today_partition(mode: str) -> str:
     today = datetime.now(UTC)
-    return f"mode={mode}/year={today:%Y}/month={today:%m}/day={today:%d}"
+    return f"year={today:%Y}/month={today:%m}/day={today:%d}/mode={mode}"
+
+
+def test_a_run_lands_under_the_given_partition_date(db, bucket, invoke):
+    db.insert((1, "2026-11-20 08:00:00", "JHB", 100))
+    result = invoke(partition_date="2026-03-07")
+    assert result["partition_date"] == "2026-03-07"
+    assert partitions(bucket) == {"year=2026/month=03/day=07/mode=incremental"}
 
 
 def test_full_lands_from_initial_value_to_run_start_under_mode_full(db, bucket, invoke):
@@ -134,17 +141,18 @@ def test_unknown_table_in_subset_fails_with_config_error(branches, bucket, invok
     assert files(bucket) == [] and files(bucket, "branches") == []
 
 
-def test_backfill_timestamp_window_lands_the_window_dated_by_window_start(db, bucket, invoke):
+def test_backfill_timestamp_window_lands_the_window_dated_by_the_run_date(db, bucket, invoke):
     db.insert(
         (1, "2026-02-28 23:59:59", "JHB", 100),
         (2, "2026-03-01 00:00:01", "CPT", 200),
         (3, "2026-03-31 23:59:59", "DBN", 300),
         (4, "2026-04-01 00:00:01", "PTA", 400),
     )
-    result = invoke(mode="backfill", window_start="2026-03-01T00:00:00Z", window_end="2026-04-01T00:00:00Z")
+    window = {"window_start": "2026-03-01T00:00:00Z", "window_end": "2026-04-01T00:00:00Z"}
+    result = invoke(mode="backfill", **window, partition_date="2026-05-10")
     assert result["mode"] == "backfill"
     assert ids(landed(bucket)) == [2, 3]
-    assert partitions(bucket) == {"mode=backfill/year=2026/month=03/day=01"}
+    assert partitions(bucket) == {"year=2026/month=05/day=10/mode=backfill"}  # the run date, not the window start
 
 
 INTEGER_CURSOR = TRANSACTIONS | {"cursor": {"column": "TransactionId", "type": "integer", "initial_value": 0}}
@@ -155,7 +163,7 @@ def test_backfill_integer_window_lands_the_window(db, bucket, invoke):
     result = invoke(config_tables=[INTEGER_CURSOR], mode="backfill", window_start=2, window_end=5)
     assert result["rows"] == {"transactions": 3}
     assert ids(landed(bucket)) == [2, 3, 4]
-    assert partitions(bucket) == {today_partition("backfill")}  # no date in an integer window: the load date
+    assert partitions(bucket) == {today_partition("backfill")}  # no partition_date: today (UTC)
 
 
 def test_incremental_after_backfill_continues_from_the_previous_incremental_cursor(db, bucket, invoke):

@@ -2,7 +2,7 @@
 name = "api-bronze"
 version = "1.0.0"
 description = "REST API -> raw record-grain Parquet bronze with dlt, for AWS Lambda"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.13,<3.14"
 dependencies = [
     # Pinned exactly: the envelope relies on RESTClient internals (response hooks,
     # response.json() call sites) and on dlt's incremental/arrow behaviour. Re-run
@@ -28,6 +28,11 @@ db = [
 ]
 
 [dependency-groups]
+airflow = [
+    "apache-airflow>=3.2,<3.3",
+    "apache-airflow-providers-amazon>=9.41.0",
+    "dag-factory==1.1.0",
+]
 # The tests cover both packages, so dev pulls in the db extra.
 dev = [
     "api-bronze[db]",
@@ -35,7 +40,7 @@ dev = [
     "pytest>=8",
     "ruff>=0.8",
 ]
-# Runs the silver reference transform test locally (needs Java 17+).
+# Runs the silver_glue tests locally (needs Java 17+ and the Iceberg jar: mise run test:spark).
 silver = ["pyspark==4.1.1"]
 
 [build-system]
@@ -43,7 +48,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/api_bronze", "src/bronze_common", "src/db_bronze"]
+packages = ["src/api_bronze", "src/bronze_common", "src/db_bronze", "src/silver_glue"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -51,6 +56,7 @@ markers = [
     "spark: needs pyspark 4.1 and Java (uv sync --group silver)",
     "integration: needs Docker; real source engines from tests/integration/compose.yaml (mise run test:integration)",
     "connectorx: drives ConnectorX itself; skipped on engines ConnectorX does not read (Db2)",
+    "airflow: needs Airflow 3 and dag-factory (uv sync --group airflow)",
 ]
 # The integration suite is opt-in, so a plain run never needs Docker. A later -m on the
 # command line replaces this one (pytest -m integration).
@@ -59,7 +65,7 @@ filterwarnings = ["ignore::DeprecationWarning"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py312"
+target-version = "py313"
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

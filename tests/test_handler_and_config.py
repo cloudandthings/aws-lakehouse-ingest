@@ -1,12 +1,15 @@
 """Lambda handler wiring and config validation."""
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
-from conftest import bronze_rows, event, make_config
+from conftest import bronze_rows, data_files, event, make_config
 
 from api_bronze import BrokenPageError, ConfigError, RunRequest, SourceConfig
 from api_bronze.handler import handler
+
+TOMORROW = f"{datetime.now(UTC).date() + timedelta(days=1)}"
 
 
 class FakeContext:
@@ -47,6 +50,15 @@ def test_handler_inline_config_backfill(bucket, api, tmp_path, monkeypatch):
     assert result["window_start"] == "2025-03-01T00:00:00+00:00" and result["rows"] == {"events_raw": 1}
 
 
+def test_handler_lands_under_the_given_partition_date(bucket, api, tmp_path, monkeypatch):
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    api.upsert(event(1, "2026-11-20T08:00:00Z"))
+    result = handler({"config": make_config(bucket, api.base_url), "partition_date": "2026-03-07"}, FakeContext())
+    assert result["partition_date"] == "2026-03-07"
+    [f] = data_files(bucket)
+    assert f.parent.relative_to(bucket).as_posix() == "vendor/events_raw/year=2026/month=03/day=07/mode=incremental"
+
+
 def test_handler_raises_broken_page_error_itself(bucket, api, tmp_path, monkeypatch):
     monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
     api.override[1] = b"<html>maintenance</html>"
@@ -59,6 +71,56 @@ def test_handler_rejects_unsafe_source_ids(source_id, monkeypatch):
     monkeypatch.setenv("CONFIG_URI", "file:///nonexistent")
     with pytest.raises(ValueError, match="source_id"):
         handler({"source_id": source_id}, None)
+
+
+def test_config_json_env_needs_no_source_id(bucket, api, tmp_path, monkeypatch):
+    monkeypatch.setenv("CONFIG_JSON", json.dumps(make_config(bucket, api.base_url)))
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    api.upsert(event(1, "2026-11-20T08:00:00Z"))
+    assert handler({}, FakeContext())["rows"] == {"events_raw": 1}
+
+
+def test_config_json_wins_over_event_config_and_uri(bucket, api, tmp_path, monkeypatch):
+    from bronze_common.handler import load_config
+
+    good = make_config(bucket, api.base_url)
+    other = dict(good, pipeline_name="from_event")
+    configs = tmp_path / "configs"
+    configs.mkdir()
+    (configs / "s.json").write_text(json.dumps(dict(good, pipeline_name="from_uri")))
+    monkeypatch.setenv("CONFIG_URI", configs.as_uri())
+    monkeypatch.setenv("CONFIG_JSON", json.dumps(dict(good, pipeline_name="from_env")))
+    cfg = load_config({"config": other, "source_id": "s"}, SourceConfig, ConfigError)
+    assert cfg.pipeline_name == "from_env"
+    monkeypatch.delenv("CONFIG_JSON")
+    assert load_config({"config": other, "source_id": "s"}, SourceConfig, ConfigError).pipeline_name == "from_event"
+    assert load_config({"source_id": "s"}, SourceConfig, ConfigError).pipeline_name == "from_uri"
+
+
+def test_malformed_config_json_is_config_error(monkeypatch):
+    monkeypatch.setenv("CONFIG_JSON", "{nope")
+    with pytest.raises(ConfigError, match="CONFIG_JSON"):
+        handler({}, None)
+
+
+def test_load_config_raises_the_error_class_it_is_given(monkeypatch):
+    from bronze_common.handler import load_config
+
+    class PackageConfigError(ValueError):
+        pass
+
+    monkeypatch.setenv("CONFIG_JSON", "{nope")
+    with pytest.raises(PackageConfigError, match="CONFIG_JSON"):
+        load_config({}, SourceConfig, PackageConfigError)
+
+
+def test_db_handler_malformed_config_json(monkeypatch):
+    from db_bronze import ConfigError as DbConfigError
+    from db_bronze.handler import handler as db_handler
+
+    monkeypatch.setenv("CONFIG_JSON", "{nope")
+    with pytest.raises(DbConfigError, match="CONFIG_JSON"):
+        db_handler({}, None)
 
 
 def base_cfg() -> dict:
@@ -94,6 +156,11 @@ def test_config_validation(mutate, match):
         ({"mode": "backfill", "window_start": "2025-03-01T00:00:00Z"}, "window_end"),
         ({"mode": "backfill", "window_start": "2025-03-02", "window_end": "2025-03-01"}, "after"),
         ({"mode": "incremental", "window_start": "2025-03-01"}, "only valid"),
+        ({"partition_date": TOMORROW}, "future"),
+        ({"mode": "full", "partition_date": TOMORROW}, "future"),
+        ({"partition_date": "07/03/2026"}, "YYYY-MM-DD"),
+        ({"partition_date": "20260307"}, "YYYY-MM-DD"),
+        ({"partition_date": 20260307}, "YYYY-MM-DD"),
     ],
 )
 def test_run_request_validation(ev, match):

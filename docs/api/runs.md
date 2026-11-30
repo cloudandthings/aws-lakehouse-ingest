@@ -6,10 +6,19 @@ The Lambda event selects the config and the run mode. Config keys are in
 
 | Event | Mode | Window | Cursor state | Path |
 |---|---|---|---|---|
-| `{"source_id": "x"}` | incremental | `[last cursor, ...)`; `initial_value` on the very first run | Read and advanced | `mode=incremental/<load date>` |
-| `{"source_id": "x", "mode": "full"}` | full | `[initial_value, run start)` | Untouched | `mode=full/<load date>` |
-| `{"source_id": "x", "mode": "backfill", "window_start": "...", "window_end": "..."}` | backfill | `[window_start, window_end)` | Untouched | `mode=backfill/<window start date>` |
+| `{"source_id": "x"}` | incremental | `[last cursor, ...)`; `initial_value` on the very first run | Read and advanced | `<partition_date>/mode=incremental` |
+| `{"source_id": "x", "mode": "full"}` | full | `[initial_value, run start)` | Untouched | `<partition_date>/mode=full` |
+| `{"source_id": "x", "mode": "backfill", "window_start": "...", "window_end": "..."}` | backfill | `[window_start, window_end)` | Untouched | `<partition_date>/mode=backfill` (the run date, not the window start) |
 | `{"config": {...}, ...}` | any | | | Inline config instead of `source_id`, for tests and ad hoc runs |
+
+Every event may also carry **`partition_date`** (`YYYY-MM-DD`): the run date, written
+as `year=YYYY/month=MM/day=DD` in the path, in every mode. Absent, it is the UTC date when
+the invocation starts. A future date fails with `ConfigError`; a past date is allowed. The
+whole run lands under that one date, even if it crosses midnight.
+
+Every event may also carry **`tables`**: a non-empty list of resource `name`s. Only those
+resources run (in every mode); the other resources are not read and their cursors are left
+untouched. An empty list, a non-list or an unknown name fails with `ConfigError`.
 
 Sample events: `examples/events.json`.
 
@@ -37,7 +46,8 @@ older records on later pages.
 The handler returns:
 
 ```json
-{"pipeline_name": "vendor_orders", "mode": "incremental", "window_start": null, "window_end": null,
+{"pipeline_name": "vendor_orders", "mode": "incremental", "partition_date": "2026-11-23",
+ "window_start": null, "window_end": null,
  "load_ids": ["1795437864.2080688"], "rows": {"orders_raw": 4}, "is_empty": false,
  "time_limited": false, "started_at": "2026-11-23T12:44:24.174+00:00"}
 ```

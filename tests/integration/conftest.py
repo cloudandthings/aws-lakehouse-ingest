@@ -431,7 +431,7 @@ class SourceDB:
 
 def today_partition(mode: str) -> str:
     today = datetime.now(UTC)
-    return f"mode={mode}/year={today:%Y}/month={today:%m}/day={today:%d}"
+    return f"year={today:%Y}/month={today:%m}/day={today:%d}/mode={mode}"
 
 
 @contextmanager
@@ -557,7 +557,7 @@ def _native_emulator(cache: Path) -> list[str]:
     rie = cache / "rie" / "aws-lambda-rie-arm64"
     if not rie.exists():
         rie.parent.mkdir(parents=True, exist_ok=True)
-        base = "public.ecr.aws/lambda/python:3.12"
+        base = "public.ecr.aws/lambda/python:3.13"
         container = subprocess.run(["docker", "create", "--platform", "linux/arm64", base],
                                    check=True, capture_output=True, text=True).stdout.strip()
         try:

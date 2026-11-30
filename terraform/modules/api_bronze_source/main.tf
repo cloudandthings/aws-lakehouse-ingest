@@ -35,10 +35,7 @@ module "function" {
   source = "../bronze_function"
 
   function_name = coalesce(var.function_name, "api-bronze-${replace(var.source_id, "_", "-")}")
-  source_id     = var.source_id
   config        = var.config
-  config_bucket = var.config_bucket
-  config_prefix = var.config_prefix
 
   image_uri            = var.image_uri
   architecture         = var.architecture
@@ -54,7 +51,13 @@ module "function" {
   secret_ids   = local.secret_ids
   kms_key_arns = var.kms_key_arns
 
+  create_function_role            = var.create_function_role
+  existing_function_role_arn      = var.existing_function_role_arn
+  create_state_machine_role       = var.create_state_machine_role
+  existing_state_machine_role_arn = var.existing_state_machine_role_arn
+
   schedules           = local.schedules
+  orchestrator        = var.orchestrator
   max_loop_iterations = var.max_loop_iterations
   alarm_actions       = var.alarm_actions
   tags                = var.tags

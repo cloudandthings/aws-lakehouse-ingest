@@ -1,7 +1,8 @@
 # Deploying on Lambda
 
 Build one image per package (and per architecture, for api) and use it for every source
-of that package. A source is a config document in S3 plus a function.
+of that package. A source is a config document plus a function; Terraform passes the
+config in the function's `CONFIG_JSON`.
 
 ## Function settings
 
@@ -14,13 +15,18 @@ of that package. A source is a config document in S3 plus a function.
 | Ephemeral storage | 2–10 GB | 2–10 GB | dlt buffers files in `/tmp` before upload |
 | Reserved concurrency | **1** per incremental function | **1** per incremental function | Two concurrent runs of one pipeline both read state, and the last writer wins |
 | Network | Outbound to the API | VPC with a route to the database, and to S3 and Secrets Manager (endpoints or NAT) | |
-| IAM | Read `CONFIG_URI`; list/read/write the bronze and quarantine prefixes; `secretsmanager:GetSecretValue` on the referenced secrets | Same, bronze prefix only (incl. `_manifests`) | Confirm the minimal S3 action set on the first real-S3 run |
+| IAM | List/read/write the bronze and quarantine prefixes (and read `CONFIG_URI` if the config lives there); `secretsmanager:GetSecretValue` on the referenced secrets | Same, bronze prefix only (incl. `_manifests`) | Confirm the minimal S3 action set on the first real-S3 run |
 
 ## Environment
 
 | Variable | Meaning |
 |---|---|
-| `CONFIG_URI` | Where `source_id` configs live (fsspec URL, e.g. `s3://config-bucket/sources`); config is read from `${CONFIG_URI}/${source_id}.json`. Required with `source_id`. |
+| `CONFIG_JSON` | The source config as inline JSON. Read first: it wins over the event's `config` and over `CONFIG_URI`, and `source_id` is then optional. Invalid JSON fails with `ConfigError` naming the variable. |
+| `CONFIG_URI` | Where `source_id` configs live (fsspec URL, e.g. `s3://config-bucket/sources`); config is read from `${CONFIG_URI}/${source_id}.json`. Required with `source_id` when neither `CONFIG_JSON` nor the event's `config` is given. The Terraform modules do not set it. |
+
+Lambda allows **4 KB of environment variables in total** (not adjustable), so the config
+in `CONFIG_JSON` has to fit beside the other variables. The Terraform modules fail `plan`
+when it does not, measured conservatively as the UTF-8 size of the whole variable map as JSON.
 | `SAFETY_MARGIN_S` | Seconds kept free before the Lambda timeout. Default 120; the budget is never under 60 s. |
 | `LOG_LEVEL` | Default `INFO`. |
 | `ORACLE_CLIENT_LIB_DIR` | db image only, set by the image: Instant Client directory. When set, oracledb enters thick mode at import and a broken client fails the cold start. |
@@ -71,17 +77,39 @@ real table has **not** been measured yet.
 
 ## Orchestration
 
+- **Who triggers runs:** each pipeline (and source) module has `orchestrator`:
+  `"airflow"` (the pipeline modules' default: generated DAGs run ingestion and silver; no
+  EventBridge schedules are created, so two orchestrators never both run a source; the state
+  machines still exist for Airflow to start) or `"aws"` (the source modules' default: the
+  schedules become EventBridge Scheduler schedules, ingestion only).
+- **Airflow:** `api_pipeline` / `db_pipeline` render one dag-factory DAG per schedule group
+  (`ingest_needed` → ingest → one Glue task per silver table) plus `<source_id>__manual`,
+  and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-api_pipeline-and-db_pipeline)).
+  Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
+  Deploy the `airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** schedule `{"source_id": ...}`. With split loading, a Step Function
-  loops while `is_empty` is false.
+  loops while `is_empty` is false. It fixes the run date once (the event's
+  `partition_date`, else the UTC date the execution started) and passes it to every
+  invocation, so a drain that crosses midnight lands in one folder.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
   the same function execute one at a time. To run windows in parallel, or to run a db
   paged snapshot, deploy a second function with a copy of the config whose
-  `pipeline_name` differs (e.g. `vendor_orders_backfill`, `core_banking_snapshot`) and
-  no reserved concurrency. Backfills never write the cursor, but they still write dlt
+  `pipeline_name` differs and no reserved concurrency (`db_pipeline` does this for you:
+  `<pipeline_name>_parallel`). Backfills never write the cursor, but they still write dlt
   state rows, so they must never share a pipeline name with a concurrently running
   incremental.
 - **db paged snapshots** run `plan`, a `Map` over the pages, then `finalize`:
-  [examples/db_snapshot.asl.json](../examples/db_snapshot.asl.json).
+  [examples/db_snapshot.asl.json](../examples/db_snapshot.asl.json). Every page gets the
+  plan's `partition_date`.
+- **db windowed backfills** run `plan` (`plan: backfill`), then a `Map` over the windows,
+  each a `mode: backfill` invocation: [examples/db_backfill.asl.json](../examples/db_backfill.asl.json).
+  Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
+  the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
+  `mode=backfill` partition before re-running a failed execution. Enable it with
+  `backfill_state_machine = true` on `db_pipeline` (or on a `db_bronze_source` with its own
+  `pipeline_name` and no reserved concurrency). On `db_pipeline` the manual DAG starts it
+  (`mode` `backfill` with `windows` and one table) and then runs silver; started by hand,
+  trigger the manual DAG afterwards with `mode` `backfill` and that `run_date` to run silver.
 - **Every invocation is a cold start** by design: the local working directory is dropped
   and state is restored from S3 each time. A warm container behaves exactly like a cold
   one.
@@ -89,6 +117,8 @@ real table has **not** been measured yet.
 ## Alarms
 
 - Lambda `Errors` per function.
+- Step Functions: every state machine alarms on a failed execution (the drain loop also
+  on a timed-out one), since state machines run without Airflow too.
 - api: a log metric filter on `BrokenPageError` separates "vendor sent garbage" from
   other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
@@ -97,11 +127,129 @@ real table has **not** been measured yet.
 
 ## Terraform
 
-`terraform/modules/api_bronze_source` and `terraform/modules/db_bronze_source` encode
-this section (function, IAM derived from the config, schedules, the split-loading loop,
-alarms; for db also the VPC security group and the paged-snapshot state machine), and
-`terraform/examples/` deploys the sample sources. See
+`terraform/modules/api_pipeline` and `terraform/modules/db_pipeline` author a whole
+pipeline: the source, each table's silver config and the Airflow DAGs. They are built from
+`terraform/modules/api_bronze_source` and `terraform/modules/db_bronze_source`, which encode
+this section (function with the config in `CONFIG_JSON`, IAM derived from the config,
+schedules, the split-loading loop, alarms; for db also the VPC security group and the
+paged-snapshot and windowed-backfill state machines), and
+`terraform/examples/` deploys the sample pipelines. `terraform/modules/lake_platform` holds
+what they share ([Lake platform](#lake-platform)). See
 [terraform/README.md](../terraform/README.md).
+
+## Lake platform
+
+`terraform/modules/lake_platform` is instantiated once per environment. It holds what every
+pipeline shares: one **lake bucket** with three prefixes, the ECR repositories, the Glue
+database `silver`, the Glue role(s), and the shared silver and `iceberg_maintenance` Glue
+jobs. Nothing for gold is created.
+
+| Prefix (variable, default) | Holds |
+|---|---|
+| `bronze_prefix`, `bronze` | Bronze data, `_dlt_loads`, `_dlt_pipeline_state`, `_manifests`, `_quarantine` (`bucket_url` = output `bronze_root`) |
+| `silver_prefix`, `silver` | The Iceberg warehouse (`--warehouse` = output `warehouse`) |
+| `artifacts_prefix`, `artifacts` | `glue/silver_glue.zip`, `glue/silver_job.py`, `glue/maintenance_job.py` from `mise run silver:package` |
+
+### Create or bring each component
+
+Each component is either created (named from `name_prefix`) or brought in. Set exactly one
+of the pair; setting both, or neither, fails `plan`. The outputs are the same either way.
+
+| Component | Create (default) | Bring |
+|---|---|---|
+| Lake bucket | `create_bucket`: `<name_prefix>-lake` | `existing_bucket_name` |
+| api ECR repository | `create_api_repository`: `<name_prefix>-api-bronze` | `existing_api_repository_name` |
+| db ECR repository | `create_db_repository`: `<name_prefix>-db-bronze` | `existing_db_repository_name` |
+| Glue database | `create_database`: `silver` (the name is fixed: the job writes to `glue_catalog.silver`) | `existing_database_name`, which must be `silver` |
+| Glue role (silver job, and maintenance unless separated) | `create_glue_role`: `<name_prefix>-silver-glue` | `existing_glue_role_arn` |
+| Maintenance role (optional; default: the Glue role) | `create_maintenance_role`: `<name_prefix>-iceberg-maintenance` | `existing_maintenance_role_arn` |
+
+The two Glue jobs are **create only** (they run this repo's code); turn either off with
+`create_silver_job` / `create_maintenance_job`. While one is on, `glue_artifacts_dir` must
+point at the `silver:package` output, which is uploaded to `<artifacts_prefix>/glue/`.
+
+| Job | Name | Settings |
+|---|---|---|
+| Shared silver | `<name_prefix>-silver` | Glue 6.0, `glueetl`, G.1X × 2, 60 min, no retries (Airflow retries), `silver_job_max_concurrent_runs` (20) concurrent runs; default arguments `--bronze_root`, `--warehouse` |
+| `iceberg_maintenance` | `<name_prefix>-iceberg-maintenance` | Glue 6.0, `glueetl`, G.1X × 2, 240 min, no retries, 2 concurrent runs; default arguments `--database silver`, `--warehouse` |
+
+Both get `--extra-py-files` (the zip), `--datalake-formats iceberg` and a `--conf` with the
+Iceberg extensions and the `glue_catalog` catalog (Glue Data Catalog, `S3FileIO`, the
+warehouse). Runs override sizing through `run_job_kwargs` and pass the per-run arguments
+([silver/configuration.md](silver/configuration.md#job-arguments),
+[silver/maintenance.md](silver/maintenance.md#arguments)).
+
+`kms_key_arn` (optional): encrypts a created bucket and created repositories with the key,
+grants created Glue roles `kms:Decrypt` and `kms:GenerateDataKey` on it, and runs both jobs
+under a Glue security configuration `<name_prefix>-lake` (S3 SSE-KMS with the key).
+
+### Lake bucket lifecycle
+
+Versioning, encryption, public access block, ownership controls and lifecycle rules are
+applied **only to a bucket the module creates**. A bucket has one lifecycle configuration and
+Terraform replaces it whole, so on an existing bucket the module touches none of these
+settings. Merge the rules below wherever that bucket's lifecycle is managed (the module
+outputs them as data, `lifecycle_rules`), and turn versioning on.
+
+| Prefix | Rule | Why |
+|---|---|---|
+| `bronze/` | Transition to Intelligent-Tiering after 30 days. **Never expire.** | Bronze is the replayable source of truth; silver needs `_dlt_loads` and dlt needs `_dlt_pipeline_state` |
+| `silver/` | **No expiration and no transition rules.** | Iceberg owns these files: deleting or archiving a data or metadata file corrupts the table. Retention is `expire_snapshots` / `remove_orphan_files` in the [maintenance job](silver/maintenance.md). The same holds for any other Iceberg prefix, gold's included |
+| `artifacts/` | Versioned; noncurrent versions expire after `noncurrent_version_days` (30) | The rollback window for a bad deploy |
+| every prefix | Abort incomplete multipart uploads after 7 days; expire noncurrent versions after `noncurrent_version_days`; remove expired delete markers | Versioning is bucket-wide: a noncurrent version is an object dlt or Iceberg already deleted or replaced, never a current one. Without this, Iceberg's deletes would never free storage |
+
+A created bucket uses SSE-S3 (or SSE-KMS with `kms_key_arn`), blocks public access and
+enforces bucket-owner object ownership.
+
+### Permissions an existing role must have
+
+The module attaches nothing to a role it did not create. An existing Glue role
+(`existing_glue_role_arn`) must trust `glue.amazonaws.com` and allow:
+
+| Action | Resource |
+|---|---|
+| `s3:ListBucket` | The lake bucket, prefixes `bronze/*`, `silver/*`, `artifacts/*` |
+| `s3:GetObject` | `<bucket>/bronze/*`, `<bucket>/artifacts/*` |
+| `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | `<bucket>/silver/*` |
+| `glue:GetDatabase`, `glue:GetTable`, `glue:GetTables`, `glue:CreateTable`, `glue:UpdateTable`, `glue:DeleteTable` | The catalog, `database/silver`, `table/silver/*` |
+| `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents` | `log-group:/aws-glue/*` |
+| `cloudwatch:PutMetricData` | `*`, namespace `Glue` |
+| `kms:Decrypt`, `kms:GenerateDataKey` | The key, when the bucket uses a KMS key |
+
+An existing maintenance role (`existing_maintenance_role_arn`) needs the same without the
+`bronze/*` access. These are the policies the module gives the roles it creates; like the
+Lambda S3 action set, they are a first guess until the first real run
+([open-items.md](open-items.md) item 1).
+
+The source modules take an existing **function role** (`create_function_role = false`,
+`existing_function_role_arn`) and an existing **state machine role**
+(`create_state_machine_role = false`, `existing_state_machine_role_arn`) the same way.
+The module output `grants` lists the S3 prefixes and secrets derived from the config.
+
+An existing function role must trust `lambda.amazonaws.com` and allow:
+
+| Action | Resource |
+|---|---|
+| `logs:CreateLogStream`, `logs:PutLogEvents` | `log-group:/aws/lambda/<function_name>:*` |
+| `s3:ListBucket` (condition `s3:prefix` = the prefix and `<prefix>/*`) | Each bucket in `grants.s3_data_urls` |
+| `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | `<bucket>/<prefix>/*` for each of `grants.s3_data_urls` (api: dataset and quarantine; db: dataset, incl. `_manifests`) |
+| `secretsmanager:GetSecretValue` | Each of `grants.secret_ids` |
+| `kms:Decrypt`, `kms:GenerateDataKey` | The bucket and secrets keys, when they are customer managed |
+| `AWSLambdaVPCAccessExecutionRole` (managed policy) | db only: the function runs in a VPC |
+
+An existing state machine role (one per source, for the drain loop and the db snapshot)
+must trust `states.amazonaws.com` and allow `lambda:InvokeFunction` on the function's ARN
+and `<arn>:*`. With `orchestrator = "aws"` the module still creates the EventBridge
+Scheduler role for the schedules.
+
+The **Airflow role** lives outside this repo. Each pipeline module outputs the policy it
+needs, `airflow_policy_json` ([terraform/README.md](../terraform/README.md#the-airflow-role)):
+`lambda:InvokeFunction` on the function, `states:StartExecution` on the state machines its DAGs
+start (the windowed-backfill one included) and
+`states:DescribeExecution` on their executions, and `glue:StartJobRun`, `GetJobRun`,
+`GetJobRuns`, `GetJob`, `BatchStopJobRun` on the silver jobs. `lake_platform` outputs
+`maintenance_airflow_policy_json` for the maintenance DAG (the same Glue actions on the
+maintenance job).
 
 ## Operations
 
@@ -110,8 +258,9 @@ alarms; for db also the VPC security group and the paged-snapshot state machine)
   starts from `initial_value`. Do not delete `_dlt_loads/` objects: silver uses them to
   decide which data files are complete. Never delete bronze data prefixes to do this
   either: dlt also wipes local state when its dataset disappears.
-- **Adding a source:** a config JSON in `CONFIG_URI`, a function (image +
-  event/schedule), and IAM. For a database, run `{"mode": "validate"}` first.
+- **Adding a source:** a pipeline module block (`api_pipeline` / `db_pipeline`) with the
+  config (it becomes `CONFIG_JSON`), the image, a silver config per table and its schedule
+  groups; then create its Airflow pool (1 slot) and attach its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
 - **Upgrading dlt** (pinned at 1.32.0 on purpose): the api envelope relies on
   RESTClient internals (the response hook replacing the default `raise_for_status`,
   and every paginator parsing through `response.json()`), and both packages rely on

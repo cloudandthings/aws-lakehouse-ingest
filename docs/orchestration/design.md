@@ -1,10 +1,10 @@
 # Design: orchestration, run dates and the lake platform
 
-**Status:** designed, not built (27 November 2026). The build is tracked in
-`.scratch/silver-orchestration/` (gitignored). Until it lands, the operator docs
-([../bronze-contract.md](../bronze-contract.md), [../deployment.md](../deployment.md),
-[../../terraform/README.md](../../terraform/README.md)) describe the code as it is; each
-build ticket updates them in the same change as the code.
+**Status:** built, not yet applied to a real account or Airflow (spikes SP1 and SP2 are open:
+[../open-items.md](../open-items.md)). The operator docs ([airflow.md](airflow.md),
+[../bronze-contract.md](../bronze-contract.md), [../deployment.md](../deployment.md),
+[../../terraform/README.md](../../terraform/README.md)) describe what the code accepts; this
+document records why.
 
 The silver job itself is designed in [../silver/design.md](../silver/design.md).
 
@@ -245,4 +245,4 @@ Airflow, which owns failure notification.
 | # | Question | Settles |
 |---|---|---|
 | SP1 | Glue 6.0 in af-south-1, Iceberg MERGE, `IS NULL` partition pruning | see [silver design](../silver/design.md#spikes) |
-| SP2 | On Airflow 3 with dag-factory 1.1.0: the `run_after` template for `run_date` in a param default and in templated operator fields, for scheduled and manual runs; `none_failed` behind a skipped short-circuit; Asset emission from a generated `GlueJobOperator` | O4, O5, O8 |
+| SP2 | On Airflow 3 with dag-factory 1.1.0: the `run_after` template for `run_date` in a param default and in templated operator fields, for scheduled and manual runs; `none_failed` behind a skipped short-circuit; Asset emission from a generated `GlueJobOperator` | O4, O5, O8. Runbook: [open-items.md](../open-items.md#sp2-airflow-3) |

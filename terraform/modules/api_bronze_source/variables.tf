@@ -1,6 +1,11 @@
 variable "source_id" {
-  description = "Source id: the config lands at <config_prefix>/<source_id>.json and scheduled events carry it."
+  description = "Source id: names the function and is carried by the default scheduled event."
   type        = string
+
+  validation {
+    condition     = can(regex("^[A-Za-z0-9_][A-Za-z0-9_.-]*$", var.source_id))
+    error_message = "source_id must be a plain name: no '/', not starting with '.'."
+  }
 }
 
 variable "config" {
@@ -24,16 +29,6 @@ variable "function_name" {
   description = "Lambda function name. Default: api-bronze-<source_id>, underscores as dashes."
   type        = string
   default     = null
-}
-
-variable "config_bucket" {
-  description = "Config bucket (bronze_platform output config_bucket)."
-  type        = string
-}
-
-variable "config_prefix" {
-  description = "Config key prefix (bronze_platform output config_prefix)."
-  type        = string
 }
 
 variable "image_uri" {
@@ -103,7 +98,7 @@ variable "kms_key_arns" {
 }
 
 variable "schedules" {
-  description = "EventBridge Scheduler schedules: { name = { expression, event (JSON string; default {\"source_id\": ...}), loop, timezone, enabled } }. loop=true needs every resource sorted_ascending (split loading)."
+  description = "EventBridge Scheduler schedules: { name = { expression, event (JSON string; default {\"source_id\": ...}), loop, timezone, enabled } }. loop=true needs every resource the event runs (its tables, else all) sorted_ascending (split loading)."
   type = map(object({
     expression = string
     event      = optional(string)
@@ -114,17 +109,53 @@ variable "schedules" {
   default = {}
 
   validation {
-    condition = !anytrue([for s in values(var.schedules) : s.loop]) || alltrue([
-      for r in try(var.config.resources, []) : try(r.incremental.sorted_ascending, false)
+    # Split loading applies when every resource of the run is sorted: the event's tables, else all.
+    condition = alltrue([
+      for s in values(var.schedules) : !s.loop || alltrue([
+        for r in try(var.config.resources, []) : try(r.incremental.sorted_ascending, false)
+        if try(contains(jsondecode(s.event).tables, r.name), true)
+      ])
     ])
-    error_message = "loop=true needs every resource to be incremental with sorted_ascending=true: split loading is off otherwise, and one run must finish inside the timeout."
+    error_message = "loop=true needs every resource the event runs (its tables, else all) to be incremental with sorted_ascending=true: split loading is off otherwise, and one run must finish inside the timeout."
   }
+}
+
+variable "orchestrator" {
+  description = "Who triggers runs: aws (schedules become EventBridge Scheduler schedules) or airflow (no schedules are created; a looping schedule still creates the drain-loop state machine, which Airflow starts)."
+  type        = string
+  default     = "aws"
 }
 
 variable "max_loop_iterations" {
   description = "Split-loading loop cap."
   type        = number
   default     = 48
+}
+
+# --- Roles: created, or brought in ----------------------------------------------------
+
+variable "create_function_role" {
+  description = "Create the function role <function_name>-function with exactly the grants derived from the config. False: set existing_function_role_arn."
+  type        = bool
+  default     = true
+}
+
+variable "existing_function_role_arn" {
+  description = "Existing Lambda execution role (with create_function_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
+}
+
+variable "create_state_machine_role" {
+  description = "Create the role <function_name>-states for this source's state machines when one exists. False: set existing_state_machine_role_arn."
+  type        = bool
+  default     = true
+}
+
+variable "existing_state_machine_role_arn" {
+  description = "Existing Step Functions role for this source's state machines (with create_state_machine_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
+  type        = string
+  default     = null
 }
 
 variable "alarm_actions" {

@@ -1,0 +1,54 @@
+# The sample API source as one pipeline (docs/orchestration/design.md O8): examples/vendor.json,
+# a mixed source with
+#
+#   orders_raw     incremental, sorted_ascending: every 15 min through the drain loop
+#   countries_raw  snapshot endpoint: mode=full once a day
+#
+# and a silver table each (examples/silver_vendor_*.json). Airflow runs it: one DAG per schedule
+# group plus vendor__manual (backfills, ad hoc full reloads, silver re-runs for a past date),
+# written to dag_bucket. A function needs its image in ECR, so the first apply is two-phase
+# (see terraform/README.md).
+
+module "platform" {
+  source = "../../modules/lake_platform"
+
+  name_prefix        = var.name_prefix
+  glue_artifacts_dir = var.glue_artifacts_dir # `mise run silver:package` output
+  dag_bucket         = var.dag_bucket         # the weekly maintenance DAG, next to the pipeline's
+}
+
+resource "aws_sns_topic" "alarms" {
+  name = "${var.name_prefix}-bronze-alarms"
+}
+
+resource "aws_sns_topic_subscription" "alarm_email" {
+  count = var.alarm_email == null ? 0 : 1
+
+  topic_arn = aws_sns_topic.alarms.arn
+  protocol  = "email"
+  endpoint  = var.alarm_email
+}
+
+module "vendor" {
+  source = "../../modules/api_pipeline"
+
+  source_id = "vendor"
+  config    = jsondecode(file("${path.module}/../../../examples/vendor.json"))
+  lake      = module.platform
+
+  image_uri     = "${module.platform.api_repository_url}:${var.image_tag}"
+  architecture  = var.architecture
+  alarm_actions = [aws_sns_topic.alarms.arn]
+
+  silver = {
+    orders_raw    = { config = jsondecode(file("${path.module}/../../../examples/silver_vendor_orders.json")) }
+    countries_raw = { config = jsondecode(file("${path.module}/../../../examples/silver_vendor_countries.json")) }
+  }
+
+  schedules = {
+    incremental = { mode = "incremental", tables = ["orders_raw"], schedule = "*/15 * * * *", loop = true }
+    daily_full  = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" }
+  }
+
+  dag_bucket = var.dag_bucket
+}

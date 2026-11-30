@@ -13,23 +13,24 @@ mistyped event fails instead of being ignored.
 | `source_id` | Every event (unless `config` is given): config file `${CONFIG_URI}/<source_id>.json`; a plain name, no `/`, not starting with `.`. |
 | `config` | Every event: an inline config instead of `source_id`. |
 | `mode` | `incremental` (default), `full`, `backfill`, `validate`, `plan`, `finalize`. |
+| `partition_date` | Every event: the run date (`YYYY-MM-DD`), the `year=/month=/day=` of the bronze path in every mode. Absent: the UTC date when the invocation starts. A future date fails; a past date is allowed. Required on a page (copy the plan's); `plan` returns the date it was given. |
 | `tables` | Every event except `finalize`: a non-empty list of table names to run; unknown names fail. `finalize` names its one table in `table` instead, and rejects `tables`. |
 | `window_start`, `window_end` | `backfill` (both required, end after start; both integers or both ISO-8601, both with an offset or neither). |
 | `plan` | `plan`: `snapshot` or `backfill`. |
 | `page_size` | `plan: snapshot`: positive rows per page. |
 | `windows`, `window_size` | `plan: backfill`: exactly one. `windows` is how many; `window_size` is how wide (seconds, or an integer delta). |
-| `page`, `snapshot_id`, `partition_date` | One page of a planned snapshot (`mode: full`): all three together, with exactly one table in `tables`. `page` is `{"offset": N, "limit": N or null}`; `partition_date` is `YYYY-MM-DD`. |
+| `page`, `snapshot_id` | One page of a planned snapshot (`mode: full`): both, plus the plan's `partition_date`, with exactly one table in `tables`. `page` is `{"offset": N, "limit": N or null}`. |
 | `table`, `load_ids` | `finalize`: the table, and every page's load ids. `snapshot_id` too; `tables` is not allowed. |
 
 | Event | Behaviour | Path / state |
 |---|---|---|
-| `{"source_id": "x"}` | **incremental**: `[last cursor - lag, ...)`. First run starts at `initial_value`. Snapshot tables must be left out with `tables`. | `mode=incremental/<load date>`; cursor advances |
-| `{"mode": "full"}` | **full**, one invocation: `[initial_value, run start)` for cursor tables, everything for snapshot tables. Writes the manifest on success. | `mode=full/<load date>`; cursor untouched |
-| `{"mode": "backfill", "window_start": ..., "window_end": ...}` | **backfill**: `[start, end)`, ISO-8601 or integer to match the cursor. Stateless. May use `partition`. | `mode=backfill/<window start date>`; cursor untouched |
+| `{"source_id": "x"}` | **incremental**: `[last cursor - lag, ...)`. First run starts at `initial_value`. Snapshot tables must be left out with `tables`. | `<partition_date>/mode=incremental`; cursor advances |
+| `{"mode": "full"}` | **full**, one invocation: `[initial_value, run start)` for cursor tables, everything for snapshot tables. Writes the manifest on success. | `<partition_date>/mode=full`; cursor untouched |
+| `{"mode": "backfill", "window_start": ..., "window_end": ...}` | **backfill**: `[start, end)`, ISO-8601 or integer to match the cursor. Stateless. May use `partition`. | `<partition_date>/mode=backfill` (the run date, not the window start); cursor untouched |
 | `{"mode": "validate"}` | Static checks plus preflight; nothing extracted or written. Returns `ok`, `server_findings` and per-table `findings`, `backend`, `null_cursor_count`. Use it when onboarding a source ([preflight.md](preflight.md)). | none |
-| `{"mode": "plan", "plan": "snapshot", "page_size": N}` | `COUNT(*)` per table, then `pages: [{table, offset, limit}]` (the last open-ended), a fresh `snapshot_id` and `partition_date`. Needs `primary_key` or keyset `order_by`. | none |
-| `{"mode": "plan", "plan": "backfill", "windows": N}` | The cursor's `MIN`/`MAX` split into half-open, contiguous `windows: [{table, window_start, window_end}]`, timestamps in UTC. The last window ends just past MAX (`+1`, or `+1 minute`). Cursor tables only. | none |
-| `{"mode": "full", "tables": ["t"], "page": {...}, "snapshot_id": ..., "partition_date": ...}` | One page, ordered by the primary key (or keyset `order_by`). Writes no manifest. | `mode=full/<partition_date>` |
+| `{"mode": "plan", "plan": "snapshot", "page_size": N}` | `COUNT(*)` per table, then `pages: [{table, offset, limit}]` (the last open-ended), a fresh `snapshot_id` and the `partition_date` it was given (today when absent). Needs `primary_key` or keyset `order_by`. | none |
+| `{"mode": "plan", "plan": "backfill", "windows": N}` | The cursor's `MIN`/`MAX` split into half-open, contiguous `windows: [{table, window_start, window_end}]`, timestamps in UTC, and the `partition_date` it was given. The last window ends just past MAX (`+1`, or `+1 minute`). Cursor tables only. | none |
+| `{"mode": "full", "tables": ["t"], "page": {...}, "snapshot_id": ..., "partition_date": ...}` | One page, ordered by the primary key (or keyset `order_by`). Writes no manifest. | `<partition_date>/mode=full` (the plan's date) |
 | `{"mode": "finalize", "table": "t", "snapshot_id": ..., "load_ids": [...]}` | Writes `_manifests/<t>/<snapshot_id>.json`, which makes the pages count for silver. | manifest |
 
 Run-start checks (`ConfigError`): a snapshot table cannot run in `incremental`,
@@ -37,10 +38,19 @@ Run-start checks (`ConfigError`): a snapshot table cannot run in `incremental`,
 `incremental` mode, because partition batches interleave and rows do not arrive in
 cursor order; paging needs a `primary_key` or keyset `order_by`.
 
-The result of a run reports `rows` per table, `load_ids`, `backends`,
+The result of a run reports `partition_date`, `rows` per table, `load_ids`, `backends`,
 `null_cursor_rows`, `snapshot_id`, `is_empty` and `time_limited`. A paged snapshot is
 orchestrated by a Step Function: [examples/db_snapshot.asl.json](../../examples/db_snapshot.asl.json)
-runs `plan`, a `Map` over the pages, then `finalize` with the collected `load_ids`.
+runs `plan`, a `Map` over the pages, then `finalize` with the collected `load_ids`. Its
+execution input takes an optional `partition_date`; without one it uses the UTC date the
+execution started, and every page gets the plan's date.
+
+A windowed backfill is orchestrated the same way:
+[examples/db_backfill.asl.json](../../examples/db_backfill.asl.json) runs `plan` with
+`plan: backfill` and `windows: N`, then a `Map` over the windows, each a `mode: backfill`
+invocation with the window's `window_start`/`window_end` and the plan's `partition_date`
+(optional in the execution input, defaulting like the snapshot's). Every window lands under
+that one run date, so the whole backfill is one folder.
 
 ### Time budget and re-invocation
 

@@ -282,7 +282,7 @@ Not implemented. What a project would need is in [kerberos.md](kerberos.md); the
   - `PyMySQL`
   - `ibm_db` and `ibm_db_sa`, both with the marker `sys_platform == 'linux' and platform_machine == 'x86_64'`, so `uv sync` still works on a Mac.
 - `mise run docker:lock --db` exports `docker/requirements-db.lock`. The API image stays free of database dependencies.
-- `docker/Dockerfile.db`, based on `public.ecr.aws/lambda/python:3.12` (Amazon Linux 2023), `--platform linux/amd64` only:
+- `docker/Dockerfile.db`, based on `public.ecr.aws/lambda/python:3.13` (Amazon Linux 2023), `--platform linux/amd64` only:
   - `unixODBC` and `msodbcsql18` (`ACCEPT_EULA=Y`) from the RHEL 9 repo. The repo URL is the build argument `MSSQL_REPO_URL`.
   - Oracle Instant Client **Basic** (not Basic Lite, which supports fewer character sets) from `ORACLE_IC_URL`, checked against `ORACLE_IC_SHA256`, unpacked under `/opt/oracle/instantclient`. It also needs `libaio` (works on AL2023, S6). The directory is on `LD_LIBRARY_PATH` for ConnectorX and also registered with `ldconfig`, in case the Lambda service sets its own `LD_LIBRARY_PATH`. `ORACLE_CLIENT_LIB_DIR` points at it, and `db_bronze.handler` calls `oracledb.init_oracle_client(lib_dir=...)` at import when it is set: a broken Instant Client fails the cold start rather than falling back to thin mode. Unset (local runs, unit tests), oracledb stays thin.
   - `pam`: ibm_db's bundled clidriver links `libpam.so.0`, which the Lambda base image does not ship (found by the smoke test).
