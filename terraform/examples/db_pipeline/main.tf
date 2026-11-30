@@ -1,11 +1,11 @@
 # The sample database source as one pipeline (docs/orchestration/design.md O8):
-# examples/core_banking.json with
+# config/examples/db/core_banking.json with
 #
 #   transactions  (cursor, keyset) incremental every 30 min through the drain loop, and a weekly
 #                 paged snapshot (plan -> Map over pages -> finalize) on the parallel function
 #   branches      (no cursor: a snapshot table) mode=full once a day
 #
-# and a silver table each (examples/silver_core_banking_*.json). The parallel function also has
+# and a silver table each (config/examples/silver/silver_core_banking_*.json). The parallel function also has
 # the windowed-backfill state machine: trigger core_banking__manual with mode=backfill and
 # windows=12 (tables defaults to transactions, the only incremental table) to run it and then
 # silver.
@@ -36,7 +36,7 @@ module "core_banking" {
   source = "../../modules/db_pipeline"
 
   source_id = "core_banking"
-  config    = jsondecode(file("${path.module}/../../../examples/core_banking.json"))
+  config    = jsondecode(file("${path.module}/../../../config/examples/db/core_banking.json"))
   lake      = module.platform
 
   image_uri      = "${module.platform.db_repository_url}:${var.image_tag}"
@@ -46,8 +46,8 @@ module "core_banking" {
   alarm_actions  = [aws_sns_topic.alarms.arn]
 
   silver = {
-    transactions = { config = jsondecode(file("${path.module}/../../../examples/silver_core_banking_transactions.json")) }
-    branches     = { config = jsondecode(file("${path.module}/../../../examples/silver_core_banking_branches.json")) }
+    transactions = { config = jsondecode(file("${path.module}/../../../config/examples/silver/silver_core_banking_transactions.json")) }
+    branches     = { config = jsondecode(file("${path.module}/../../../config/examples/silver/silver_core_banking_branches.json")) }
   }
 
   schedules = {

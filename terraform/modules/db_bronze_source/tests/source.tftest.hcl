@@ -28,7 +28,7 @@ mock_provider "aws" {
 
 variables {
   source_id      = "core_banking"
-  config         = jsondecode(file("../../../examples/core_banking.json"))
+  config         = jsondecode(file("../../../config/examples/db/core_banking.json"))
   image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
   vpc_id         = "vpc-1"
   subnet_ids     = ["subnet-1"]
@@ -71,8 +71,8 @@ run "snapshot" {
   }
 
   assert {
-    condition     = jsondecode(aws_sfn_state_machine.snapshot[0].definition) == jsondecode(file("../../../examples/db_snapshot.asl.json"))
-    error_message = "The rendered state machine must equal examples/db_snapshot.asl.json (same ARN, MaxConcurrency 4)."
+    condition     = jsondecode(aws_sfn_state_machine.snapshot[0].definition) == jsondecode(file("../../../config/examples/stepfunctions/db_snapshot.asl.json"))
+    error_message = "The rendered state machine must equal config/examples/stepfunctions/db_snapshot.asl.json (same ARN, MaxConcurrency 4)."
   }
 
   assert {
@@ -100,8 +100,8 @@ run "backfill" {
   }
 
   assert {
-    condition     = jsondecode(aws_sfn_state_machine.backfill[0].definition) == jsondecode(file("../../../examples/db_backfill.asl.json"))
-    error_message = "The rendered state machine must equal examples/db_backfill.asl.json (same ARN, MaxConcurrency 4)."
+    condition     = jsondecode(aws_sfn_state_machine.backfill[0].definition) == jsondecode(file("../../../config/examples/stepfunctions/db_backfill.asl.json"))
+    error_message = "The rendered state machine must equal config/examples/stepfunctions/db_backfill.asl.json (same ARN, MaxConcurrency 4)."
   }
 
   assert {

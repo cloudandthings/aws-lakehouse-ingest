@@ -63,8 +63,8 @@ import sqlalchemy as sa
 
 # Before any Oracle connection: with ORACLE_CLIENT_LIB_DIR set (inside the image), the handler
 # module puts oracledb into thick mode, process-wide, as a Lambda cold start does (D10).
-import db_bronze.handler  # noqa: F401
-from db_bronze.extract import prepare_engine
+import bronze.db.handler  # noqa: F401
+from bronze.db.extract import prepare_engine
 
 COMPOSE_FILE = Path(__file__).with_name("compose.yaml")
 PASSWORD = "bronze-it"
@@ -349,8 +349,8 @@ class SourceDB:
 
     def connectorx_url(self, **overrides) -> str:
         """The ConnectorX URL db_bronze builds for this database."""
-        from db_bronze.config import ConnectionConfig
-        from db_bronze.urls import connectorx_url
+        from bronze.db.config import ConnectionConfig
+        from bronze.db.urls import connectorx_url
 
         return connectorx_url(ConnectionConfig(**self.connection(**overrides)))
 
@@ -550,7 +550,7 @@ def _native_emulator(cache: Path) -> list[str]:
     binary, and under QEMU the Go runtime crashes every few dozen invocations ("found pointer
     to free object", "unexpected signal"), which a whole suite cannot survive. An arm64 binary
     runs natively even inside an amd64 container, so the emulator comes from the arm64 variant
-    of the same AWS base image (docker/Dockerfile.db); only the handler runs under QEMU.
+    of the same AWS base image (deploy/docker/Dockerfile.db); only the handler runs under QEMU.
     """
     if platform.machine().lower() not in ("arm64", "aarch64"):
         return []
@@ -628,7 +628,7 @@ def run(request, source: SourceDB, bucket: Path, tmp_path: Path, pipelines_dir: 
 
         return invoke_image
 
-    from db_bronze.handler import handler
+    from bronze.db.handler import handler
 
     monkeypatch.setenv("DLT_DATA_DIR", pipelines_dir)
     config_dir = tmp_path / "configs"

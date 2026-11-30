@@ -3,8 +3,8 @@
 One JSON document per source = one dlt pipeline = one Lambda function. Unknown keys are
 rejected, so typos fail loudly. Configs live at `${CONFIG_URI}/${source_id}.json` (any
 fsspec URL) or inline in the event as `config` ([runs.md](runs.md)). Examples:
-`examples/vendor_orders.json`, `examples/vendor_countries.json`. JSON Schema:
-`schemas/api_bronze.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
+`config/examples/api/vendor_orders.json`, `config/examples/api/vendor_countries.json`. JSON Schema:
+`config/schemas/api_bronze.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
 
 ```jsonc
 {

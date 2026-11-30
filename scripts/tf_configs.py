@@ -4,8 +4,8 @@ Input: the `terraform test -json -verbose` output of each example's tests/plan.t
 `plan` run carries the planned outputs). Checks, per example:
 
 - `configs`: every bronze config through `api_bronze` / `db_bronze` `SourceConfig.from_dict`
-- `silver_configs`: every silver config through `silver_glue.config.SilverConfig.from_dict`
-- `dags`: every DAG YAML, with the airflow/ scaffolding, into an Airflow `DagBag`: no import
+- `silver_configs`: every silver config through `silver.config.SilverConfig.from_dict`
+- `dags`: every DAG YAML, with the deploy/airflow/ scaffolding, into an Airflow `DagBag`: no import
   errors, and every DAG the YAML declares was built (dag-factory only logs one it cannot build)
 
 Needs the airflow uv group (Airflow 3, dag-factory). Uses its own AIRFLOW_HOME, never ~/airflow.
@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-SCAFFOLDING = ROOT / "airflow"
+SCAFFOLDING = ROOT / "deploy" / "airflow"
 # dag-factory's top-level keys that are not DAGs
 NOT_DAGS = ("default", "task_groups")
 CHECKED = ("configs", "silver_configs", "dags")
@@ -74,9 +74,9 @@ def planned_outputs(lines: list[str]) -> dict[str, Any]:
 
 def check_outputs(outputs: dict[str, Any], dags_folder: Path) -> list[str]:
     """Every problem in one example's rendered `configs`, `silver_configs` and `dags`, each prefixed by where it is."""
-    from api_bronze.config import SourceConfig as ApiConfig
-    from db_bronze.config import SourceConfig as DbConfig
-    from silver_glue.config import SilverConfig
+    from bronze.api.config import SourceConfig as ApiConfig
+    from bronze.db.config import SourceConfig as DbConfig
+    from silver.config import SilverConfig
 
     def bronze(data):
         return (DbConfig if "connection" in data else ApiConfig).from_dict(data)

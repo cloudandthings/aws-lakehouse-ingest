@@ -29,7 +29,7 @@ mock_provider "aws" {
 
 variables {
   source_id = "vendor"
-  config    = jsondecode(file("../../../examples/vendor.json"))
+  config    = jsondecode(file("../../../config/examples/api/vendor.json"))
   image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
 
   lake = {
@@ -45,8 +45,8 @@ variables {
   }
 
   silver = {
-    orders_raw    = { config = jsondecode(file("../../../examples/silver_vendor_orders.json")) }
-    countries_raw = { config = jsondecode(file("../../../examples/silver_vendor_countries.json")) }
+    orders_raw    = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_orders.json")) }
+    countries_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")) }
   }
 
   schedules = {
@@ -121,13 +121,13 @@ run "silver_tasks" {
   command = plan
 
   assert {
-    condition     = jsondecode(output.silver_configs.orders_raw) == jsondecode(file("../../../examples/silver_vendor_orders.json"))
+    condition     = jsondecode(output.silver_configs.orders_raw) == jsondecode(file("../../../config/examples/silver/silver_vendor_orders.json"))
     error_message = "The rendered silver config is the table's config with source_id, table and kind (here already given)."
   }
 
   assert {
     condition = jsondecode(base64decode(yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].script_args["--pipeline_config"])) == merge(
-      jsondecode(file("../../../examples/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" }
+      jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" }
     )
     error_message = "The Glue task carries the rendered config base64 in --pipeline_config."
   }
@@ -239,8 +239,8 @@ run "source_id_upper_case" {
 run "resource_name_with_double_underscore" {
   command = plan
   variables {
-    config = merge(jsondecode(file("../../../examples/vendor.json")), {
-      resources = [merge(jsondecode(file("../../../examples/vendor.json")).resources[1], { name = "countries__raw" })]
+    config = merge(jsondecode(file("../../../config/examples/api/vendor.json")), {
+      resources = [merge(jsondecode(file("../../../config/examples/api/vendor.json")).resources[1], { name = "countries__raw" })]
     })
     silver    = {}
     schedules = {}
@@ -251,7 +251,7 @@ run "resource_name_with_double_underscore" {
 run "dataset_name_is_the_source_id" {
   command = plan
   variables {
-    config = merge(jsondecode(file("../../../examples/vendor.json")), { dataset_name = "other" })
+    config = merge(jsondecode(file("../../../config/examples/api/vendor.json")), { dataset_name = "other" })
   }
   expect_failures = [var.config]
 }
@@ -291,7 +291,7 @@ run "incremental_group_with_snapshot_table" {
 run "silver_for_unknown_table" {
   command = plan
   variables {
-    silver = { nope = { config = jsondecode(file("../../../examples/silver_vendor_countries.json")) } }
+    silver = { nope = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")) } }
   }
   expect_failures = [var.silver]
 }
@@ -299,7 +299,7 @@ run "silver_for_unknown_table" {
 run "silver_config_names_another_table" {
   command = plan
   variables {
-    silver = { orders_raw = { config = jsondecode(file("../../../examples/silver_vendor_countries.json")) } }
+    silver = { orders_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")) } }
   }
   expect_failures = [var.silver]
 }
@@ -308,7 +308,7 @@ run "silver_config_too_large" {
   command = plan
   variables {
     silver = {
-      countries_raw = { config = merge(jsondecode(file("../../../examples/silver_vendor_countries.json")), { filter = join("", [for i in range(1000) : "true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND "]) }) }
+      countries_raw = { config = merge(jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), { filter = join("", [for i in range(1000) : "true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND "]) }) }
     }
   }
   expect_failures = [var.silver]
@@ -325,7 +325,7 @@ run "shared_job_needed" {
 run "custom_table_needs_custom_job" {
   command = plan
   variables {
-    silver = { countries_raw = { config = jsondecode(file("../../../examples/silver_vendor_countries.json")), custom = true } }
+    silver = { countries_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), custom = true } }
   }
   expect_failures = [var.custom_job]
 }
@@ -386,8 +386,8 @@ run "custom_job" {
 
   variables {
     silver = {
-      orders_raw    = { config = jsondecode(file("../../../examples/silver_vendor_orders.json")) }
-      countries_raw = { config = jsondecode(file("../../../examples/silver_vendor_countries.json")), custom = true }
+      orders_raw    = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_orders.json")) }
+      countries_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), custom = true }
     }
     custom_job = { script = "tests/fixtures/custom_silver.py", arguments = { "--extra" = "1" } }
   }

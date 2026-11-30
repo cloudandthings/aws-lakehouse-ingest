@@ -32,7 +32,7 @@ variable "function_name" {
 }
 
 variable "image_uri" {
-  description = "db_bronze image in ECR (docker/Dockerfile.db, linux/amd64 only: the function is x86_64)."
+  description = "db_bronze image in ECR (deploy/docker/Dockerfile.db, linux/amd64 only: the function is x86_64)."
   type        = string
 }
 
@@ -165,7 +165,7 @@ variable "max_loop_iterations" {
 }
 
 variable "snapshot_state_machine" {
-  description = "Create the paged-snapshot state machine (plan -> Map over pages -> finalize; examples/db_snapshot.asl.json). Only for a function whose config has its own pipeline_name and reserved_concurrency = null."
+  description = "Create the paged-snapshot state machine (plan -> Map over pages -> finalize; config/examples/stepfunctions/db_snapshot.asl.json). Only for a function whose config has its own pipeline_name and reserved_concurrency = null."
   type        = bool
   default     = false
 
@@ -182,7 +182,7 @@ variable "snapshot_max_concurrency" {
 }
 
 variable "backfill_state_machine" {
-  description = "Create the windowed-backfill state machine (plan -> Map over windows; examples/db_backfill.asl.json). Only for a function whose config has its own pipeline_name and reserved_concurrency = null."
+  description = "Create the windowed-backfill state machine (plan -> Map over windows; config/examples/stepfunctions/db_backfill.asl.json). Only for a function whose config has its own pipeline_name and reserved_concurrency = null."
   type        = bool
   default     = false
 

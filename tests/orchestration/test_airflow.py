@@ -1,0 +1,215 @@
+"""The Airflow scaffolding in deploy/airflow/ (docs/orchestration/airflow.md).
+
+`ingest_needed` is plain Python and runs everywhere; the DagBag tests need the airflow group
+(`mise run test:airflow`) and skip without it.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "deploy" / "airflow"))
+
+sys.path.insert(0, str(ROOT / "scripts"))
+
+import tf_configs  # noqa: E402
+from lake_airflow import ingest_needed, ingest_route  # noqa: E402
+
+
+def utc_today() -> date:
+    return datetime.now(UTC).date()
+
+
+def test_ingest_runs_for_today_utc():
+    assert ingest_needed(utc_today().isoformat()) is True
+
+
+def test_ingest_skips_a_past_run_date():
+    assert ingest_needed((utc_today() - timedelta(days=1)).isoformat()) is False
+
+
+def test_force_ingest_runs_a_past_run_date():
+    assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=True) is True
+
+
+@pytest.mark.parametrize(("rendered", "runs"), [("True", True), ("False", False), ("true", True), ("false", False)])
+def test_force_ingest_rendered_by_jinja(rendered, runs):
+    """The manual DAG passes `{{ params.force_ingest }}`: Jinja renders the boolean param as text."""
+    assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=rendered) is runs
+
+
+@pytest.mark.parametrize(("run_date", "force_ingest"), [("2026-13-01", False), ("", False), ("2026-11-01", "yes")])
+def test_unreadable_arguments_fail_the_task(run_date, force_ingest):
+    """A typo must fail the run, not silently skip (or force) ingestion."""
+    with pytest.raises(ValueError):
+        ingest_needed(run_date, force_ingest=force_ingest)
+
+
+# --- ingest_route: the manual DAG's choice between the function and the backfill state machine ----
+
+
+def test_a_manual_run_without_windows_invokes_the_function():
+    assert ingest_route("incremental", "null", '["transactions"]') == "ingest"
+    assert ingest_route("backfill", "null", '["transactions"]', '"2026-01-01"', '"2026-02-01"') == "ingest"
+
+
+def test_windows_start_the_windowed_backfill_state_machine():
+    """Jinja renders the params with tojson: a window count, a list of tables, null bounds."""
+    assert ingest_route("backfill", "12", '["transactions"]', "null", "null") == "ingest_windows"
+    assert ingest_route("backfill", 12, ["transactions"]) == "ingest_windows"
+
+
+@pytest.mark.parametrize(
+    ("mode", "windows", "tables", "start", "match"),
+    [
+        ("incremental", "4", '["transactions"]', "null", "mode backfill"),
+        ("backfill", "4", '["transactions", "branches"]', "null", "exactly one table"),
+        ("backfill", "4", "null", "null", "exactly one table"),
+        ("backfill", "0", '["transactions"]', "null", "windows"),
+        ("backfill", '"four"', '["transactions"]', "null", "windows"),
+        ("backfill", "4", '["transactions"]', '"2026-01-01"', "window_start"),
+    ],
+)
+def test_a_windowed_backfill_that_cannot_run_fails_the_task(mode, windows, tables, start, match):
+    with pytest.raises(ValueError, match=match):
+        ingest_route(mode, windows, tables, start, "null")
+
+
+# --- The scaffolding in a DagBag (needs the airflow group) ------------------------------------
+
+DEMO_DAG = """
+demo__incremental:
+  schedule: null
+  start_date: "2026-01-01"
+  catchup: false
+  params:
+    run_date: {__type__: airflow.sdk.Param, default: null, type: ["null", "string"]}
+  tasks:
+    - task_id: ingest_needed
+      operator: airflow.providers.standard.operators.python.ShortCircuitOperator
+      python_callable: lake_airflow.ingest_needed
+      op_kwargs:
+        run_date: "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+        force_ingest: false
+      ignore_downstream_trigger_rules: false
+    - task_id: silver__orders
+      operator: airflow.providers.standard.operators.empty.EmptyOperator
+      trigger_rule: none_failed
+      dependencies: [ingest_needed]
+"""
+
+
+@pytest.fixture
+def with_airflow(tmp_path, monkeypatch):
+    pytest.importorskip("airflow")
+    pytest.importorskip("dagfactory")
+    # Never read the developer's ~/airflow; the script does the same for itself.
+    monkeypatch.setenv("AIRFLOW_HOME", str(tmp_path / "airflow_home"))
+    return tf_configs
+
+
+@pytest.mark.airflow
+def test_scaffolding_loads_a_pipeline_dag(with_airflow, tmp_path):
+    dags, errors = with_airflow.load_dags({"demo": DEMO_DAG}, tmp_path / "dags")
+
+    assert errors == []
+    assert set(dags) == {"demo__incremental"}
+    dag = dags["demo__incremental"]
+    assert dag.get_task("ingest_needed").python_callable is ingest_needed
+    assert dag.get_task("silver__orders").trigger_rule == "none_failed"
+    assert dag.default_args["owner"] == "data-platform"  # from deploy/airflow/defaults.yml
+
+
+@pytest.mark.airflow
+def test_a_dag_dag_factory_cannot_build_is_an_error(with_airflow, tmp_path):
+    """dag-factory logs a DAG it cannot build and carries on, so the DagBag alone has no import error."""
+    broken = DEMO_DAG.replace("operators.empty.EmptyOperator", "operators.empty.NoSuchOperator")
+
+    dags, errors = with_airflow.load_dags({"demo": broken}, tmp_path / "dags")
+
+    assert dags == {}
+    assert len(errors) == 1 and "demo__incremental" in errors[0]
+
+
+# --- The examples' rendered configs ----------------------------------------------------------
+
+
+def example(name: str) -> str:
+    [path] = (ROOT / "config" / "examples").glob(f"*/{name}")
+    return path.read_text()
+
+
+def outputs(**changes) -> dict:
+    """The example outputs as tf:configs reads them: strings of JSON, as Terraform renders them."""
+    out = {
+        "configs": {"vendor": example("vendor.json"), "core_banking": example("core_banking.json")},
+        "silver_configs": {
+            "vendor": {"orders_raw": example("silver_vendor_orders.json")},
+            "core_banking": {"transactions": example("silver_core_banking_transactions.json")},
+        },
+        "dags": {"vendor": None},  # orchestrator = "aws" renders no DAG
+    }
+    return out | changes
+
+
+def test_valid_example_configs_pass(tmp_path):
+    assert tf_configs.check_outputs(outputs(), tmp_path / "dags") == []
+
+
+def test_an_invalid_bronze_config_names_its_source(tmp_path):
+    bad = json.loads(example("core_banking.json")) | {"surprise": 1}
+    configs = {"vendor": example("vendor.json"), "core_banking": json.dumps(bad)}
+
+    [error] = tf_configs.check_outputs(outputs(configs=configs), tmp_path / "dags")
+
+    assert error.startswith("configs.core_banking: ") and "surprise" in error
+
+
+def test_an_invalid_silver_config_names_its_table(tmp_path):
+    bad = json.loads(example("silver_vendor_orders.json")) | {"key": []}
+    silver = {"vendor": {"orders_raw": json.dumps(bad)}}
+
+    [error] = tf_configs.check_outputs(outputs(silver_configs=silver), tmp_path / "dags")
+
+    assert error.startswith("silver_configs.vendor.orders_raw: ")
+
+
+# --- tf:configs reads `terraform test -json -verbose` -----------------------------------------
+
+
+def terraform_test_json(path: Path, outputs: dict | None, status: str = "pass") -> Path:
+    """The messages tf:configs reads from an example's plan test (Terraform 1.17 machine-readable UI)."""
+    messages = [{"type": "version", "terraform": "1.17.2", "ui": "1.3"}]
+    if outputs is not None:
+        changes = {k: {"actions": ["create"], "before": None, "after": v} for k, v in outputs.items()}
+        messages.append({"type": "test_plan", "@testfile": "tests/plan.tftest.hcl", "@testrun": "plan",
+                         "test_plan": {"output_changes": changes}})
+    messages.append({"type": "test_summary", "test_summary": {"status": status, "passed": 1, "failed": 0}})
+    path.write_text("".join(json.dumps(m) + "\n" for m in messages))
+    return path
+
+
+def test_main_passes_valid_examples(tmp_path):
+    api = terraform_test_json(tmp_path / "api_pipeline.jsonl", outputs())
+    assert tf_configs.main([str(api)]) == 0
+
+
+def test_main_fails_on_an_invalid_config(tmp_path, capsys):
+    bad = outputs(configs={"vendor": json.dumps(json.loads(example("vendor.json")) | {"surprise": 1})})
+    api = terraform_test_json(tmp_path / "api_pipeline.jsonl", outputs())
+    db = terraform_test_json(tmp_path / "db_pipeline.jsonl", bad)
+
+    assert tf_configs.main([str(api), str(db)]) == 1
+    assert "db_pipeline: configs.vendor: " in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("rendered", "status"), [(None, "pass"), (outputs(), "fail")])
+def test_main_fails_without_a_passing_plan(tmp_path, rendered, status):
+    """A failed terraform test, or one without the `plan` run, has nothing trustworthy to validate."""
+    assert tf_configs.main([str(terraform_test_json(tmp_path / "x.jsonl", rendered, status))]) == 1

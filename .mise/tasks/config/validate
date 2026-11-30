@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-#MISE description="Validate config documents against schemas/ (api, db or silver, picked per file by its client/connection/kind key)"
-#USAGE arg "<file>" var=#true help="Config JSON files, e.g. examples/*.json"
+#MISE description="Validate config documents against config/schemas/ (api, db or silver, picked per file by its client/connection/kind key)"
+#USAGE arg "<file>" var=#true help="Config JSON files, e.g. config/examples/*/*.json"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 
@@ -16,7 +16,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator
 
 schemas = {
-    kind: Draft202012Validator(json.loads(Path(f"schemas/{name}.config.schema.json").read_text()))
+    kind: Draft202012Validator(json.loads(Path(f"config/schemas/{name}.config.schema.json").read_text()))
     for kind, name in (("api", "api_bronze"), ("db", "db_bronze"), ("silver", "silver"))
 }
 failed = False

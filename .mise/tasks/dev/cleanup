@@ -19,6 +19,10 @@ run() {
 # Only items marked "sure" in .scratch/installed-for-dev.md.
 # Brew packages and the Colima `default` profile are NOT touched: verify those by hand.
 IMAGES=(
+  bronze-api:test
+  bronze-db:test
+  bronze-db:test-pytest
+  # pre-rename tags (images were api-bronze/db-bronze before the bronze-api/bronze-db rename)
   api-bronze:test
   db-bronze:it
   db-bronze:it-pytest

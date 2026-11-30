@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+#MISE description="Fail if uv.lock or the image lock files (deploy/docker/requirements-*.lock) are stale"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+
+uv lock --check
+mise run docker:lock >/dev/null
+mise run docker:lock --db >/dev/null
+if ! git diff --exit-code --stat -- deploy/docker/requirements-api.lock deploy/docker/requirements-db.lock; then
+  echo "deploy/docker lock files are stale: run 'mise run docker:lock' and 'mise run docker:lock --db', then commit" >&2
+  exit 1
+fi

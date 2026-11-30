@@ -16,11 +16,11 @@ import connectorx as cx
 import pytest
 import sqlalchemy as sa
 
-from db_bronze.config import ChunkingConfig, CursorConfig, SourceConfig, TableConfig
-from db_bronze.extract import ColumnSpec, read_pyarrow
-from db_bronze.preflight import MIN_SERVER_VERSION, server_version
-from db_bronze.query import cursor_select, keyset_select, literal_sql
-from db_bronze.urls import connectorx_url
+from bronze.db.config import ChunkingConfig, CursorConfig, SourceConfig, TableConfig
+from bronze.db.extract import ColumnSpec, read_pyarrow
+from bronze.db.preflight import MIN_SERVER_VERSION, server_version
+from bronze.db.query import cursor_select, keyset_select, literal_sql
+from bronze.db.urls import connectorx_url
 
 from .conftest import NO_CONNECTORX, connectorx_skip_reason, fails
 

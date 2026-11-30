@@ -205,12 +205,12 @@ creates the drain-loop state machine, for Airflow to start. Output `schedule_arn
 what was created.
 
 **Paged snapshots** (db, `snapshot_state_machine = true`): the state machine is
-`examples/db_snapshot.asl.json` rendered with the function ARN; `tests/test_terraform_examples.py`
+`config/examples/stepfunctions/db_snapshot.asl.json` rendered with the function ARN; `tests/repo/test_terraform_examples.py`
 keeps the two identical. Start an execution with
 `{"source_id": "...", "table": "...", "page_size": N}` and optionally `"partition_date"`;
 every page lands under the plan's date.
 
-**Windowed backfills** (db, `backfill_state_machine = true`): `examples/db_backfill.asl.json`
+**Windowed backfills** (db, `backfill_state_machine = true`): `config/examples/stepfunctions/db_backfill.asl.json`
 rendered with the function ARN (same identity test). The manual DAG starts it (`mode=backfill`
 with `windows`), or start an execution with
 `{"source_id": "...", "table": "...", "windows": N}` and optionally `"partition_date"`;

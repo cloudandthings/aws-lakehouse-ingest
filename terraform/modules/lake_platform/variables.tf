@@ -56,7 +56,7 @@ variable "existing_database_name" {
 
   validation {
     condition     = var.existing_database_name == null || var.existing_database_name == "silver"
-    error_message = "existing_database_name must be \"silver\": silver_glue.job writes to that database."
+    error_message = "existing_database_name must be \"silver\": silver.job writes to that database."
   }
 }
 
@@ -176,7 +176,7 @@ variable "kms_key_arn" {
 }
 
 variable "create_api_repository" {
-  description = "Create the ECR repository <name_prefix>-api-bronze for the api_bronze image (docker/Dockerfile.api). False: set existing_api_repository_name."
+  description = "Create the ECR repository <name_prefix>-bronze-api for the api_bronze image (deploy/docker/Dockerfile.api). False: set existing_api_repository_name."
   type        = bool
   default     = true
 
@@ -193,7 +193,7 @@ variable "existing_api_repository_name" {
 }
 
 variable "create_db_repository" {
-  description = "Create the ECR repository <name_prefix>-db-bronze for the db_bronze image (docker/Dockerfile.db). False: set existing_db_repository_name."
+  description = "Create the ECR repository <name_prefix>-bronze-db for the db_bronze image (deploy/docker/Dockerfile.db). False: set existing_db_repository_name."
   type        = bool
   default     = true
 

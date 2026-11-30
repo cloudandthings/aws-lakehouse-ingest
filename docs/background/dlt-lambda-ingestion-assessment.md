@@ -543,7 +543,7 @@ Illustrative, not production code. Pinned versions are examples — pin whatever
 
 ```
 .
-├── docker/
+├── deploy/docker/
 │   ├── Dockerfile.api
 │   └── Dockerfile.db
 ├── requirements/
@@ -596,7 +596,7 @@ Notes:
 - `boto3` is pinned explicitly rather than relied on from the base image. dlt pulls `botocore` transitively via `s3fs`/`aiobotocore`, but not `boto3`.
 - `oracledb` runs in **thin mode** by default and requires no Oracle Instant Client. Only thick mode does, so nothing Oracle-specific is installed in the image. Confirm thin mode covers the authentication method the bank uses before relying on this.
 
-### 13.3 `docker/Dockerfile.api`
+### 13.3 `deploy/docker/Dockerfile.api`
 
 ```dockerfile
 FROM public.ecr.aws/lambda/python:3.12
@@ -618,7 +618,7 @@ CMD ["handlers.api.handler"]
 
 The `CMD` is the default handler. Each Lambda function can override it through `ImageConfig.Command`, which is what lets one image serve many functions (5.2).
 
-### 13.4 `docker/Dockerfile.db`
+### 13.4 `deploy/docker/Dockerfile.db`
 
 ```dockerfile
 FROM public.ecr.aws/lambda/python:3.12

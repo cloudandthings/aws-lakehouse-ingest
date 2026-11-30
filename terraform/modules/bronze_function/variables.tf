@@ -12,7 +12,7 @@ variable "config" {
 }
 
 variable "image_uri" {
-  description = "Container image URI (ECR), built from docker/Dockerfile.api or docker/Dockerfile.db."
+  description = "Container image URI (ECR), built from deploy/docker/Dockerfile.api or deploy/docker/Dockerfile.db."
   type        = string
 }
 

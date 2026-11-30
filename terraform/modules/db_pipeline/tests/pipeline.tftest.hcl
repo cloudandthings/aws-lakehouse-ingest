@@ -50,7 +50,7 @@ override_resource {
 
 variables {
   source_id      = "core_banking"
-  config         = jsondecode(file("../../../examples/core_banking.json"))
+  config         = jsondecode(file("../../../config/examples/db/core_banking.json"))
   image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
   vpc_id         = "vpc-1"
   subnet_ids     = ["subnet-1"]
@@ -69,8 +69,8 @@ variables {
   }
 
   silver = {
-    transactions = { config = jsondecode(file("../../../examples/silver_core_banking_transactions.json")) }
-    branches     = { config = jsondecode(file("../../../examples/silver_core_banking_branches.json")) }
+    transactions = { config = jsondecode(file("../../../config/examples/silver/silver_core_banking_transactions.json")) }
+    branches     = { config = jsondecode(file("../../../config/examples/silver/silver_core_banking_branches.json")) }
   }
 
   schedules = {
@@ -284,8 +284,8 @@ run "page_size_needs_one_full_table" {
 run "table_name_with_double_underscore" {
   command = plan
   variables {
-    config = merge(jsondecode(file("../../../examples/core_banking.json")), {
-      tables = [merge(jsondecode(file("../../../examples/core_banking.json")).tables[1], { name = "bran__ches" })]
+    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
+      tables = [merge(jsondecode(file("../../../config/examples/db/core_banking.json")).tables[1], { name = "bran__ches" })]
     })
     silver    = {}
     schedules = {}
@@ -296,7 +296,7 @@ run "table_name_with_double_underscore" {
 run "silver_kind_must_be_db" {
   command = plan
   variables {
-    silver = { branches = { config = merge(jsondecode(file("../../../examples/silver_core_banking_branches.json")), { kind = "api" }) } }
+    silver = { branches = { config = merge(jsondecode(file("../../../config/examples/silver/silver_core_banking_branches.json")), { kind = "api" }) } }
   }
   expect_failures = [var.silver]
 }

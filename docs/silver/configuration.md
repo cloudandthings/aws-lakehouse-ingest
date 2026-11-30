@@ -1,6 +1,6 @@
 # Silver configuration and job (Spark 4.1 / Glue 6.0): `silver_glue`
 
-`src/silver_glue/` is the shared, config-driven silver job
+`src/silver/` is the shared, config-driven silver job
 ([silver/design.md](design.md)). One run turns one bronze table's
 `{partition_date, mode}` folder into one Iceberg v2 table, `silver.<source_id>__<table>`.
 
@@ -21,7 +21,7 @@ modes, `derived` and `filter`, schema evolution, the quarantine table, and delet
 ```
 
 Glue's own arguments (`--JOB_NAME`, ...) are ignored. A bad argument or config fails with
-`silver_glue.config.ConfigError`. The entry point is `silver_glue.job.main(argv)`; it returns
+`silver.config.ConfigError`. The entry point is `silver.job.main(argv)`; it returns
 `{table, mode, partition_date, rows, rejects}` (`rows`: rows changed or added; for `scd2`,
 versions inserted, changed or removed), plus `current_view` for `scd2` (see below).
 
@@ -41,8 +41,8 @@ create the `silver` database.
 ## Config
 
 One JSON document per silver table, validated by `silver_glue/config.py` (authoritative) and
-mirrored by `schemas/silver.config.schema.json` (`mise run config:validate` picks it by the
-`kind` key). Example: [examples/silver_vendor_orders.json](../../examples/silver_vendor_orders.json).
+mirrored by `config/schemas/silver.config.schema.json` (`mise run config:validate` picks it by the
+`kind` key). Example: [config/examples/silver/silver_vendor_orders.json](../../config/examples/silver/silver_vendor_orders.json).
 The keys are the table in [silver/design.md S3](design.md#s3-the-config); unknown keys
 are rejected.
 

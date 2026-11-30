@@ -8,8 +8,8 @@ config in the function's `CONFIG_JSON`.
 
 | Setting | api_bronze | db_bronze | Why |
 |---|---|---|---|
-| Package | `docker/Dockerfile.api` (arm64 or x86_64) | `docker/Dockerfile.db` (x86_64 only) | dlt with pyarrow is far over the 250 MB zip limit |
-| Handler (image default) | `api_bronze.handler.handler` | `db_bronze.handler.handler` | |
+| Package | `deploy/docker/Dockerfile.api` (arm64 or x86_64) | `deploy/docker/Dockerfile.db` (x86_64 only) | dlt with pyarrow is far over the 250 MB zip limit |
+| Handler (image default) | `bronze.api.handler.handler` | `bronze.db.handler.handler` | |
 | Timeout | 900 s | 900 s; at least the margin plus the slowest page | Split loading uses the remaining time; runs that cannot stop early must finish in it |
 | Memory | Start at 1–2 GB; measure. A page is held several times over (bytes, text, parsed, Arrow): size to the largest page | ~1 GB covers the fixed cost; measure the largest table ([Memory sizing](#memory-sizing)) | |
 | Ephemeral storage | 2–10 GB | 2–10 GB | dlt buffers files in `/tmp` before upload |
@@ -37,23 +37,23 @@ writable) and turn dlt telemetry off.
 
 ## Images
 
-`docker/Dockerfile.api` builds the api image (arm64 or x86_64):
+`deploy/docker/Dockerfile.api` builds the api image (arm64 or x86_64):
 
 ```sh
-mise run docker:lock             # docker/requirements-api.lock from uv.lock
+mise run docker:lock             # deploy/docker/requirements-api.lock from uv.lock
 mise run docker:build            # lock + image (-t tag, -p linux/arm64|linux/amd64)
 mise run docker:smoke            # invoked through the Lambda emulator
 ```
 
-One **x86_64** image holds every driver (`docker/Dockerfile.db`, about 1.2-1.5 GB):
+One **x86_64** image holds every driver (`deploy/docker/Dockerfile.db`, about 1.2-1.5 GB):
 `msodbcsql18` and unixODBC, Oracle Instant Client Basic (thick mode, always), ibm_db's
 clidriver (x86_64 wheels only, hence no arm64 build), PyMySQL, psycopg. Build arguments
 (`MSSQL_REPO_URL`, `ORACLE_IC_URL`, `ORACLE_IC_SHA256`) point at internal mirrors.
-`CMD` is `db_bronze.handler.handler`. Least privilege is enforced per function through
+`CMD` is `bronze.db.handler.handler`. Least privilege is enforced per function through
 IAM and a read-only database user, not by the image.
 
 ```sh
-mise run docker:lock --db        # docker/requirements-db.lock from uv.lock
+mise run docker:lock --db        # deploy/docker/requirements-db.lock from uv.lock
 mise run docker:build --db       # lock + image (linux/amd64 only)
 mise run docker:smoke --db       # drivers, Instant Client, SQLite on both backends
 ```
@@ -86,7 +86,7 @@ real table has **not** been measured yet.
   (`ingest_needed` → ingest → one Glue task per silver table) plus `<source_id>__manual`,
   and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-api_pipeline-and-db_pipeline)).
   Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
-  Deploy the `airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
+  Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** schedule `{"source_id": ...}`. With split loading, a Step Function
   loops while `is_empty` is false. It fixes the run date once (the event's
   `partition_date`, else the UTC date the execution started) and passes it to every
@@ -99,10 +99,10 @@ real table has **not** been measured yet.
   state rows, so they must never share a pipeline name with a concurrently running
   incremental.
 - **db paged snapshots** run `plan`, a `Map` over the pages, then `finalize`:
-  [examples/db_snapshot.asl.json](../examples/db_snapshot.asl.json). Every page gets the
+  [config/examples/stepfunctions/db_snapshot.asl.json](../config/examples/stepfunctions/db_snapshot.asl.json). Every page gets the
   plan's `partition_date`.
 - **db windowed backfills** run `plan` (`plan: backfill`), then a `Map` over the windows,
-  each a `mode: backfill` invocation: [examples/db_backfill.asl.json](../examples/db_backfill.asl.json).
+  each a `mode: backfill` invocation: [config/examples/stepfunctions/db_backfill.asl.json](../config/examples/stepfunctions/db_backfill.asl.json).
   Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
   the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
   `mode=backfill` partition before re-running a failed execution. Enable it with
@@ -158,8 +158,8 @@ of the pair; setting both, or neither, fails `plan`. The outputs are the same ei
 | Component | Create (default) | Bring |
 |---|---|---|
 | Lake bucket | `create_bucket`: `<name_prefix>-lake` | `existing_bucket_name` |
-| api ECR repository | `create_api_repository`: `<name_prefix>-api-bronze` | `existing_api_repository_name` |
-| db ECR repository | `create_db_repository`: `<name_prefix>-db-bronze` | `existing_db_repository_name` |
+| api ECR repository | `create_api_repository`: `<name_prefix>-bronze-api` | `existing_api_repository_name` |
+| db ECR repository | `create_db_repository`: `<name_prefix>-bronze-db` | `existing_db_repository_name` |
 | Glue database | `create_database`: `silver` (the name is fixed: the job writes to `glue_catalog.silver`) | `existing_database_name`, which must be `silver` |
 | Glue role (silver job, and maintenance unless separated) | `create_glue_role`: `<name_prefix>-silver-glue` | `existing_glue_role_arn` |
 | Maintenance role (optional; default: the Glue role) | `create_maintenance_role`: `<name_prefix>-iceberg-maintenance` | `existing_maintenance_role_arn` |

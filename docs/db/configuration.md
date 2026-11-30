@@ -3,8 +3,8 @@
 One config document = one database connection = one dlt pipeline = one Lambda function.
 Unknown keys are rejected, and every static rule fails with `ConfigError` and a message
 that says how to fix it. Configs live at `${CONFIG_URI}/${source_id}.json` (any fsspec
-URL) or inline in the event as `config`. Example: `examples/core_banking.json`.
-JSON Schema: `schemas/db_bronze.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
+URL) or inline in the event as `config`. Example: `config/examples/db/core_banking.json`.
+JSON Schema: `config/schemas/db_bronze.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
 
 ```json
 {

@@ -20,7 +20,7 @@ Every event may also carry **`tables`**: a non-empty list of resource `name`s. O
 resources run (in every mode); the other resources are not read and their cursors are left
 untouched. An empty list, a non-list or an unknown name fails with `ConfigError`.
 
-Sample events: `examples/events.json`.
+Sample events: `config/examples/api/events.json`.
 
 - Endpoints without `incremental` can only run as `mode=full`.
 - **Upper bounds.** When the API has an `end_param`, the window is sent to it. Without
