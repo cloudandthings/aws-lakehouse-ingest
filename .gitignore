@@ -258,5 +258,6 @@ mise.local.toml
 .tflint.d/
 terraform/modules/**/.terraform.lock.hcl
 
-# Agent skill config
+# Agent skill config (local only; CLAUDE.local.md points at it)
 .agents
+CLAUDE.local.md

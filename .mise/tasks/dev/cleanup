@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-set -euo pipefail
-#MISE description="Remove tools/images/VMs installed for dev (see .scratch/installed-for-dev.md). Dry run unless --yes"
+#MISE description="Remove dev images, the colima mssql VM, .venv and mise tools. Dry run unless --yes"
 #USAGE flag "--yes" help="Actually delete (default: only print what would be removed)"
 #USAGE flag "--keep-tools" help="Keep mise-installed python/uv/java"
 #USAGE flag "--keep-colima" help="Keep the Colima mssql VM"
+set -euo pipefail
 
 cd "$MISE_PROJECT_ROOT"
 
@@ -16,7 +16,7 @@ run() {
   fi
 }
 
-# Only items marked "sure" in .scratch/installed-for-dev.md.
+# The images the docker:* and test:integration tasks build or pull.
 # Brew packages and the Colima `default` profile are NOT touched: verify those by hand.
 IMAGES=(
   bronze-api:test

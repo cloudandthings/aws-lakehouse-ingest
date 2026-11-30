@@ -72,6 +72,11 @@ class IncrementalConfig:
         return parse_utc(self.initial_value, "initial_value")
 
 
+def _check_paginator(paginator: Any, where: str) -> None:
+    if not isinstance(paginator, dict) or paginator.get("type", "auto") == "auto":
+        raise ConfigError(f"{where} must name a type; auto-detection is not allowed")
+
+
 @dataclass(frozen=True)
 class ResourceConfig:
     name: str  # bronze table name, e.g. "orders_raw"
@@ -89,6 +94,8 @@ class ResourceConfig:
             path_keys(self.records_path)
         except ValueError as e:
             raise ConfigError(str(e)) from e
+        if self.paginator is not None:
+            _check_paginator(self.paginator, f"resources[{self.name}].paginator")
 
 
 @dataclass(frozen=True)
@@ -99,8 +106,7 @@ class ClientConfig:
     headers: dict[str, Any] = field(default_factory=dict)  # values may be secret refs
 
     def __post_init__(self) -> None:
-        if not isinstance(self.paginator, dict) or self.paginator.get("type", "auto") == "auto":
-            raise ConfigError("client.paginator must name a type; auto-detection is not allowed")
+        _check_paginator(self.paginator, "client.paginator")
 
 
 @dataclass(frozen=True)

@@ -110,17 +110,3 @@ Request flow: `handler.handler` → `config.SourceConfig` / `RunRequest` → `pi
 ## Status
 
 Unit/integration tested locally and image smoke-tested via the emulator. Not yet validated: real S3, real Lambda, Glue 6.0, Step Functions, a real Terraform apply, and Airflow (DAGs only loaded into a local `DagBag`). db_bronze additionally passed its integration suite on Postgres, MySQL, SQL Server, Oracle and Db2, with the unverified items listed in docs/open-items.md. `silver_glue` is tested only against a local Iceberg catalog, never on Glue. See docs/open-items.md.
-
-## Agent skills
-
-### Issue tracker
-
-Issues live as local markdown files under `.scratch/<feature>/` (no remote tracker). See `.agents/issue-tracker.md`.
-
-### Triage labels
-
-Default five-role vocabulary (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`), recorded as `Status:` lines in issue files. See `.agents/triage-labels.md`.
-
-### Domain docs
-
-Single-context: one `GLOSSARY.md` + `docs/adr/` at repo root. See `.agents/domain.md`.
