@@ -172,6 +172,8 @@ class SilverConfig:
                 _text(value, where)
         if self.write_mode not in WRITE_MODES:
             raise ConfigError(f"write_mode must be one of {WRITE_MODES}, got {self.write_mode!r}")
+        if self.soft_delete is not None and self.write_mode != "scd2":
+            raise ConfigError("soft_delete needs write_mode scd2 (only scd2 has an _is_deleted column)")
         if self.write_mode == "append" and self.cursor is None:
             raise ConfigError("write_mode append deduplicates on key + cursor: cursor is required")
         if self.history_partition not in HISTORY_PARTITIONS:

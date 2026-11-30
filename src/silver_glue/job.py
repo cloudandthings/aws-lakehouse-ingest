@@ -88,8 +88,6 @@ def main(argv: Sequence[str] | None = None) -> dict:
     """Run one silver table for one bronze partition. Returns a summary; raises on any failure."""
     args = parse_args(argv)
     cfg: SilverConfig = args.config
-    if cfg.soft_delete and cfg.write_mode != "scd2":
-        raise ConfigError("soft_delete needs write_mode scd2 (only scd2 has an _is_deleted column)")
     spark = session(args.warehouse)
     name = f"{CATALOG}.{DATABASE}.{cfg.silver_table}"
     summary = {"table": name, "mode": args.mode, "partition_date": args.day.isoformat(), "rows": 0, "rejects": 0}
