@@ -3,7 +3,7 @@
 #
 # Build from the repo root (the build context must contain src/ and deploy/docker/):
 #   uv export --no-dev --no-emit-project --extra aws --format requirements-txt -o deploy/docker/requirements-api.lock
-#   docker build -f deploy/docker/Dockerfile.api --platform linux/arm64 -t api-bronze .
+#   docker build -f deploy/docker/Dockerfile.api --platform linux/arm64 -t bronze-api .
 # Use linux/amd64 for x86_64 functions. The function's architecture must match.
 FROM public.ecr.aws/lambda/python:3.13
 

@@ -8,7 +8,7 @@
    and checks that Parquet lands.
 
     mise run docker:smoke --db
-    uv run python scripts/smoke_db_image.py db-bronze:test
+    uv run python scripts/smoke_db_image.py bronze-db:test
 """
 
 from __future__ import annotations
@@ -165,4 +165,4 @@ def main(image: str) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "db-bronze:test")
+    main(sys.argv[1] if len(sys.argv) > 1 else "bronze-db:test")

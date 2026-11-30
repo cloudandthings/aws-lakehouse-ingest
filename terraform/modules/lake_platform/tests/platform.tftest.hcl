@@ -54,8 +54,8 @@ run "create_all" {
   }
 
   assert {
-    condition     = { for k, r in aws_ecr_repository.this : k => r.name } == { api = "test-api-bronze", db = "test-db-bronze" }
-    error_message = "Created repositories are named <name_prefix>-api-bronze and <name_prefix>-db-bronze."
+    condition     = { for k, r in aws_ecr_repository.this : k => r.name } == { api = "test-bronze-api", db = "test-bronze-db" }
+    error_message = "Created repositories are named <name_prefix>-bronze-api and <name_prefix>-bronze-db."
   }
 
   assert {
@@ -208,9 +208,9 @@ run "bring_all" {
     create_bucket                = false
     existing_bucket_name         = "test-lake"
     create_api_repository        = false
-    existing_api_repository_name = "shared-api-bronze"
+    existing_api_repository_name = "shared-bronze-api"
     create_db_repository         = false
-    existing_db_repository_name  = "shared-db-bronze"
+    existing_db_repository_name  = "shared-bronze-db"
     create_database              = false
     existing_database_name       = "silver"
     create_glue_role             = false

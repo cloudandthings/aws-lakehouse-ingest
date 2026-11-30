@@ -96,7 +96,7 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
 |---|---|---|
 | Unit | Config validation, default-backend resolution, URL building (SQLAlchemy and ConnectorX), query compilation for every dialect (offline `compile()`), keyset and paging SQL, the preflight rules against fake reflected metadata, `naive_timezone` conversion, error wrapping (including a synthetic `PanicException`), the backend-change guard. An end-to-end run against **SQLite** on both the `connectorx` and `pyarrow` backends: modes, state restore, lag, keyset, plan/page/finalize, manifests. | Anywhere. No network, no Docker. |
 | Integration (`-m integration`) | The same scenarios against docker-compose: Postgres, MySQL 8.4, SQL Server 2022, Oracle Free, Db2 Community (x86 only). Type matrices per engine, including the deny-listed and high-scale decimal columns. Server-version floors. Spike measurements ([db/design.md](db/design.md#spikes)). | Dev machine or CI with Docker |
-| Image | The integration scenarios invoked through the Lambda Runtime Interface Emulator inside the built `db-bronze` image (`mise run test:integration --image`; `docker:smoke --db` runs a SQLite smoke test), proving drivers, Instant Client and ODBC registration. | Dev machine or CI with Docker |
+| Image | The integration scenarios invoked through the Lambda Runtime Interface Emulator inside the built `bronze-db` image (`mise run test:integration --image`; `docker:smoke --db` runs a SQLite smoke test), proving drivers, Instant Client and ODBC registration. | Dev machine or CI with Docker |
 
 Kerberos is not tested ([db/design.md](db/design.md#decisions) D11). The db layers run through `test:integration`, plus `--db` flags on `docker:lock`, `docker:build` and `docker:smoke`.
 

@@ -158,8 +158,8 @@ of the pair; setting both, or neither, fails `plan`. The outputs are the same ei
 | Component | Create (default) | Bring |
 |---|---|---|
 | Lake bucket | `create_bucket`: `<name_prefix>-lake` | `existing_bucket_name` |
-| api ECR repository | `create_api_repository`: `<name_prefix>-api-bronze` | `existing_api_repository_name` |
-| db ECR repository | `create_db_repository`: `<name_prefix>-db-bronze` | `existing_db_repository_name` |
+| api ECR repository | `create_api_repository`: `<name_prefix>-bronze-api` | `existing_api_repository_name` |
+| db ECR repository | `create_db_repository`: `<name_prefix>-bronze-db` | `existing_db_repository_name` |
 | Glue database | `create_database`: `silver` (the name is fixed: the job writes to `glue_catalog.silver`) | `existing_database_name`, which must be `silver` |
 | Glue role (silver job, and maintenance unless separated) | `create_glue_role`: `<name_prefix>-silver-glue` | `existing_glue_role_arn` |
 | Maintenance role (optional; default: the Glue role) | `create_maintenance_role`: `<name_prefix>-iceberg-maintenance` | `existing_maintenance_role_arn` |

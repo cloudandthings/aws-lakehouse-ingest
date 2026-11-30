@@ -2,8 +2,8 @@
 
 locals {
   repositories = merge(
-    var.create_api_repository ? { api = "${var.name_prefix}-api-bronze" } : {},
-    var.create_db_repository ? { db = "${var.name_prefix}-db-bronze" } : {},
+    var.create_api_repository ? { api = "${var.name_prefix}-bronze-api" } : {},
+    var.create_db_repository ? { db = "${var.name_prefix}-bronze-db" } : {},
   )
   existing_repositories = merge(
     var.create_api_repository ? {} : { api = var.existing_api_repository_name },
