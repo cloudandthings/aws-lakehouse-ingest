@@ -35,7 +35,7 @@ import os
 from bronze_common.handler import find_in_chain, lambda_budget, load_config
 
 # module scope: imported during the init phase, not on every invocation
-from .config import RunRequest, SourceConfig
+from .config import ConfigError, RunRequest, SourceConfig
 from .envelope import BrokenPageError
 from .pipeline import run_pipeline
 
@@ -43,7 +43,7 @@ logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), force=True)
 log = logging.getLogger("api_bronze")
 
 def handler(event: dict, context) -> dict:
-    cfg = load_config(event, SourceConfig)
+    cfg = load_config(event, SourceConfig, ConfigError)
     req = RunRequest.from_event(event)
     budget = lambda_budget(context) if req.mode == "incremental" else None
     log.info(

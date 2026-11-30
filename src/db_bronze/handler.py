@@ -57,7 +57,7 @@ import os
 from bronze_common.handler import find_in_chain, lambda_budget, load_config
 
 from . import metrics
-from .config import RunRequest, SourceConfig
+from .config import ConfigError, RunRequest, SourceConfig
 from .errors import DbBronzeError
 from .pipeline import run_pipeline
 
@@ -71,7 +71,7 @@ if lib_dir := os.environ.get("ORACLE_CLIENT_LIB_DIR"):
     oracledb.init_oracle_client(lib_dir=lib_dir)
 
 def handler(event: dict, context) -> dict:
-    cfg = load_config(event, SourceConfig)
+    cfg = load_config(event, SourceConfig, ConfigError)
     req = RunRequest.from_event(event)
     budget = lambda_budget(context) if req.mode == "incremental" else None
     log.info(json.dumps({"event": "run start", "pipeline": cfg.pipeline_name, "mode": req.mode}))
