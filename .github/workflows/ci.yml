@@ -1,6 +1,7 @@
 # CI: every step is a mise task, so a local `mise run <task>` reproduces it.
 # The single required status check on main is the `CI OK` job at the bottom; add or
-# remove jobs above it freely without touching the branch ruleset.
+# remove jobs above it freely without touching the branch ruleset. On pull requests the
+# `changes` job skips jobs whose inputs did not change (a new job needs a filter there).
 name: CI
 
 on:
@@ -22,7 +23,100 @@ env:
   FORCE_COLOR: "1"
 
 jobs:
+  changes:
+    # Which jobs a pull request needs, from the paths it changes. Pushes to main and manual
+    # runs run every job. A job skipped here counts as passing in `CI OK`. Not a mise task:
+    # dorny/paths-filter reads the PR's file list from the API, which a task would re-implement.
+    # Each filter lists what its job's tasks read; `shared` (tooling, locks, this file) runs all.
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      lint: ${{ github.event_name != 'pull_request' || steps.filter.outputs.lint == 'true' }}
+      unit: ${{ github.event_name != 'pull_request' || steps.filter.outputs.unit == 'true' }}
+      spark: ${{ github.event_name != 'pull_request' || steps.filter.outputs.spark == 'true' }}
+      airflow: ${{ github.event_name != 'pull_request' || steps.filter.outputs.airflow == 'true' }}
+      terraform: ${{ github.event_name != 'pull_request' || steps.filter.outputs.terraform == 'true' }}
+      image-api: ${{ github.event_name != 'pull_request' || steps.filter.outputs.image-api == 'true' }}
+      image-db: ${{ github.event_name != 'pull_request' || steps.filter.outputs.image-db == 'true' }}
+    steps:
+      - uses: dorny/paths-filter@v4
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            shared: &shared
+              - .github/workflows/**
+              - mise.toml
+              - pyproject.toml
+              - uv.lock
+              - .mise/tasks/setup
+            lint:
+              - *shared
+              - "**/*.py"
+              - .mise/tasks/lint
+              - .mise/tasks/lock/**
+              - .mise/tasks/config/**
+              - .mise/tasks/docker/lock
+              - deploy/docker/*.lock
+              - config/**
+            unit:
+              # docs/ is here: tests/db, tests/silver and tests/repo check the docs against the code.
+              - *shared
+              - src/**
+              - tests/**
+              - config/**
+              - docs/**
+              - deploy/**
+              - scripts/**
+              - terraform/**
+              - .mise/tasks/test/**
+            spark:
+              - *shared
+              - src/**
+              - tests/conftest.py
+              - tests/silver/**
+              - .mise/tasks/test/**
+              - .mise/tasks/silver/**
+            airflow:
+              - *shared
+              - src/**
+              - deploy/airflow/**
+              - tests/conftest.py
+              - tests/orchestration/**
+              - config/**
+              - scripts/**
+              - .mise/tasks/test/**
+            terraform:
+              - *shared
+              - src/**
+              - terraform/**
+              - config/**
+              - deploy/airflow/**
+              - scripts/**
+              - .mise/tasks/tf/**
+            image-api:
+              - *shared
+              - src/bronze/__init__.py
+              - src/bronze/common/**
+              - src/bronze/api/**
+              - deploy/docker/**
+              - .mise/tasks/docker/**
+            image-db:
+              - *shared
+              - src/bronze/__init__.py
+              - src/bronze/common/**
+              - src/bronze/db/**
+              - deploy/docker/**
+              - scripts/smoke_db_image.py
+              - .mise/tasks/docker/**
+
   lint:
+    needs: changes
+    if: needs.changes.outputs.lint == 'true'
     name: Lint, locks, config schemas
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -38,6 +132,8 @@ jobs:
       - run: mise run config:validate config/examples/*/*.json
 
   unit:
+    needs: changes
+    if: needs.changes.outputs.unit == 'true'
     name: Unit tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -51,6 +147,8 @@ jobs:
       - run: mise run test:unit
 
   spark:
+    needs: changes
+    if: needs.changes.outputs.spark == 'true'
     name: Spark (silver) tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -68,6 +166,8 @@ jobs:
       - run: mise run test:spark
 
   airflow:
+    needs: changes
+    if: needs.changes.outputs.airflow == 'true'
     name: Airflow scaffolding tests
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -81,6 +181,8 @@ jobs:
       - run: mise run test:airflow
 
   terraform:
+    needs: changes
+    if: needs.changes.outputs.terraform == 'true'
     name: Terraform (fmt, validate, test, lint, configs)
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -105,6 +207,8 @@ jobs:
     # which a container on a Linux host cannot reach through host-gateway (it works on
     # Docker Desktop). Run `mise run docker:smoke` locally. Native arm64 runner, the
     # image's Lambda architecture.
+    needs: changes
+    if: needs.changes.outputs.image-api == 'true'
     name: api_bronze image (build)
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
@@ -114,6 +218,8 @@ jobs:
       - run: mise run docker:build
 
   image-db:
+    needs: changes
+    if: needs.changes.outputs.image-db == 'true'
     name: db_bronze image (build + smoke)
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -131,7 +237,7 @@ jobs:
     # failed or was cancelled; skipped jobs count as passing.
     name: CI OK
     if: always()
-    needs: [lint, unit, spark, airflow, terraform, image-api, image-db]
+    needs: [changes, lint, unit, spark, airflow, terraform, image-api, image-db]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
