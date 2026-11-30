@@ -5,16 +5,16 @@ from __future__ import annotations
 import json
 import os
 import posixpath
-import sys
 
 import fsspec
 
 MIN_BUDGET_S = 60.0  # never less than this, whatever Lambda has left
 
 
-def load_config[C](event: dict, config_cls: type[C]) -> C:
+def load_config[C](event: dict, config_cls: type[C], error: type[Exception]) -> C:
     """`config_cls` (a SourceConfig) from, in order: env `CONFIG_JSON`, the event's inline `config`, or
-    `${CONFIG_URI}/${source_id}.json`. With CONFIG_JSON set, `source_id` is optional.
+    `${CONFIG_URI}/${source_id}.json`. With CONFIG_JSON set, `source_id` is optional. `error` is the
+    package's own ConfigError, raised when CONFIG_JSON is not JSON.
 
     CONFIG_URI is any fsspec URL (`s3://config-bucket/sources`, `file:///opt/config`).
     """
@@ -23,7 +23,6 @@ def load_config[C](event: dict, config_cls: type[C]) -> C:
         try:
             data = json.loads(text)
         except ValueError as e:
-            error = sys.modules[config_cls.__module__].ConfigError  # the package's own ConfigError
             raise error(f"CONFIG_JSON is not valid JSON: {e}") from e
         return config_cls.from_dict(data)
     if "config" in event:

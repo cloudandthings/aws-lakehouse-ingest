@@ -54,7 +54,7 @@ output "snapshot_state_machine_arn" {
 }
 
 output "backfill_state_machine_arn" {
-  description = "Windowed-backfill state machine (null unless backfill_state_machine). Start it with {\"source_id\", \"table\", \"windows\", \"partition_date\"}; then re-run silver with the manual DAG (mode backfill, that run_date)."
+  description = "Windowed-backfill state machine (null unless backfill_state_machine). The manual DAG starts it (mode backfill with windows); by hand, start it with {\"source_id\", \"table\", \"windows\", \"partition_date\"}, then re-run silver with the manual DAG (mode backfill, that run_date)."
   value       = one(module.parallel[*].backfill_state_machine_arn)
 }
 

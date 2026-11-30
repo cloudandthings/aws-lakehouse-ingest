@@ -14,6 +14,7 @@ module "platform" {
 
   name_prefix        = var.name_prefix
   glue_artifacts_dir = var.glue_artifacts_dir # `mise run silver:package` output
+  dag_bucket         = var.dag_bucket         # the weekly maintenance DAG, next to the pipeline's
 }
 
 resource "aws_sns_topic" "alarms" {

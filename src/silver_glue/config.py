@@ -9,9 +9,11 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
 from bronze_common.config import strict_builder
+from bronze_common.layout import partition_folder
 
 KINDS = ("api", "db")
 WRITE_MODES = ("scd2", "scd1", "append")
@@ -85,6 +87,14 @@ class SilverConfig:
     def silver_table(self) -> str:
         """`<source_id>__<table>`: the table's name in the `silver` database."""
         return f"{self.source_id}__{self.table}"
+
+    def bronze_dataset(self, bronze_root: str) -> str:
+        """`<bronze_root>/<source_id>`: a pipeline's bronze `dataset_name` is its `source_id`."""
+        return f"{bronze_root.rstrip('/')}/{self.source_id}"
+
+    def bronze_partition(self, bronze_root: str, mode: str, day: date) -> str:
+        """The bronze folder one run reads: `{table, partition_date, mode}` in the bronze layout."""
+        return f"{self.bronze_dataset(bronze_root)}/{partition_folder(self.table, day, mode)}"
 
     @property
     def column_names(self) -> list[str]:
@@ -172,6 +182,8 @@ class SilverConfig:
                 _text(value, where)
         if self.write_mode not in WRITE_MODES:
             raise ConfigError(f"write_mode must be one of {WRITE_MODES}, got {self.write_mode!r}")
+        if self.soft_delete is not None and self.write_mode != "scd2":
+            raise ConfigError("soft_delete needs write_mode scd2 (only scd2 has an _is_deleted column)")
         if self.write_mode == "append" and self.cursor is None:
             raise ConfigError("write_mode append deduplicates on key + cursor: cursor is required")
         if self.history_partition not in HISTORY_PARTITIONS:

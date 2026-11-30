@@ -82,3 +82,23 @@ output "silver_glue_zip" {
   description = "S3 URI of silver_glue.zip (--extra-py-files for custom silver jobs; null when no job is on)."
   value       = length(local.artifacts) == 0 ? null : local.artifact_uri["silver_glue.zip"]
 }
+
+output "maintenance_dag_yaml" {
+  description = "The rendered dag-factory YAML of the weekly maintenance DAG (null when the DAG or the maintenance job is off)."
+  value       = local.maintenance_dag_yaml
+}
+
+output "maintenance_dag_id" {
+  description = "Id of the maintenance DAG (null when off)."
+  value       = local.maintenance_dag ? local.maintenance_dag_id : null
+}
+
+output "maintenance_dag_s3_uri" {
+  description = "Where the maintenance DAG YAML was written (null without dag_bucket or when off)."
+  value       = length(aws_s3_object.maintenance_dag) == 0 ? null : "s3://${var.dag_bucket}/${local.maintenance_dag_key}"
+}
+
+output "maintenance_airflow_policy_json" {
+  description = "IAM policy for the Airflow role: run the maintenance job (null when the DAG is off)."
+  value       = local.maintenance_dag ? local.maintenance_airflow_policy_json : null
+}

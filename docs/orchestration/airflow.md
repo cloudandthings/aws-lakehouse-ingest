@@ -20,7 +20,7 @@ to (`dag_bucket`, `dag_prefix` default `dags`):
 |---|---|
 | `lake_dags.py` | The loader: `load_yaml_dags` over every `*.yaml` under its own folder, with `defaults.yml` merged in. A YAML dag-factory cannot build is logged and skipped, not an import error; `mise run tf:configs` catches it before apply |
 | `defaults.yml` | `default_args` for every DAG: `owner` (`data-platform`), `retries` (1), `retry_delay` (5 minutes). A DAG's own keys win. Only `*.yaml` files are DAG files, so the `.yml` name keeps it out |
-| `lake_airflow.py` | The `ingest_needed` callable, imported from the DAGs folder by its dotted path `lake_airflow.ingest_needed` (the modules' `airflow.ingest_needed_callable`) |
+| `lake_airflow.py` | The `ingest_needed` callable, imported from the DAGs folder by its dotted path `lake_airflow.ingest_needed` (the modules' `airflow.ingest_needed_callable`), and `ingest_route` (db `airflow.ingest_route_callable`), the manual DAG's branch to the windowed-backfill state machine |
 
 Change `owner` or the retries in `defaults.yml` to suit. A retry re-invokes the ingest Lambda
 (an incremental source resumes from the state in bronze) or re-runs a silver job for the same
@@ -49,6 +49,14 @@ of the run. It reaches ingestion as `partition_date` and every Glue run as `--pa
 | `window_start`, `window_end` | empty | `mode=backfill`: the window, ISO-8601 or an integer cursor (end exclusive) |
 | `tables` | empty | Bronze tables to ingest. Empty: the incremental tables, or every table for `mode=full` |
 | `force_ingest` | `false` | Ingest even though `run_date` is not today |
+| `windows` | empty | Only with a windowed-backfill state machine (db `backfill_state_machine = true`). `mode=backfill`: split one table's whole cursor range into this many windows and run them in parallel through the state machine. Needs exactly one table (`tables`, or the only incremental table) and no `window_start`/`window_end` |
+
+With `windows` available, an `ingest_route` task (`BranchPythonOperator`) follows `ingest_needed`:
+`ingest_route(mode, windows, tables, window_start, window_end)` returns `ingest_windows` (start the
+state machine with `{"source_id", "table", "windows", "partition_date"}` and wait for it) when
+`windows` is set, else `ingest` (invoke the function). A `windows` it cannot run (another mode,
+not exactly one table, a window bound set, not a positive integer) fails the task. The silver
+tasks wait for whichever ingest ran (`none_failed`).
 
 ## Re-runs
 
@@ -63,9 +71,10 @@ tasks still run (`trigger_rule: none_failed`) against that date's bronze. An unr
   today's changes under the old date.
 - **Re-land a past date's `full` snapshot:** trigger `<source_id>__manual` with `mode=full`,
   that `run_date` and `force_ingest` on.
-- **Backfill:** trigger `<source_id>__manual` with `mode=backfill` and the window. Leave
-  `run_date` empty (today), so ingestion runs; the backfill lands under today's date and silver
-  reads it from there.
+- **Backfill:** trigger `<source_id>__manual` with `mode=backfill` and the window (one
+  invocation), or, with a windowed-backfill state machine, with `windows` and one table (the
+  table's whole cursor range in parallel windows). Leave `run_date` empty (today), so ingestion
+  runs; the backfill lands under today's date and silver reads it from there.
 
 ## Assets
 
@@ -74,6 +83,14 @@ Each silver task emits an Airflow Asset for its table: name `silver.<source_id>_
 with both: `schedule=[Asset(name="silver.<source_id>__<table>", uri="iceberg://glue_catalog/silver/<source_id>__<table>")]`
 (`airflow.sdk.Asset`). The Asset is emitted when the Glue task succeeds, also when ingestion
 was skipped.
+
+## The maintenance DAG
+
+`lake_platform` renders one more DAG, `iceberg_maintenance`: weekly (`maintenance_schedule`,
+default Sunday 03:00 UTC), one `GlueJobOperator` running the maintenance job on the `silver`
+database ([../silver/maintenance.md](../silver/maintenance.md)). It needs no pool and no
+scaffolding beyond the loader; attach the platform's `maintenance_airflow_policy_json` to the
+Airflow role. Its id has no `__`, so it never collides with a pipeline DAG.
 
 ## Checking before apply
 

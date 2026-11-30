@@ -30,8 +30,8 @@ output "silver_configs" {
 }
 
 output "dags" {
-  description = "Rendered DAG YAML per source (also written to dag_bucket)."
-  value       = { core_banking = module.core_banking.dag_yaml }
+  description = "Rendered DAG YAML per source and the platform's maintenance DAG (also written to dag_bucket)."
+  value       = { core_banking = module.core_banking.dag_yaml, iceberg_maintenance = module.platform.maintenance_dag_yaml }
 }
 
 output "pools" {
@@ -40,11 +40,11 @@ output "pools" {
 }
 
 output "airflow_policy_json" {
-  description = "Policy per source for the Airflow role."
-  value       = { core_banking = module.core_banking.airflow_policy_json }
+  description = "Policy per source, and for the maintenance DAG, for the Airflow role."
+  value       = { core_banking = module.core_banking.airflow_policy_json, iceberg_maintenance = module.platform.maintenance_airflow_policy_json }
 }
 
 output "backfill_state_machine_arn" {
-  description = "Start a windowed backfill here."
+  description = "The windowed-backfill state machine core_banking__manual starts (mode=backfill with windows); also startable by hand."
   value       = module.core_banking.backfill_state_machine_arn
 }

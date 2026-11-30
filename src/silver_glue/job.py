@@ -26,7 +26,7 @@ from pyspark.sql import functions as F
 from bronze_common.config import partition_date
 
 from .config import MODES, ConfigError, SilverConfig
-from .quarantine import quarantine, quarantine_table
+from .quarantine import quarantine, set_retention
 from .readers import read_api, read_db
 from .scd2 import current_view, guard_missing_snapshot, write_scd2
 from .write import write
@@ -88,8 +88,6 @@ def main(argv: Sequence[str] | None = None) -> dict:
     """Run one silver table for one bronze partition. Returns a summary; raises on any failure."""
     args = parse_args(argv)
     cfg: SilverConfig = args.config
-    if cfg.soft_delete and cfg.write_mode != "scd2":
-        raise ConfigError("soft_delete needs write_mode scd2 (only scd2 has an _is_deleted column)")
     spark = session(args.warehouse)
     name = f"{CATALOG}.{DATABASE}.{cfg.silver_table}"
     summary = {"table": name, "mode": args.mode, "partition_date": args.day.isoformat(), "rows": 0, "rejects": 0}
@@ -99,21 +97,20 @@ def main(argv: Sequence[str] | None = None) -> dict:
             guard_missing_snapshot(spark, cfg, name)  # no bronze file = an empty snapshot
         log.info("no bronze for %s: nothing to do", summary)
         return summary
+    rows = apply_expressions(cfg, batch.rows)
+    if cfg.write_mode == "scd2":
+        summary["rows"] = write_scd2(spark, cfg, rows, name, args.mode, batch.rejected_keys)
+        summary["current_view"] = current_view(spark, name)
+    else:
+        summary["rows"] = write(spark, cfg, rows, name)
+    # After the table: a run that fails (snapshot guard, an expression, a schema change) quarantines nothing.
+    # Quarantining is idempotent, so a failure here is retried by re-running the partition.
     summary["rejects"] = batch.rejects.count()
     if summary["rejects"]:
         log.warning("%s: %d rows cannot reach silver (bronze error, bad payload, null key)", name, summary["rejects"])
         summary["quarantined"] = quarantine(spark, batch.rejects, name, args.mode, args.day.isoformat())
-        if cfg.quarantine_retention_days:  # read by the maintenance job (S11)
-            spark.sql(
-                f"ALTER TABLE {quarantine_table(name)} SET TBLPROPERTIES "
-                f"('silver.quarantine-retention-days'='{cfg.quarantine_retention_days}')"
-            )
-    rows = apply_expressions(cfg, batch.rows)
-    if cfg.write_mode == "scd2":
-        summary["rows"] = write_scd2(spark, cfg, rows, name, args.mode)
-        summary["current_view"] = current_view(spark, name)
-    else:
-        summary["rows"] = write(spark, cfg, rows, name)
+        if cfg.quarantine_retention_days:
+            set_retention(spark, name, cfg.quarantine_retention_days)
     log.info("silver done %s", summary)
     return summary
 

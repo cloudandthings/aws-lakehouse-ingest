@@ -38,7 +38,7 @@
     "soft_delete": {
       "type": ["string", "null"],
       "minLength": 1,
-      "description": "Spark SQL boolean expression marking a row deleted."
+      "description": "Spark SQL boolean expression marking a row deleted. Needs write_mode scd2 (the default)."
     },
     "filter": {
       "type": ["string", "null"],
@@ -89,6 +89,10 @@
     {
       "if": {"properties": {"write_mode": {"const": "append"}}, "required": ["write_mode"]},
       "then": {"required": ["cursor"], "properties": {"cursor": {"type": "string"}}}
+    },
+    {
+      "if": {"properties": {"soft_delete": {"type": "string"}}, "required": ["soft_delete"]},
+      "then": {"properties": {"write_mode": {"const": "scd2"}}}
     }
   ],
   "$defs": {

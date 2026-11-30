@@ -6,9 +6,9 @@
 #   branches      (no cursor: a snapshot table) mode=full once a day
 #
 # and a silver table each (examples/silver_core_banking_*.json). The parallel function also has
-# the windowed-backfill state machine: start it by hand with {"source_id": "core_banking",
-# "table": "transactions", "windows": 12, "partition_date": "YYYY-MM-DD"}, then trigger
-# core_banking__manual with mode=backfill and that run_date to re-run silver.
+# the windowed-backfill state machine: trigger core_banking__manual with mode=backfill and
+# windows=12 (tables defaults to transactions, the only incremental table) to run it and then
+# silver.
 #
 # A function needs its image in ECR, so the first apply is two-phase (see terraform/README.md).
 
@@ -17,6 +17,7 @@ module "platform" {
 
   name_prefix        = var.name_prefix
   glue_artifacts_dir = var.glue_artifacts_dir # `mise run silver:package` output
+  dag_bucket         = var.dag_bucket         # the weekly maintenance DAG, next to the pipeline's
 }
 
 resource "aws_sns_topic" "alarms" {

@@ -90,17 +90,28 @@ def test_config_json_wins_over_event_config_and_uri(bucket, api, tmp_path, monke
     (configs / "s.json").write_text(json.dumps(dict(good, pipeline_name="from_uri")))
     monkeypatch.setenv("CONFIG_URI", configs.as_uri())
     monkeypatch.setenv("CONFIG_JSON", json.dumps(dict(good, pipeline_name="from_env")))
-    cfg = load_config({"config": other, "source_id": "s"}, SourceConfig)
+    cfg = load_config({"config": other, "source_id": "s"}, SourceConfig, ConfigError)
     assert cfg.pipeline_name == "from_env"
     monkeypatch.delenv("CONFIG_JSON")
-    assert load_config({"config": other, "source_id": "s"}, SourceConfig).pipeline_name == "from_event"
-    assert load_config({"source_id": "s"}, SourceConfig).pipeline_name == "from_uri"
+    assert load_config({"config": other, "source_id": "s"}, SourceConfig, ConfigError).pipeline_name == "from_event"
+    assert load_config({"source_id": "s"}, SourceConfig, ConfigError).pipeline_name == "from_uri"
 
 
 def test_malformed_config_json_is_config_error(monkeypatch):
     monkeypatch.setenv("CONFIG_JSON", "{nope")
     with pytest.raises(ConfigError, match="CONFIG_JSON"):
         handler({}, None)
+
+
+def test_load_config_raises_the_error_class_it_is_given(monkeypatch):
+    from bronze_common.handler import load_config
+
+    class PackageConfigError(ValueError):
+        pass
+
+    monkeypatch.setenv("CONFIG_JSON", "{nope")
+    with pytest.raises(PackageConfigError, match="CONFIG_JSON"):
+        load_config({}, SourceConfig, PackageConfigError)
 
 
 def test_db_handler_malformed_config_json(monkeypatch):

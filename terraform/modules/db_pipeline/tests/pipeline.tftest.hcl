@@ -195,6 +195,74 @@ run "windowed_backfill" {
   }
 }
 
+run "manual_dag_starts_the_windowed_backfill" {
+  command = plan
+
+  variables {
+    backfill_state_machine = true
+  }
+
+  override_resource {
+    target          = module.parallel[0].aws_sfn_state_machine.backfill[0]
+    override_during = plan
+    values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:db-bronze-core-banking-parallel-backfill" }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__manual.params.windows.type == ["null", "integer"]
+    error_message = "The manual DAG takes a window count for the state machine."
+  }
+
+  assert {
+    condition = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : [t.task_id, try(t.dependencies, [])]] == [
+      ["ingest_needed", []],
+      ["ingest_route", ["ingest_needed"]],
+      ["ingest", ["ingest_route"]],
+      ["ingest_windows", ["ingest_route"]],
+      ["silver__branches", ["ingest", "ingest_windows"]],
+      ["silver__transactions", ["ingest", "ingest_windows"]],
+    ]
+    error_message = "ingest_needed -> ingest_route branches to the function or the state machine; silver waits for whichever ran."
+  }
+
+  assert {
+    condition = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : [t.operator, t.python_callable] if t.task_id == "ingest_route"] == [
+      ["airflow.providers.standard.operators.python.BranchPythonOperator", "lake_airflow.ingest_route"],
+    ]
+    error_message = "The branch is the shipped ingest_route callable."
+  }
+
+  assert {
+    condition = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : [t.operator, t.state_machine_arn, t.deferrable] if t.task_id == "ingest_windows"] == [
+      ["airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator", "arn:aws:states:eu-west-1:123456789012:stateMachine:db-bronze-core-banking-parallel-backfill", true],
+    ]
+    error_message = "mode=backfill with windows starts the windowed-backfill state machine (O6) and waits for it."
+  }
+
+  assert {
+    condition = alltrue([for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : alltrue([
+      strcontains(t.state_machine_input, "\"table\": (params.tables or [\"transactions\"])[0]"),
+      strcontains(t.state_machine_input, "\"windows\": params.windows"),
+      strcontains(t.state_machine_input, "\"partition_date\": (params.run_date or"),
+    ]) if t.task_id == "ingest_windows"])
+    error_message = "The state machine gets {source_id, table, windows, partition_date}."
+  }
+
+  assert {
+    condition     = contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:states:eu-west-1:123456789012:stateMachine:db-bronze-core-banking-parallel-backfill") && contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:states:eu-west-1:123456789012:execution:db-bronze-core-banking-parallel-backfill:*")
+    error_message = "The Airflow role may start and watch the backfill state machine."
+  }
+}
+
+run "manual_dag_without_backfill_state_machine" {
+  command = plan
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__branches", "silver__transactions"] && !contains(keys(yamldecode(output.dag_yaml).core_banking__manual.params), "windows")
+    error_message = "Without the state machine the manual DAG invokes the function only."
+  }
+}
+
 # --- Validation ------------------------------------------------------------------------
 
 run "incremental_group_with_snapshot_table" {

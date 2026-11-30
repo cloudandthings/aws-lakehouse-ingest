@@ -19,10 +19,18 @@ log = logging.getLogger("silver_glue")
 
 REJECT_ID = "_reject_id"
 QUARANTINED_AT = "_quarantined_at"
+SUFFIX = "__quarantine"
+# Set from the config's quarantine_retention_days; the maintenance job deletes older rows (S11)
+RETENTION_PROPERTY = "silver.quarantine-retention-days"
 
 
 def quarantine_table(name: str) -> str:
-    return f"{name}__quarantine"
+    return f"{name}{SUFFIX}"
+
+
+def set_retention(spark: SparkSession, name: str, days: int) -> None:
+    """Record `quarantine_retention_days` on the quarantine table of `name`, for the maintenance job."""
+    spark.sql(f"ALTER TABLE {quarantine_table(name)} SET TBLPROPERTIES ('{RETENTION_PROPERTY}'='{days}')")
 
 
 def quarantine(spark: SparkSession, rejects: DataFrame, name: str, mode: str, partition_date: str) -> int:

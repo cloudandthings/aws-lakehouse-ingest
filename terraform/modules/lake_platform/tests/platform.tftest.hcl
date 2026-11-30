@@ -467,6 +467,11 @@ run "jobs_off" {
     )
     error_message = "Turned-off jobs create nothing and upload nothing."
   }
+
+  assert {
+    condition     = output.maintenance_dag_yaml == null && length(aws_s3_object.maintenance_dag) == 0
+    error_message = "No maintenance job, no maintenance DAG."
+  }
 }
 
 run "maintenance_job_only" {
@@ -490,4 +495,69 @@ run "jobs_need_artifacts" {
   }
 
   expect_failures = [var.glue_artifacts_dir]
+}
+
+# --- The weekly maintenance DAG (docs/orchestration/design.md O8, O11) ----------------
+
+run "maintenance_dag" {
+  command = plan
+
+  variables {
+    dag_bucket = "airflow-dags"
+  }
+
+  assert {
+    condition     = keys(yamldecode(output.maintenance_dag_yaml)) == ["iceberg_maintenance"] && output.maintenance_dag_id == "iceberg_maintenance"
+    error_message = "One DAG, iceberg_maintenance (no \"__\": it can never be a pipeline's <source_id>__<group>)."
+  }
+
+  assert {
+    condition     = yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.schedule == "0 3 * * 0"
+    error_message = "Weekly by default."
+  }
+
+  assert {
+    condition = [for t in yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks : [t.task_id, t.operator, t.job_name, t.script_args["--database"]]] == [
+      ["iceberg_maintenance", "airflow.providers.amazon.aws.operators.glue.GlueJobOperator", "test-iceberg-maintenance", "silver"],
+    ]
+    error_message = "One Glue task runs the maintenance job on the silver database."
+  }
+
+  assert {
+    condition     = aws_s3_object.maintenance_dag[0].bucket == "airflow-dags" && aws_s3_object.maintenance_dag[0].key == "dags/iceberg_maintenance.yaml"
+    error_message = "The YAML is written next to the pipelines' DAGs."
+  }
+
+  assert {
+    condition = toset(flatten([for s in jsondecode(output.maintenance_airflow_policy_json).Statement : s.Resource])) == toset([
+      "arn:aws:glue:eu-west-1:123456789012:job/test-iceberg-maintenance",
+    ])
+    error_message = "The Airflow role may run the maintenance job and nothing else."
+  }
+}
+
+run "maintenance_dag_schedule" {
+  command = plan
+
+  variables {
+    maintenance_schedule = "0 1 * * 6"
+  }
+
+  assert {
+    condition     = yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.schedule == "0 1 * * 6" && length(aws_s3_object.maintenance_dag) == 0
+    error_message = "The schedule is a variable; without dag_bucket the YAML is output only."
+  }
+}
+
+run "maintenance_dag_off" {
+  command = plan
+
+  variables {
+    create_maintenance_dag = false
+  }
+
+  assert {
+    condition     = output.maintenance_dag_yaml == null && output.maintenance_airflow_policy_json == null && length(aws_glue_job.maintenance) == 1
+    error_message = "The DAG can be turned off on its own; the job stays."
+  }
 }

@@ -99,12 +99,16 @@ the other `try_*` functions where dirty data is expected.
 
 Rows that cannot reach silver (a bronze `error`, an api payload Spark cannot parse, a null
 `key`, a null `cursor` for `append`/`scd2`) are written to `silver.<source_id>__<table>__quarantine`.
+A null key cannot be merged, and a null cursor cannot date an `append` row or an `scd2` version,
+so those are quarantined too. In a `full` run, a quarantined record whose key can be read still
+counts as in the snapshot: its key is not tombstoned ([scd2.md](scd2.md#deletes)).
 The table is **created only by a run that has such a row**; a table with clean data never gets
 one. Columns: `reason`, `record_id` (api), `payload` (the api payload text, or for db the
 bronze row as JSON), `payload_raw` (api, undecodable bodies), `_bronze_load_id`, `_landed_at`,
 `mode`, `partition_date` (the run's bronze folder), `_reject_id` (hash that makes a re-run not
 duplicate a row) and `_quarantined_at`. The job summary has `quarantined`, the rows added this
-run, next to `rejects`. Rows are kept indefinitely unless `quarantine_retention_days` is set (applied by
+run, next to `rejects`. Rows are quarantined after the silver table is written, so a run that
+fails (the snapshot guard, a failing expression, a schema change) quarantines nothing. Rows are kept indefinitely unless `quarantine_retention_days` is set (applied by
 the [maintenance job](maintenance.md)). `_rescued_data` and `_unknown_keys` stay columns of the
 silver table; they are not quarantine.
 

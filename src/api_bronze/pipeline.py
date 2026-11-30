@@ -17,22 +17,18 @@ import dlt
 from dlt.destinations import filesystem
 
 from bronze_common.config import partition_datetime
+from bronze_common.layout import LAYOUT
 
 from .config import ConfigError, RunRequest, SourceConfig
 from .source import make_resource
 
 log = logging.getLogger(__name__)
 
-LAYOUT = "{table_name}/year={YYYY}/month={MM}/day={DD}/mode={mode}/{load_id}.{file_id}.{ext}"
-
-
 def bronze_destination(cfg: SourceConfig, req: RunRequest):
     """Filesystem destination with the bronze layout.
 
     The date in the path is the run date (`partition_date`) in every mode,
     backfills included, so a run that crosses midnight lands in one folder.
-    `{table_name}` must come first: dlt rejects anything but `{schema_name}`
-    before it.
     """
     return filesystem(
         bucket_url=cfg.bucket_url,

@@ -24,8 +24,8 @@ output "silver_configs" {
 }
 
 output "dags" {
-  description = "Rendered DAG YAML per source (also written to dag_bucket)."
-  value       = { vendor = module.vendor.dag_yaml }
+  description = "Rendered DAG YAML per source and the platform's maintenance DAG (also written to dag_bucket)."
+  value       = { vendor = module.vendor.dag_yaml, iceberg_maintenance = module.platform.maintenance_dag_yaml }
 }
 
 output "pools" {
@@ -34,6 +34,6 @@ output "pools" {
 }
 
 output "airflow_policy_json" {
-  description = "Policy per source for the Airflow role."
-  value       = { vendor = module.vendor.airflow_policy_json }
+  description = "Policy per source, and for the maintenance DAG, for the Airflow role."
+  value       = { vendor = module.vendor.airflow_policy_json, iceberg_maintenance = module.platform.maintenance_airflow_policy_json }
 }

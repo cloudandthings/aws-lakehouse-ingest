@@ -8,7 +8,8 @@ version commits nothing, so re-running a partition is a no-op.
 
 Deletes (S8): `soft_delete` marks a version `_is_deleted`; in a `full` run, keys of the table's live
 current versions that the complete snapshot lacks get a tombstone version (a copy of the current one,
-`_is_deleted`, dated by landing time), unless the snapshot guard fails the run first.
+`_is_deleted`, dated by landing time), unless the snapshot guard fails the run first. A key whose
+snapshot record was quarantined is in the snapshot.
 """
 
 from __future__ import annotations
@@ -131,16 +132,23 @@ def guard_missing_snapshot(spark: SparkSession, cfg: SilverConfig, name: str) ->
         guard(cfg, name, 0, 0, live)
 
 
-def snapshot_deletes(spark: SparkSession, cfg: SilverConfig, new: DataFrame, name: str) -> DataFrame:
+def snapshot_deletes(
+    spark: SparkSession, cfg: SilverConfig, new: DataFrame, name: str, rejected_keys: DataFrame | None = None
+) -> DataFrame:
     """Apply a complete `full` snapshot (`new`) to the live keys of table `name`; returns `new` plus tombstones.
 
-    Fails with SnapshotGuardError, before anything is written, when the snapshot has no rows or fewer
-    distinct keys than `snapshot_guard` x the live keys. A key that is live in the snapshot but whose
-    current version is a tombstone is dated by landing time, so its live version follows the tombstone.
+    `rejected_keys` are keys the snapshot has whose records were quarantined: present, so not tombstoned
+    (their versions stay as they are). Fails with SnapshotGuardError, before anything is written, when the
+    snapshot has no rows or fewer distinct keys than `snapshot_guard` x the live keys. A key that is live in
+    the snapshot but whose current version is a tombstone is dated by landing time, so its live version
+    follows the tombstone.
     """
     key = list(cfg.key)
     cols = table_columns(cfg)
-    present = new.select(*key).distinct()
+    present = new.select(*key)
+    if rejected_keys is not None:
+        present = present.unionByName(rejected_keys.select(*key))
+    present = present.distinct()
     stats = new.agg(
         F.count(F.lit(1)).alias("n"), F.max(LANDED_AT).alias("landed"), F.max(BRONZE_LOAD_ID).alias("load")
     ).first()
@@ -167,14 +175,22 @@ def snapshot_deletes(spark: SparkSession, cfg: SilverConfig, new: DataFrame, nam
     return new.unionByName(tombstones.select(*new.columns))
 
 
-def write_scd2(spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: str, mode: str = "incremental") -> int:
+def write_scd2(
+    spark: SparkSession,
+    cfg: SilverConfig,
+    rows: DataFrame,
+    name: str,
+    mode: str = "incremental",
+    rejected_keys: DataFrame | None = None,
+) -> int:
     """MERGE the batch's versions into `name`; returns the number of versions inserted, changed or removed.
 
-    In `mode == "full"` the batch is a complete snapshot and absent keys are tombstoned (snapshot_deletes).
+    In `mode == "full"` the batch is a complete snapshot and absent keys are tombstoned (snapshot_deletes);
+    `rejected_keys`, the keys of its quarantined records, are not absent.
     """
     new = candidates(cfg, rows)
     if mode == "full":
-        new = snapshot_deletes(spark, cfg, new, name)
+        new = snapshot_deletes(spark, cfg, new, name, rejected_keys)
     ensure_table(spark, cfg, name, new.select(*table_columns(cfg)), partitioning(cfg))
     key = list(cfg.key)
     existing = spark.table(name).select(*table_columns(cfg)).join(new.select(*key).distinct(), key, "left_semi")

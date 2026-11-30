@@ -19,7 +19,7 @@ sys.path.insert(0, str(ROOT / "airflow"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
 import tf_configs  # noqa: E402
-from lake_airflow import ingest_needed  # noqa: E402
+from lake_airflow import ingest_needed, ingest_route  # noqa: E402
 
 
 def utc_today() -> date:
@@ -49,6 +49,36 @@ def test_unreadable_arguments_fail_the_task(run_date, force_ingest):
     """A typo must fail the run, not silently skip (or force) ingestion."""
     with pytest.raises(ValueError):
         ingest_needed(run_date, force_ingest=force_ingest)
+
+
+# --- ingest_route: the manual DAG's choice between the function and the backfill state machine ----
+
+
+def test_a_manual_run_without_windows_invokes_the_function():
+    assert ingest_route("incremental", "null", '["transactions"]') == "ingest"
+    assert ingest_route("backfill", "null", '["transactions"]', '"2026-01-01"', '"2026-02-01"') == "ingest"
+
+
+def test_windows_start_the_windowed_backfill_state_machine():
+    """Jinja renders the params with tojson: a window count, a list of tables, null bounds."""
+    assert ingest_route("backfill", "12", '["transactions"]', "null", "null") == "ingest_windows"
+    assert ingest_route("backfill", 12, ["transactions"]) == "ingest_windows"
+
+
+@pytest.mark.parametrize(
+    ("mode", "windows", "tables", "start", "match"),
+    [
+        ("incremental", "4", '["transactions"]', "null", "mode backfill"),
+        ("backfill", "4", '["transactions", "branches"]', "null", "exactly one table"),
+        ("backfill", "4", "null", "null", "exactly one table"),
+        ("backfill", "0", '["transactions"]', "null", "windows"),
+        ("backfill", '"four"', '["transactions"]', "null", "windows"),
+        ("backfill", "4", '["transactions"]', '"2026-01-01"', "window_start"),
+    ],
+)
+def test_a_windowed_backfill_that_cannot_run_fails_the_task(mode, windows, tables, start, match):
+    with pytest.raises(ValueError, match=match):
+        ingest_route(mode, windows, tables, start, "null")
 
 
 # --- The scaffolding in a DagBag (needs the airflow group) ------------------------------------

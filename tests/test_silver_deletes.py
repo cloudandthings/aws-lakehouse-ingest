@@ -58,6 +58,17 @@ def test_api_full_snapshot_tombstones_missing_keys_and_a_reappearing_key_gets_a_
     assert lake.snapshots() == snapshots
 
 
+def test_a_key_whose_snapshot_record_is_quarantined_is_not_tombstoned(lake):
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"))
+    lake.silver(scd2_config(lake.source_id))
+
+    summary = snapshot(lake, rec(1, "2026-11-20T08:00:00Z"), b'{"id": "EV-2", "updatedAt": null}')
+
+    assert summary["rejects"] == 1  # EV-2 is in the snapshot, but cannot reach silver
+    ev2 = [r for r in versions(lake) if r[0] == "EV-2"]
+    assert ev2 == [("EV-2", "10.00", "2026-11-20T08:00Z", None, False)]
+
+
 def test_incremental_and_backfill_runs_never_tombstone(lake):
     cfg = scd2_config(lake.source_id)
     lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"))
@@ -90,6 +101,19 @@ def test_empty_and_short_snapshots_fail_the_run_and_write_nothing(lake):
     lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), partition_date="2026-11-23", mode="full")
     lake.silver(cfg, mode="full", partition_date="2026-11-23")
     assert sum(r[4] for r in versions(lake)) == 2
+
+
+def test_a_snapshot_the_guard_fails_quarantines_nothing(lake):
+    cfg = scd2_config(lake.source_id)
+    lake.land(*[rec(i, "2026-11-20T08:00:00Z") for i in range(1, 5)])
+    lake.silver(cfg)
+
+    nan = rec(9, "2026-11-20T08:00:00Z", amount="NaN")  # a reject whose key Spark cannot read
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), nan, partition_date=DAY2, mode="full")
+    with pytest.raises(Exception, match="snapshot_guard"):
+        lake.silver(cfg, mode="full", partition_date=DAY2)
+
+    assert not lake.spark.catalog.tableExists(lake.name + "__quarantine")
 
 
 def test_the_guard_is_configurable(lake):

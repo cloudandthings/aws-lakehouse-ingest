@@ -8,7 +8,8 @@ been planned against a mocked AWS provider only; like the rest of the project, t
 ```
 modules/
   lake_platform/       once per environment: lake bucket (bronze/, silver/, artifacts/), ECR repositories,
-                       Glue database silver, Glue role(s), shared silver and iceberg_maintenance jobs
+                       Glue database silver, Glue role(s), shared silver and iceberg_maintenance jobs,
+                       weekly maintenance DAG
   api_pipeline/        one API pipeline: the source, its silver configs and its Airflow DAGs
   db_pipeline/         one database pipeline: the same, + a parallel function for paged snapshots/backfills
   api_bronze_source/   building block: API function (config in CONFIG_JSON) + schedules + alarms
@@ -45,6 +46,14 @@ silver and maintenance Glue jobs are create only (`create_silver_job`,
 `create_maintenance_job`); while either is on, set `glue_artifacts_dir` to the
 `mise run silver:package` output, which is uploaded to `artifacts/glue/`. Prefixes are
 variables (`bronze_prefix`, `silver_prefix`, `artifacts_prefix`); `kms_key_arn` is optional.
+
+While the maintenance job is on, the module also renders the **weekly maintenance DAG**
+`iceberg_maintenance` (create only; `create_maintenance_dag = false` turns it off): one
+deferrable `GlueJobOperator` running the maintenance job with `--database silver` plus
+`maintenance_arguments`, on `maintenance_schedule` (default `0 3 * * 0`, UTC). With
+`dag_bucket` it is written to `<dag_prefix>/iceberg_maintenance.yaml` next to the pipelines'
+DAGs; it is output as `maintenance_dag_yaml` either way. Attach
+`maintenance_airflow_policy_json` (the Glue actions on the maintenance job) to the Airflow role.
 
 Lifecycle, versioning and encryption are set **only on a bucket the module creates**: an
 existing bucket's lifecycle configuration would be replaced whole. The rules are in
@@ -92,14 +101,17 @@ module "vendor" {
 | `schedules` | `{ <group> = { mode, tables, schedule, timezone, loop, expression } }`, db also `page_size`. `mode` is `incremental` (only tables with a cursor / `incremental`) or `full`. `schedule` is the Airflow cron or preset (orchestrator `airflow`), `expression` the EventBridge one (orchestrator `aws`). `loop = true`: ingest through the drain loop. db `page_size` (mode `full`, one table): a paged snapshot |
 | `orchestrator` | `airflow` (default): DAGs, no EventBridge schedules. `aws`: each group becomes an EventBridge schedule (ingestion only); no DAG is rendered |
 | `dag_bucket`, `dag_prefix` | Where the YAML is written: `s3://<dag_bucket>/<dag_prefix>/<source_id>.yaml` (`dag_prefix` default `dags`). Without `dag_bucket` it is only output (`dag_yaml`) |
-| `airflow` | `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable` (`lake_airflow.ingest_needed`), `pool` (`silver__<source_id>`), `ingest_timeout_min` (720: how long a state machine ingest is waited for), `aws_conn_id` |
+| `airflow` | `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable` (`lake_airflow.ingest_needed`), db `ingest_route_callable` (`lake_airflow.ingest_route`), `pool` (`silver__<source_id>`), `ingest_timeout_min` (720: how long a state machine ingest is waited for), `aws_conn_id` |
 
 The function settings (`image_uri`, memory, timeout, roles, alarms, db networking...) are the
 source modules' and pass through. `db_pipeline` adds a **parallel function**
 `<function_name>-parallel` (config `pipeline_name` `<pipeline_name>_parallel`, same dataset,
 no reserved concurrency) when a group has `page_size` (its paged-snapshot state machine) or
-`backfill_state_machine = true` (the windowed-backfill state machine, started by hand: output
-`backfill_state_machine_arn`).
+`backfill_state_machine = true` (the windowed-backfill state machine, started by the manual DAG
+or by hand: output `backfill_state_machine_arn`). It is a second function, not a second state
+machine on the first, because its runs are parallel: they need their own `pipeline_name` (the
+config is the function's `CONFIG_JSON`) and no reserved concurrency, while the incremental
+function keeps a reserved concurrency of 1.
 
 ### The DAGs (dag-factory 1.1.0)
 
@@ -123,7 +135,11 @@ The manual DAG has the params `mode` (default `backfill`), `window_start`, `wind
 `tables` (default: the incremental tables, every table for `full`), `run_date` and
 `force_ingest`; it invokes the function directly and runs silver for every table with
 `--mode` = the `mode` param. A past `run_date` skips ingestion and re-runs silver for that
-date's bronze (O5).
+date's bronze (O5). With `backfill_state_machine = true` (db) it also has `windows`, and an
+`ingest_route` task (`BranchPythonOperator` calling `ingest_route_callable`) after
+`ingest_needed`: `mode=backfill` with `windows` starts the windowed-backfill state machine
+(`ingest_windows`, deferrable, `{"source_id", "table", "windows", "partition_date"}`; exactly one
+table), anything else invokes the function; the silver tasks wait for whichever ran.
 
 ### The Airflow role
 
@@ -195,7 +211,8 @@ keeps the two identical. Start an execution with
 every page lands under the plan's date.
 
 **Windowed backfills** (db, `backfill_state_machine = true`): `examples/db_backfill.asl.json`
-rendered with the function ARN (same identity test). Start an execution with
+rendered with the function ARN (same identity test). The manual DAG starts it (`mode=backfill`
+with `windows`), or start an execution with
 `{"source_id": "...", "table": "...", "windows": N}` and optionally `"partition_date"`;
 every window lands under that one date. Same rules as snapshots: a function with its own
 `pipeline_name` and `reserved_concurrency = null`; `backfill_max_concurrency` bounds the load.

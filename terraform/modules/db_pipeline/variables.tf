@@ -175,11 +175,12 @@ variable "dag_prefix" {
 }
 
 variable "airflow" {
-  description = "DAG settings: start_date, tags, ingest_needed_callable (dotted path), pool (default silver__<source_id>), ingest_timeout_min (how long a state machine ingest is waited for), aws_conn_id (default: the operators' own)."
+  description = "DAG settings: start_date, tags, ingest_needed_callable and ingest_route_callable (dotted paths), pool (default silver__<source_id>), ingest_timeout_min (how long a state machine ingest is waited for), aws_conn_id (default: the operators' own)."
   type = object({
     start_date             = optional(string, "2026-01-01")
     tags                   = optional(list(string), [])
     ingest_needed_callable = optional(string, "lake_airflow.ingest_needed")
+    ingest_route_callable  = optional(string, "lake_airflow.ingest_route")
     pool                   = optional(string)
     ingest_timeout_min     = optional(number, 720)
     aws_conn_id            = optional(string)
@@ -301,7 +302,7 @@ variable "snapshot_max_concurrency" {
 }
 
 variable "backfill_state_machine" {
-  description = "Create the windowed-backfill state machine on the parallel function (plan -> Map over windows; docs/db/modes.md). Started by hand or by your tooling; the manual DAG then re-runs silver for its run date."
+  description = "Create the windowed-backfill state machine on the parallel function (plan -> Map over windows; docs/db/modes.md). The manual DAG starts it for mode=backfill with windows (one table), then runs silver; it can also be started by hand."
   type        = bool
   default     = false
 }

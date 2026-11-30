@@ -107,8 +107,9 @@ real table has **not** been measured yet.
   the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
   `mode=backfill` partition before re-running a failed execution. Enable it with
   `backfill_state_machine = true` on `db_pipeline` (or on a `db_bronze_source` with its own
-  `pipeline_name` and no reserved concurrency). After it finishes, trigger the manual DAG
-  with `mode` `backfill` and that `run_date` to run silver.
+  `pipeline_name` and no reserved concurrency). On `db_pipeline` the manual DAG starts it
+  (`mode` `backfill` with `windows` and one table) and then runs silver; started by hand,
+  trigger the manual DAG afterwards with `mode` `backfill` and that `run_date` to run silver.
 - **Every invocation is a cold start** by design: the local working directory is dropped
   and state is restored from S3 each time. A warm container behaves exactly like a cold
   one.
@@ -243,9 +244,12 @@ Scheduler role for the schedules.
 
 The **Airflow role** lives outside this repo. Each pipeline module outputs the policy it
 needs, `airflow_policy_json` ([terraform/README.md](../terraform/README.md#the-airflow-role)):
-`lambda:InvokeFunction` on the function, `states:StartExecution` on the state machines and
+`lambda:InvokeFunction` on the function, `states:StartExecution` on the state machines its DAGs
+start (the windowed-backfill one included) and
 `states:DescribeExecution` on their executions, and `glue:StartJobRun`, `GetJobRun`,
-`GetJobRuns`, `GetJob`, `BatchStopJobRun` on the silver jobs.
+`GetJobRuns`, `GetJob`, `BatchStopJobRun` on the silver jobs. `lake_platform` outputs
+`maintenance_airflow_policy_json` for the maintenance DAG (the same Glue actions on the
+maintenance job).
 
 ## Operations
 

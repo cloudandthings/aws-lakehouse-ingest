@@ -159,12 +159,58 @@ locals {
     "} | tojson }}",
   ])
 
+  # With a windowed-backfill state machine (O6: more than one invocation is a Step Function),
+  # `ingest_route` sends a backfill with `windows` to it and anything else to the function.
+  manual_windows = try(var.manual.backfill_state_machine_arn, null) != null
+  manual_tables  = var.manual == null ? "" : "(params.tables or ${jsonencode(var.manual.incremental_tables)})"
+
+  manual_route = {
+    task_id         = "ingest_route"
+    operator        = "airflow.providers.standard.operators.python.BranchPythonOperator"
+    python_callable = var.airflow.ingest_route_callable
+    op_kwargs = {
+      mode         = "{{ params.mode }}"
+      windows      = "{{ params.windows | tojson }}"
+      tables       = "{{ ${local.manual_tables} | tojson }}"
+      window_start = "{{ params.window_start | tojson }}"
+      window_end   = "{{ params.window_end | tojson }}"
+    }
+    dependencies = ["ingest_needed"]
+  }
+
+  manual_windows_task = var.manual == null ? null : merge(local.aws_conn, {
+    task_id           = "ingest_windows"
+    operator          = local.sfn_operator
+    state_machine_arn = var.manual.backfill_state_machine_arn
+    # The state machine plans one table's cursor range into `windows` windows (docs/db/modes.md).
+    state_machine_input = join("", [
+      "{{ {",
+      "\"source_id\": ${jsonencode(var.source_id)}, ",
+      "\"table\": ${local.manual_tables}[0], ",
+      "\"windows\": params.windows, ",
+      "\"partition_date\": ${local.run_date_expr}",
+      "} | tojson }}",
+    ])
+    deferrable          = true
+    waiter_delay        = 60
+    waiter_max_attempts = var.airflow.ingest_timeout_min
+    dependencies        = ["ingest_route"]
+  })
+
+  windows_param = {
+    __type__    = "airflow.sdk.Param"
+    default     = null
+    type        = ["null", "integer"]
+    minimum     = 1
+    description = "mode=backfill: split one table's whole cursor range into this many windows and run them in parallel through the windowed-backfill state machine. Needs exactly one table; leave window_start/window_end empty."
+  }
+
   manual_dag = {
     for m in var.manual == null ? [] : [var.manual] : "${var.source_id}__manual" => merge(local.dag_common, {
       description = "${var.source_id}: manual run (backfill, ad hoc full reload, silver re-run for a past run_date)."
       schedule    = null
       timezone    = "UTC"
-      params = {
+      params = merge(local.manual_windows ? { windows = local.windows_param } : {}, {
         mode = {
           __type__    = "airflow.sdk.Param"
           default     = "backfill"
@@ -197,19 +243,22 @@ locals {
           type        = "boolean"
           description = "Ingest even though run_date is not today (re-landing a past date's full snapshot)."
         }
-      }
+      })
       tasks = concat(
         [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, force_ingest = "{{ params.force_ingest }}" } })],
+        local.manual_windows ? [local.manual_route] : [],
         [merge(local.aws_conn, {
           task_id         = "ingest"
           operator        = local.lambda_operator
           function_name   = m.function_arn
           payload         = local.manual_payload
           botocore_config = local.lambda_botocore
-          dependencies    = ["ingest_needed"]
+          dependencies    = [local.manual_windows ? "ingest_route" : "ingest_needed"]
         })],
+        local.manual_windows ? [local.manual_windows_task] : [],
         [for t in sort(keys(var.silver)) : merge(local.silver_task[t], {
-          script_args = merge(local.silver_task[t].script_args, { "--mode" = "{{ params.mode }}" })
+          script_args  = merge(local.silver_task[t].script_args, { "--mode" = "{{ params.mode }}" })
+          dependencies = local.manual_windows ? ["ingest", "ingest_windows"] : ["ingest"]
         })],
       )
     })

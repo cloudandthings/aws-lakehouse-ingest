@@ -57,6 +57,16 @@ def test_an_ansi_cast_failure_in_derived_fails_the_run(lake):
         lake.silver(cfg)
 
 
+def test_a_failing_run_quarantines_nothing(lake):
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(4, "2026-11-20T09:45:00Z", amount="NaN"))
+    cfg = silver_config(lake.source_id, derived=[{"name": "n", "expr": "cast(status as int)"}])
+
+    with pytest.raises(Exception, match="CAST_INVALID_INPUT"):
+        lake.silver(cfg)
+
+    assert not lake.spark.catalog.tableExists(quarantine_name(lake))
+
+
 def test_try_cast_in_derived_yields_null_instead_of_failing(lake):
     lake.land(rec(1, "2026-11-20T08:00:00Z"))
     lake.silver(silver_config(lake.source_id, derived=[{"name": "n", "expr": "try_cast(status as int)"}]))

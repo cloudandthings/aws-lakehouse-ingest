@@ -432,7 +432,8 @@ SILVER_CASES = [
     ("cursor", "nope", PYTHON_ONLY),
     ("hash_exclude", ["status"], True),
     ("hash_exclude", ["nope"], PYTHON_ONLY),
-    ("soft_delete", "status = 'deleted'", True),
+    ("soft_delete", "status = 'deleted'", False),  # base is scd1: only scd2 has _is_deleted
+    ("soft_delete", None, True),
     ("soft_delete", "", False),
     ("filter", "amount > 0", True),
     ("filter", None, True),
@@ -475,6 +476,8 @@ SILVER_DB_CASES = [
     ("columns.0.source", "", False),
     ("write_mode", "append", False),  # append needs a cursor
     ("cursor", "amount", True),
+    ("soft_delete", "amount < 0", True),  # write_mode defaults to scd2
+    ("soft_delete", None, True),
 ]
 
 
@@ -483,6 +486,13 @@ def test_silver_db_schema_agrees_with_config(path, value, valid):
     data = _set(SILVER_DB_BASE, path, value)
     assert python_ok(silver_config, data) is (valid is True)
     assert schema_ok(SILVER, data) is (valid is not False), errors(SILVER, data)
+
+
+@pytest.mark.parametrize(("write_mode", "valid"), [("scd2", True), ("scd1", False), ("append", False)])
+def test_silver_soft_delete_needs_scd2(write_mode, valid):
+    data = _set(_set(_set(SILVER_DB_BASE, "cursor", "amount"), "write_mode", write_mode), "soft_delete", "amount < 0")
+    assert python_ok(silver_config, data) is valid
+    assert schema_ok(SILVER, data) is valid, errors(SILVER, data)
 
 
 def test_silver_append_with_cursor_is_valid():
