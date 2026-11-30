@@ -65,4 +65,9 @@ run "plan" {
     condition     = output.airflow_policy_json.vendor != null
     error_message = "The example outputs the Airflow role's policy."
   }
+
+  assert {
+    condition     = keys(yamldecode(output.dags.iceberg_maintenance)) == ["iceberg_maintenance"] && output.airflow_policy_json.iceberg_maintenance != null
+    error_message = "The platform's weekly maintenance DAG is rendered and checked with the pipelines' DAGs."
+  }
 }

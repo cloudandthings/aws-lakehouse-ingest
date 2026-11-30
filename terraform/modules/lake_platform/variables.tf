@@ -106,6 +106,46 @@ variable "create_maintenance_job" {
   default     = true
 }
 
+variable "create_maintenance_dag" {
+  description = "Render the weekly maintenance DAG iceberg_maintenance (create only; only while create_maintenance_job is on)."
+  type        = bool
+  default     = true
+}
+
+variable "maintenance_schedule" {
+  description = "Cron schedule (UTC) of the maintenance DAG."
+  type        = string
+  default     = "0 3 * * 0"
+}
+
+variable "maintenance_arguments" {
+  description = "Extra iceberg_maintenance arguments for the DAG's run, e.g. { \"--retain_days\" = \"14\" } (docs/silver/maintenance.md). --database is always the silver database."
+  type        = map(string)
+  default     = {}
+}
+
+variable "dag_bucket" {
+  description = "Bucket the maintenance DAG YAML is written to, the one the pipelines write theirs to (null: output only)."
+  type        = string
+  default     = null
+}
+
+variable "dag_prefix" {
+  description = "Key prefix of the maintenance DAG YAML: <dag_prefix>/iceberg_maintenance.yaml."
+  type        = string
+  default     = "dags"
+}
+
+variable "airflow" {
+  description = "Maintenance DAG settings, as the pipelines' airflow variable."
+  type = object({
+    start_date  = optional(string, "2026-01-01")
+    tags        = optional(list(string), [])
+    aws_conn_id = optional(string)
+  })
+  default = {}
+}
+
 variable "glue_artifacts_dir" {
   description = "Directory holding `mise run silver:package` output (silver_glue.zip, silver_job.py, maintenance_job.py), uploaded to <artifacts_prefix>/glue/. Required while a job is on. Relative paths resolve against the directory Terraform runs in: prefer path.root-based or absolute paths."
   type        = string

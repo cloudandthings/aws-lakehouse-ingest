@@ -1,7 +1,9 @@
 # Silver maintenance: `iceberg_maintenance`
 
 One Glue job, `silver_glue.maintenance`, keeps Iceberg tables healthy. Managed optimizers are
-not available in af-south-1, so Airflow runs it weekly (design: [design.md](design.md#s11-maintenance)).
+not available in af-south-1, so Airflow runs it weekly (design: [design.md](design.md#s11-maintenance)):
+`lake_platform` renders the DAG `iceberg_maintenance` (schedule `maintenance_schedule`, extra arguments
+`maintenance_arguments`; [terraform/README.md](../../terraform/README.md#the-lake-platform)).
 `silver:package` builds its entry script, `maintenance_job.py`, next to `silver_job.py`; both
 use `silver_glue.zip`.
 

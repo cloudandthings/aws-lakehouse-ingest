@@ -68,4 +68,9 @@ run "plan" {
     condition     = output.backfill_state_machine_arn != null
     error_message = "The windowed backfill state machine is on."
   }
+
+  assert {
+    condition     = keys(yamldecode(output.dags.iceberg_maintenance)) == ["iceberg_maintenance"] && output.airflow_policy_json.iceberg_maintenance != null
+    error_message = "The platform's weekly maintenance DAG is rendered and checked with the pipelines' DAGs."
+  }
 }

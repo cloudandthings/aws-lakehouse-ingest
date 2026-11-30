@@ -10,8 +10,11 @@ locals {
     [for g in values(var.groups) : g.ingest.arn if g.ingest.target == "lambda"],
     var.manual == null ? [] : [var.manual.function_arn],
   ))
-  state_machine_arns = distinct([for g in values(var.groups) : g.ingest.arn if g.ingest.target == "state_machine"])
-  execution_arns     = [for a in local.state_machine_arns : "${replace(a, ":stateMachine:", ":execution:")}:*"]
+  state_machine_arns = distinct(concat(
+    [for g in values(var.groups) : g.ingest.arn if g.ingest.target == "state_machine"],
+    local.manual_windows ? [var.manual.backfill_state_machine_arn] : [],
+  ))
+  execution_arns = [for a in local.state_machine_arns : "${replace(a, ":stateMachine:", ":execution:")}:*"]
 
   glue_job_arns = [
     for j in sort(distinct(values(local.silver_job))) :

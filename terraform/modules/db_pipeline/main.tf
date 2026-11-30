@@ -11,6 +11,8 @@ locals {
 
   # Paged snapshots and windowed backfills run in parallel and write dlt state rows: their own
   # function, unreserved, under their own pipeline_name; same dataset, so silver reads them too.
+  # A second function rather than a second state machine on the first: the config (pipeline_name)
+  # is the function's CONFIG_JSON, and the incremental function keeps reserved concurrency 1.
   parallel_config = merge(local.config, { pipeline_name = "${var.config.pipeline_name}_parallel" })
   paged_groups    = [for g, s in var.schedules : g if s.page_size != null]
   parallel        = length(local.paged_groups) > 0 || var.backfill_state_machine
@@ -156,8 +158,9 @@ module "dags" {
   }
 
   manual = length(local.cursor_tables) == 0 ? null : {
-    function_arn       = module.source.function_arn
-    incremental_tables = local.cursor_tables
+    function_arn               = module.source.function_arn
+    incremental_tables         = local.cursor_tables
+    backfill_state_machine_arn = one(module.parallel[*].backfill_state_machine_arn)
   }
 
   lambda_timeout_s = var.timeout_s

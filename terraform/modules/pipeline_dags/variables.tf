@@ -60,10 +60,11 @@ variable "groups" {
 }
 
 variable "manual" {
-  description = "The <source_id>__manual DAG (null: none): the function it invokes and the tables an incremental or backfill run defaults to."
+  description = "The <source_id>__manual DAG (null: none): the function it invokes, the tables an incremental or backfill run defaults to, and the windowed-backfill state machine a backfill with `windows` starts (null: none)."
   type = object({
-    function_arn       = string
-    incremental_tables = list(string)
+    function_arn               = string
+    incremental_tables         = list(string)
+    backfill_state_machine_arn = optional(string)
   })
   default = null
 }
@@ -96,6 +97,7 @@ variable "airflow" {
     start_date             = optional(string, "2026-01-01")
     tags                   = optional(list(string), [])
     ingest_needed_callable = optional(string, "lake_airflow.ingest_needed")
+    ingest_route_callable  = optional(string, "lake_airflow.ingest_route")
     pool                   = optional(string)
     ingest_timeout_min     = optional(number, 720)
     aws_conn_id            = optional(string)
