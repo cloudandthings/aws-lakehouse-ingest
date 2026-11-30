@@ -97,18 +97,20 @@ def main(argv: Sequence[str] | None = None) -> dict:
             guard_missing_snapshot(spark, cfg, name)  # no bronze file = an empty snapshot
         log.info("no bronze for %s: nothing to do", summary)
         return summary
-    summary["rejects"] = batch.rejects.count()
-    if summary["rejects"]:
-        log.warning("%s: %d rows cannot reach silver (bronze error, bad payload, null key)", name, summary["rejects"])
-        summary["quarantined"] = quarantine(spark, batch.rejects, name, args.mode, args.day.isoformat())
-        if cfg.quarantine_retention_days:
-            set_retention(spark, name, cfg.quarantine_retention_days)
     rows = apply_expressions(cfg, batch.rows)
     if cfg.write_mode == "scd2":
         summary["rows"] = write_scd2(spark, cfg, rows, name, args.mode)
         summary["current_view"] = current_view(spark, name)
     else:
         summary["rows"] = write(spark, cfg, rows, name)
+    # After the table: a run that fails (snapshot guard, an expression, a schema change) quarantines nothing.
+    # Quarantining is idempotent, so a failure here is retried by re-running the partition.
+    summary["rejects"] = batch.rejects.count()
+    if summary["rejects"]:
+        log.warning("%s: %d rows cannot reach silver (bronze error, bad payload, null key)", name, summary["rejects"])
+        summary["quarantined"] = quarantine(spark, batch.rejects, name, args.mode, args.day.isoformat())
+        if cfg.quarantine_retention_days:
+            set_retention(spark, name, cfg.quarantine_retention_days)
     log.info("silver done %s", summary)
     return summary
 

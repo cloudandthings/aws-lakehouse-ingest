@@ -104,7 +104,8 @@ one. Columns: `reason`, `record_id` (api), `payload` (the api payload text, or f
 bronze row as JSON), `payload_raw` (api, undecodable bodies), `_bronze_load_id`, `_landed_at`,
 `mode`, `partition_date` (the run's bronze folder), `_reject_id` (hash that makes a re-run not
 duplicate a row) and `_quarantined_at`. The job summary has `quarantined`, the rows added this
-run, next to `rejects`. Rows are kept indefinitely unless `quarantine_retention_days` is set (applied by
+run, next to `rejects`. Rows are quarantined after the silver table is written, so a run that
+fails (the snapshot guard, a failing expression, a schema change) quarantines nothing. Rows are kept indefinitely unless `quarantine_retention_days` is set (applied by
 the [maintenance job](maintenance.md)). `_rescued_data` and `_unknown_keys` stay columns of the
 silver table; they are not quarantine.
 

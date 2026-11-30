@@ -90,7 +90,7 @@ Only `scd2` has `_is_deleted`; `soft_delete` with another `write_mode` fails wit
   `snapshot_guard` (default 0.5) times the table's live keys. Exactly at the limit passes. A table
   with no live keys has nothing to protect, so an empty snapshot there does nothing.
 - `filter` runs before the snapshot is compared: a key whose record the filter drops is absent
-  from the snapshot and is tombstoned. Quarantine rows of a failed guard run are still written.
+  from the snapshot and is tombstoned. A run the guard fails quarantines nothing either.
 - Known limits: a key whose only record in the snapshot is a reject (bronze error, bad payload)
   is absent and so tombstoned until a good snapshot brings it back. Tombstones are dated by
   landing time and versions by source time; clock skew between vendor and AWS can misorder the

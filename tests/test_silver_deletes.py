@@ -92,6 +92,19 @@ def test_empty_and_short_snapshots_fail_the_run_and_write_nothing(lake):
     assert sum(r[4] for r in versions(lake)) == 2
 
 
+def test_a_snapshot_the_guard_fails_quarantines_nothing(lake):
+    cfg = scd2_config(lake.source_id)
+    lake.land(*[rec(i, "2026-11-20T08:00:00Z") for i in range(1, 5)])
+    lake.silver(cfg)
+
+    nan = rec(9, "2026-11-20T08:00:00Z", amount="NaN")  # a reject whose key Spark cannot read
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), nan, partition_date=DAY2, mode="full")
+    with pytest.raises(Exception, match="snapshot_guard"):
+        lake.silver(cfg, mode="full", partition_date=DAY2)
+
+    assert not lake.spark.catalog.tableExists(lake.name + "__quarantine")
+
+
 def test_the_guard_is_configurable(lake):
     cfg = scd2_config(lake.source_id, snapshot_guard=0.2)
     lake.land(*[rec(i, "2026-11-20T08:00:00Z") for i in range(1, 5)])
