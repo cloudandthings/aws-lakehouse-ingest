@@ -42,7 +42,7 @@ fails `plan`), with the same outputs either way:
 | Lake bucket | `create_bucket` | `existing_bucket_name` |
 | ECR repositories | `create_api_repository`, `create_db_repository` | `existing_api_repository_name`, `existing_db_repository_name` |
 | Glue database `silver` | `create_database` | `existing_database_name` (must be `silver`) |
-| Glue role | `create_glue_role` | `existing_glue_role_arn` |
+| Glue role (off by default: pass the ARN) | `create_glue_role` | `existing_glue_role_arn` |
 | Maintenance role (optional: with neither set, the Glue role) | `create_maintenance_role` | `existing_maintenance_role_arn` |
 
 Created resources are named from `name_prefix` (the database is always `silver`). The
@@ -240,7 +240,10 @@ the config does not fit beside `SAFETY_MARGIN_S` and `LOG_LEVEL` (measured conse
 the whole variable map as JSON, in UTF-8 bytes). Shorten the config: drop defaults, keep
 long values in secrets.
 
-**Roles** are created or brought in, like the platform's components: `create_function_role`
+**Roles are off by default**: every `create_*_role` is `false`, so with no role input `plan`
+fails asking for an ARN (the IAM repo owns the roles and their policies, as docs/deployment.md
+explains; the examples set `create_*_role = true` to apply on their own). Roles are created
+or brought in, like the platform's components: `create_function_role`
 or `existing_function_role_arn`, and `create_state_machine_role` or
 `existing_state_machine_role_arn` (one role for all the source's state machines), exactly
 one of each pair. A role the module did not create gets nothing attached: `grants` is then

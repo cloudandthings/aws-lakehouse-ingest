@@ -53,7 +53,10 @@ building blocks.
 | The weekly `iceberg_maintenance` DAG | Runs the maintenance job |
 
 Each component can be **created** (`create_x`) or **brought in** (`existing_x_name`), for
-accounts that already have a bucket or a role.
+accounts that already have a bucket. **IAM roles are off by default**: every `create_*_role`
+is `false`, so each role is brought in (`existing_*_role_arn`, owned by the IAM repo along
+with its policies) unless you set `create_*_role = true`, as the walkthrough does to apply on
+its own. [deployment.md](deployment.md#who-owns-which-policy) lists the grants per role.
 
 ### `pipeline_api` / `pipeline_db`: once per source
 
@@ -62,7 +65,7 @@ One block is one source. On apply it creates:
 - **A Lambda function** (`bronze-api-<source_id>` / `bronze-db-<source_id>`) running the
   shared image, with its config in `CONFIG_JSON`. Reserved concurrency is 1, so two runs of
   one source never overlap.
-- **An IAM role** derived from the config: S3 on `bronze/<source_id>/` only, and Secrets
+- **An IAM role** (only with `create_function_role = true`; otherwise yours is passed in) derived from the config: S3 on `bronze/<source_id>/` only, and Secrets
   Manager on exactly the secrets the config references.
 - **A drain-loop state machine**, if the source has an incremental table. It re-invokes the
   Lambda until an incremental run has caught up (one run is capped at 15 minutes). A DAG

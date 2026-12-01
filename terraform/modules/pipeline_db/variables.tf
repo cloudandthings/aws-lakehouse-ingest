@@ -216,9 +216,9 @@ variable "backfill_max_concurrency" {
 }
 
 variable "create_function_role" {
-  description = "Create the functions' roles. False: set existing_function_role_arn (used by both functions)."
+  description = "Create the functions' roles. Default false (roles are owned by the IAM repo): pass existing_function_role_arn instead (used by both functions)."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "existing_function_role_arn" {
@@ -228,9 +228,9 @@ variable "existing_function_role_arn" {
 }
 
 variable "create_state_machine_role" {
-  description = "Create the roles of the state machines. False: set existing_state_machine_role_arn."
+  description = "Create the roles of the state machines. Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "existing_state_machine_role_arn" {

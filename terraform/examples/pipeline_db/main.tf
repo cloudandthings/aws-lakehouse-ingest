@@ -15,6 +15,10 @@
 module "platform" {
   source = "../../modules/lake_platform"
 
+  # Roles are off by default. Created here so the example applies on its own; production
+  # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
+  create_glue_role = true
+
   name_prefix        = var.name_prefix
   glue_artifacts_dir = var.glue_artifacts_dir # `mise run silver:package` output
   dag_bucket         = var.dag_bucket         # the weekly maintenance DAG, next to the pipeline's
@@ -34,6 +38,11 @@ resource "aws_sns_topic_subscription" "alarm_email" {
 
 module "core_banking" {
   source = "../../modules/pipeline_db"
+
+  # Roles are off by default. Created here so the example applies on its own; production
+  # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
+  create_function_role      = true
+  create_state_machine_role = true
 
   source_id = "core_banking"
   config    = jsondecode(file("${path.module}/../../../config/examples/db/core_banking.json"))

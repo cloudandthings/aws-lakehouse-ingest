@@ -61,9 +61,9 @@ variable "existing_database_name" {
 }
 
 variable "create_glue_role" {
-  description = "Create the Glue role <name_prefix>-silver-glue for the silver job (and the maintenance job unless it has its own). False: set existing_glue_role_arn."
+  description = "Create the Glue role <name_prefix>-silver-glue for the silver job (and the maintenance job unless it has its own). Default false (roles are owned by the IAM repo): pass existing_glue_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 
   validation {
     condition     = var.create_glue_role != (var.existing_glue_role_arn != null)

@@ -163,9 +163,9 @@ variable "max_loop_iterations" {
 }
 
 variable "create_function_role" {
-  description = "Create the function role. False: set existing_function_role_arn."
+  description = "Create the function role. Default false (roles are owned by the IAM repo): pass existing_function_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "existing_function_role_arn" {
@@ -175,9 +175,9 @@ variable "existing_function_role_arn" {
 }
 
 variable "create_state_machine_role" {
-  description = "Create the role of the source's state machines. False: set existing_state_machine_role_arn."
+  description = "Create the role of the source's state machines. Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "existing_state_machine_role_arn" {

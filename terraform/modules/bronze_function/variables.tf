@@ -103,9 +103,9 @@ variable "secret_ids" {
 }
 
 variable "create_function_role" {
-  description = "Create the function role <function_name>-function with exactly the grants derived from the config. False: set existing_function_role_arn."
+  description = "Create the function role <function_name>-function with exactly the grants derived from the config. Default false (roles are owned by the IAM repo): pass existing_function_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 
   validation {
     condition     = var.create_function_role != (var.existing_function_role_arn != null)
@@ -131,9 +131,9 @@ variable "drain_loop" {
 }
 
 variable "create_state_machine_role" {
-  description = "Create the role <function_name>-states for this source's state machines (drain loop, db snapshot), allowed to invoke the function. False: set existing_state_machine_role_arn."
+  description = "Create the role <function_name>-states for this source's state machines (drain loop, db snapshot), allowed to invoke the function. Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 
   validation {
     condition     = var.create_state_machine_role != (var.existing_state_machine_role_arn != null)

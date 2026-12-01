@@ -41,6 +41,9 @@ override_resource {
 }
 
 variables {
+  # Roles are off by default; these tests exercise the created-role path.
+  create_glue_role = true
+
   name_prefix        = "test"
   glue_artifacts_dir = "tests/fixtures/silver" # stands in for `mise run silver:package` output
 }

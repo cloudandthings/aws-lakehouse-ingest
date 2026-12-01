@@ -13,6 +13,11 @@
 module "shopfront" {
   source = "../../modules/pipeline_api"
 
+  # Roles are off by default. Created here so the example applies on its own; production
+  # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
+  create_function_role      = true
+  create_state_machine_role = true
+
   # The id everything is named from: bronze/shopfront/..., silver.shopfront__<table>, DAGs
   # shopfront__<group>, pool silver__shopfront. ^[a-z][a-z0-9_]*$, no "__".
   source_id = "shopfront"

@@ -13,6 +13,10 @@
 module "platform" {
   source = "../../modules/lake_platform"
 
+  # Roles are off by default. Created here so the example applies on its own; production
+  # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
+  create_glue_role = true
+
   name_prefix        = var.name_prefix
   glue_artifacts_dir = var.glue_artifacts_dir # uploaded to artifacts/glue/
   dag_bucket         = var.dag_bucket

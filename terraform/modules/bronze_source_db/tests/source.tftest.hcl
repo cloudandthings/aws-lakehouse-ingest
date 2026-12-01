@@ -27,6 +27,10 @@ mock_provider "aws" {
 }
 
 variables {
+  # Roles are off by default; these tests exercise the created-role path.
+  create_function_role      = true
+  create_state_machine_role = true
+
   source_id      = "core_banking"
   config         = jsondecode(file("../../../config/examples/db/core_banking.json"))
   image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
