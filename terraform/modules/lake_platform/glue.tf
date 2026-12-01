@@ -82,70 +82,63 @@ resource "aws_glue_security_configuration" "lake" {
   }
 }
 
+# Every job built from this lake (the two below, pipelines' custom silver jobs) goes through
+# _internal/glue_job, which takes these defaults and common_arguments from the lake object.
+locals {
+  glue_job_defaults = {
+    glue_version      = "6.0"
+    worker_type       = "G.1X" # each run sizes itself through run_job_kwargs
+    number_of_workers = 2
+    command           = "glueetl"
+    python_version    = "3"
+  }
+
+  # What module "..._job" gets as `lake`: the same attributes as this module's outputs.
+  glue_job_lake = {
+    common_arguments            = local.common_arguments
+    glue_job_defaults           = local.glue_job_defaults
+    glue_security_configuration = local.security_configuration
+  }
+}
+
 # One job for every config-driven silver table. A run's --pipeline_config, --mode and
 # --partition_date come from the DAG, sizing from run_job_kwargs (docs/silver/configuration.md).
-resource "aws_glue_job" "silver" {
-  count = var.create_silver_job ? 1 : 0
+module "silver_job" {
+  count  = var.create_silver_job ? 1 : 0
+  source = "../_internal/glue_job"
 
-  name                   = "${var.name_prefix}-silver"
-  description            = "Config-driven silver: one bronze {table, mode, partition_date} into one Iceberg table."
-  role_arn               = local.glue_role_arn
-  glue_version           = "6.0"
-  worker_type            = "G.1X"
-  number_of_workers      = 2
-  timeout                = 60
-  max_retries            = 0 # Airflow retries
-  security_configuration = local.security_configuration
+  lake            = local.glue_job_lake
+  name            = "${var.name_prefix}-silver"
+  description     = "Config-driven silver: one bronze {table, mode, partition_date} into one Iceberg table."
+  role_arn        = local.glue_role_arn
+  script_location = local.artifact_uri["silver_job.py"]
+  arguments       = { "--bronze_root" = local.bronze_root }
+  timeout         = 60
+  max_retries     = 0 # Airflow retries
 
-  command {
-    name            = "glueetl"
-    python_version  = "3"
-    script_location = local.artifact_uri["silver_job.py"]
-  }
-
-  default_arguments = merge(local.common_arguments, {
-    "--bronze_root" = local.bronze_root
-  })
-
-  execution_property {
-    max_concurrent_runs = var.silver_job_max_concurrent_runs
-  }
-
-  tags = var.tags
+  max_concurrent_runs = var.silver_job_max_concurrent_runs
+  tags                = var.tags
 
   depends_on = [aws_s3_object.artifact]
 }
 
 # iceberg_maintenance (docs/silver/maintenance.md), weekly for `silver`. Gold (another repo)
 # can run it with --database gold.
-resource "aws_glue_job" "maintenance" {
-  count = var.create_maintenance_job ? 1 : 0
+module "maintenance_job" {
+  count  = var.create_maintenance_job ? 1 : 0
+  source = "../_internal/glue_job"
 
-  name                   = "${var.name_prefix}-iceberg-maintenance"
-  description            = "Iceberg maintenance: compaction, snapshot expiry, orphan files, quarantine retention."
-  role_arn               = local.maintenance_role_arn
-  glue_version           = "6.0"
-  worker_type            = "G.1X"
-  number_of_workers      = 2
-  timeout                = 240
-  max_retries            = 0
-  security_configuration = local.security_configuration
+  lake            = local.glue_job_lake
+  name            = "${var.name_prefix}-iceberg-maintenance"
+  description     = "Iceberg maintenance: compaction, snapshot expiry, orphan files, quarantine retention."
+  role_arn        = local.maintenance_role_arn
+  script_location = local.artifact_uri["maintenance_job.py"]
+  arguments       = { "--database" = local.database_name }
+  timeout         = 240
+  max_retries     = 0
 
-  command {
-    name            = "glueetl"
-    python_version  = "3"
-    script_location = local.artifact_uri["maintenance_job.py"]
-  }
-
-  default_arguments = merge(local.common_arguments, {
-    "--database" = local.database_name
-  })
-
-  execution_property {
-    max_concurrent_runs = 2 # silver, plus another database's run (gold)
-  }
-
-  tags = var.tags
+  max_concurrent_runs = 2 # silver, plus another database's run (gold)
+  tags                = var.tags
 
   depends_on = [aws_s3_object.artifact]
 }

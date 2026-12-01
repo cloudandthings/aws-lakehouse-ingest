@@ -21,8 +21,15 @@ variable "lake" {
     silver_job_name             = optional(string)
     glue_role_arn               = string
     silver_glue_zip             = optional(string)
-    spark_conf                  = string
     glue_security_configuration = optional(string)
+    common_arguments            = map(string)
+    glue_job_defaults = object({
+      glue_version      = string
+      worker_type       = string
+      number_of_workers = number
+      command           = string
+      python_version    = string
+    })
   })
 }
 
