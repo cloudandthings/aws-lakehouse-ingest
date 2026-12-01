@@ -12,12 +12,13 @@ modules/
                        weekly maintenance DAG
   pipeline_api/        one API pipeline: the source, its silver configs and its Airflow DAGs
   pipeline_db/         one database pipeline: the same, + a parallel function for paged snapshots/backfills
-  bronze_source_api/   building block: API function (config in CONFIG_JSON) + drain loop + alarms
-  bronze_source_db/    building block: same, in a VPC, + optional paged-snapshot/backfill state machines
-  bronze_function/     internal: what the two source modules share
+  bronze_source_api/   building block: API function (config in CONFIG_JSON) + drain loop + states role + alarms
+  bronze_source_db/    building block: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
   pipeline_dags/       internal: what the two pipeline modules share (silver configs, custom job, DAG YAML, policy)
   pipeline_config_dir/ internal: reads a pipeline's config_dir (below)
   _internal/glue_job/  building block: one Glue job from the lake's glue_job_defaults and common_arguments
+  _internal/lambda_function/  building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
+  _internal/drain_loop/       building block: one function's drain-loop state machine and its failure alarms (no role)
 examples/
   walkthrough/         start here: two sources (api shopfront, Postgres inventory) as config_dir folders,
                        commented step by step (docs/terraform.md explains the concepts)
@@ -112,14 +113,15 @@ module "vendor" {
 | `airflow` | `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable` (`lake_airflow.ingest_needed`), db `ingest_route_callable` (`lake_airflow.ingest_route`), `pool` (`silver__<source_id>`), `ingest_timeout_min` (720: how long a state machine ingest is waited for), `aws_conn_id` |
 
 The function settings (`image_uri`, memory, timeout, roles, alarms, db networking...) are the
-source modules' and pass through. `pipeline_db` adds a **parallel function**
+source modules' and pass through. `pipeline_db` (through `bronze_source_db`) adds a **parallel function**
 `<function_name>-parallel` (config `pipeline_name` `<pipeline_name>_parallel`, same dataset,
 no reserved concurrency) when a group has `page_size` (its paged-snapshot state machine) or
 `backfill_state_machine = true` (the windowed-backfill state machine, started by the manual DAG
 or by hand: output `backfill_state_machine_arn`). It is a second function, not a second state
 machine on the first, because its runs are parallel: they need their own `pipeline_name` (the
 config is the function's `CONFIG_JSON`) and no reserved concurrency, while the incremental
-function keeps a reserved concurrency of 1.
+function keeps a reserved concurrency of 1. It runs under the main function's role, and its
+state machines under the source's one states role.
 
 ### One folder per table: `config_dir`
 
@@ -248,7 +250,9 @@ explains; the examples set `create_*_role = true` to apply on their own). Roles 
 or brought in, like the platform's components: `create_function_role`
 or `existing_function_role_arn`, and `create_state_machine_role` or
 `existing_state_machine_role_arn` (one role for all the source's state machines), exactly
-one of each pair. A role the module did not create gets nothing attached: `grants` is then
+one of each pair. A db source's main and parallel functions share the one function role.
+The source modules own both roles; the building blocks they compose take ARNs
+(`_internal/drain_loop` creates no role). A role the module did not create gets nothing attached: `grants` is then
 what it must allow ([docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
 The outputs `role_name`, `role_arn` and `state_machine_role_arn` are the same either way.
 
@@ -266,11 +270,13 @@ path to S3 and Secrets Manager (VPC endpoints or NAT).
 
 **Names**: the function is `bronze-api-<source_id>` or `bronze-db-<source_id>` (underscores
 as dashes) unless `function_name` is set. The rest is named from it: the roles
-`<function_name>-function` and `-states`, the state machines
-`<function_name>-loop`, `-snapshot` and `-backfill`.
+`<function_name>-function` and `-states` (one of each per source), the drain loop
+`<function_name>-loop`, and on db the parallel function `<function_name>-parallel` with its
+state machines `<function_name>-parallel-snapshot` and `-parallel-backfill`.
 
 **Network** (db): the function runs in `subnet_ids` of `vpc_id` with a security group of its
-own (output `security_group_id`: allow it in the database's ingress). Its egress is TCP
+own (output `security_group_id`: allow it in the database's ingress; the parallel function
+has its own, `parallel_security_group_id`). Its egress is TCP
 `db_port` (default `connection.port`) to `db_cidr_blocks` and/or `db_security_group_id` (at
 least one), and HTTPS to `https_egress_cidr_blocks` (default `0.0.0.0/0`) for S3, Secrets Manager
 and CloudWatch. `extra_security_group_ids` adds further groups.
@@ -283,13 +289,13 @@ starts it only for a group with `loop = true`. Only incremental events may loop:
 backfill run returns `is_empty: false` whenever it lands rows. The loop fixes
 `partition_date` once (the event's own, else the UTC date the execution started) and passes
 it to every invocation. Start it with `{"event": <Lambda event>}`. db: the parallel function
-has none (`drain_loop = false`).
+has none.
 
 **Paged snapshots** (db, `snapshot_state_machine = true`): the state machine is
 `config/examples/stepfunctions/db_snapshot.asl.json` rendered with the function ARN and
 `snapshot_max_concurrency` (4) as its `MaxConcurrency`; `tests/repo/test_terraform_examples.py`
-keeps the two identical. Only on a function whose config has its own `pipeline_name`, with
-`reserved_concurrency = null` (or at least `snapshot_max_concurrency`). Start an execution with
+keeps the two identical. It runs on the parallel function (its own `pipeline_name`, no
+reserved concurrency). Start an execution with
 `{"source_id": "...", "table": "...", "page_size": N}` and optionally `"partition_date"`;
 every page lands under the plan's date.
 
@@ -297,8 +303,8 @@ every page lands under the plan's date.
 rendered with the function ARN (same identity test). The manual DAG starts it (`mode=backfill`
 with `windows`), or start an execution with
 `{"source_id": "...", "table": "...", "windows": N}` and optionally `"partition_date"`;
-every window lands under that one date. Same rules as snapshots: a function with its own
-`pipeline_name` and `reserved_concurrency = null`; `backfill_max_concurrency` bounds the load.
+every window lands under that one date. Like snapshots it runs on the parallel function;
+`backfill_max_concurrency` bounds the load.
 
 ## Deploying an example
 
