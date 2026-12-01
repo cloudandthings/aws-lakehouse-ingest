@@ -1,4 +1,4 @@
-# Offline: mocked AWS provider, plan only. The sample source: transactions incremental (drain
+# Offline: mocked AWS provider, plan only. kind = "db", the sample source: transactions incremental (drain
 # loop), branches (a snapshot table) daily full, and transactions as a weekly paged snapshot.
 
 mock_provider "aws" {
@@ -25,25 +25,25 @@ mock_provider "aws" {
 }
 
 override_resource {
-  target          = module.source.module.function.aws_lambda_function.this
+  target          = module.bronze_db[0].module.function.aws_lambda_function.this
   override_during = plan
   values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking" }
 }
 
 override_resource {
-  target          = module.source.module.drain_loop[0].aws_sfn_state_machine.this
+  target          = module.bronze_db[0].module.drain_loop[0].aws_sfn_state_machine.this
   override_during = plan
   values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-loop" }
 }
 
 override_resource {
-  target          = module.source.module.parallel[0].aws_lambda_function.this
+  target          = module.bronze_db[0].module.parallel[0].aws_lambda_function.this
   override_during = plan
   values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel" }
 }
 
 override_resource {
-  target          = module.source.aws_sfn_state_machine.snapshot[0]
+  target          = module.bronze_db[0].aws_sfn_state_machine.snapshot[0]
   override_during = plan
   values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot" }
 }
@@ -53,12 +53,11 @@ variables {
   create_function_role      = true
   create_state_machine_role = true
 
-  source_id      = "core_banking"
-  config         = jsondecode(file("../../../config/examples/db/core_banking.json"))
-  image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
-  vpc_id         = "vpc-1"
-  subnet_ids     = ["subnet-1"]
-  db_cidr_blocks = ["10.0.0.10/32"]
+  source_id = "core_banking"
+  kind      = "db"
+  config    = jsondecode(file("../../../config/examples/db/core_banking.json"))
+  function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
+  db        = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"], cidr_blocks = ["10.0.0.10/32"] }
 
   lake = {
     bucket                      = "lake"
@@ -203,8 +202,8 @@ run "windowed_backfill" {
   command = plan
 
   variables {
-    backfill_state_machine = true
-    schedules              = {}
+    db        = merge(var.db, { backfill_state_machine = true })
+    schedules = {}
   }
 
   assert {
@@ -217,11 +216,11 @@ run "manual_dag_starts_the_windowed_backfill" {
   command = plan
 
   variables {
-    backfill_state_machine = true
+    db = merge(var.db, { backfill_state_machine = true })
   }
 
   override_resource {
-    target          = module.source.aws_sfn_state_machine.backfill[0]
+    target          = module.bronze_db[0].aws_sfn_state_machine.backfill[0]
     override_during = plan
     values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill" }
   }

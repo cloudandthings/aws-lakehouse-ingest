@@ -1,4 +1,4 @@
-# Offline: mocked AWS provider, plan only. A mixed source: incremental orders (drain loop) and
+# Offline: mocked AWS provider, plan only. kind = "api", a mixed source: incremental orders (drain loop) and
 # daily-full countries, with the repo's sample configs.
 
 mock_provider "aws" {
@@ -33,8 +33,9 @@ variables {
   create_state_machine_role = true
 
   source_id = "vendor"
+  kind      = "api"
   config    = jsondecode(file("../../../config/examples/api/vendor.json"))
-  image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
+  function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
 
   lake = {
     bucket                      = "lake"

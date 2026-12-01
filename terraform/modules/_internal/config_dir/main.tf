@@ -1,5 +1,5 @@
-# Internal: reads a pipeline's config_dir for pipeline_api and pipeline_db. It checks only the
-# folder's layout; the callers merge their variables over what it returns and validate the result.
+# Internal: reads a pipeline's config_dir for the pipeline module. It checks only the
+# folder's layout; the caller merges its variables over what it returns and validates the result.
 #
 #   <dir>/bronze.yaml                   the bronze config without its table list
 #   <dir>/schedules.yaml                optional: the schedule groups, as the module's `schedules`
