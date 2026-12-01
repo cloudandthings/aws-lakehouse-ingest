@@ -24,11 +24,9 @@ locals {
     var.extra_secret_ids,
   ))
 
-  schedules = {
-    for k, s in var.schedules : k => merge(s, {
-      event = coalesce(s.event, jsonencode({ source_id = var.source_id }))
-    })
-  }
+  # The drain loop exists whenever a resource is incremental; Airflow chooses per group
+  # whether to start it (docs/orchestration/design.md O7).
+  drain_loop = anytrue([for r in try(var.config.resources, []) : try(r.incremental, null) != null])
 }
 
 module "function" {
@@ -56,8 +54,7 @@ module "function" {
   create_state_machine_role       = var.create_state_machine_role
   existing_state_machine_role_arn = var.existing_state_machine_role_arn
 
-  schedules           = local.schedules
-  orchestrator        = var.orchestrator
+  drain_loop          = local.drain_loop
   max_loop_iterations = var.max_loop_iterations
   alarm_actions       = var.alarm_actions
   tags                = var.tags
