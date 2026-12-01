@@ -32,3 +32,13 @@ output "config_json" {
   description = "The rendered config, as passed in CONFIG_JSON."
   value       = local.config_json
 }
+
+output "memory_mb" {
+  description = "Function memory (MB)."
+  value       = aws_lambda_function.this.memory_size
+}
+
+output "architecture" {
+  description = "Instruction set the function runs on (arm64 or x86_64)."
+  value       = one(aws_lambda_function.this.architectures)
+}

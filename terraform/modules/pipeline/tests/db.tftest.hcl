@@ -420,3 +420,59 @@ run "config_dir_with_tables_in_config" {
   }
   expect_failures = [terraform_data.inputs]
 }
+
+# --- kind and the per-kind objects ------------------------------------------------------
+
+run "db_defaults" {
+  command = plan
+
+  assert {
+    condition     = module.bronze_db[0].memory_mb == 1024
+    error_message = "A db function gets 1024 MB unless function.memory_mb says otherwise."
+  }
+}
+
+run "db_settings" {
+  command = plan
+
+  variables {
+    function = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1", memory_mb = 2048, function_name = "core-banking-ingest" }
+  }
+
+  assert {
+    condition     = module.bronze_db[0].memory_mb == 2048 && output.function_name == "core-banking-ingest" && output.parallel_function_name == "core-banking-ingest-parallel"
+    error_message = "function.memory_mb and function.function_name reach both functions."
+  }
+}
+
+run "db_object_is_required_for_db" {
+  command = plan
+  variables {
+    db = null
+  }
+  expect_failures = [var.db]
+}
+
+run "api_object_is_rejected_for_db" {
+  command = plan
+  variables {
+    api = { architecture = "x86_64" }
+  }
+  expect_failures = [var.api]
+}
+
+run "existing_roles" {
+  command = plan
+
+  variables {
+    create_function_role            = false
+    create_state_machine_role       = false
+    existing_function_role_arn      = "arn:aws:iam::123456789012:role/iam-repo-core-banking-function"
+    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/iam-repo-core-banking-states"
+  }
+
+  assert {
+    condition     = output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    error_message = "The pipeline runs on the roles it is given."
+  }
+}

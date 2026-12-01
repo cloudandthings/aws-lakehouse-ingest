@@ -8,6 +8,16 @@ output "function_arn" {
   value       = module.function.function_arn
 }
 
+output "memory_mb" {
+  description = "Function memory (MB)."
+  value       = module.function.memory_mb
+}
+
+output "architecture" {
+  description = "Instruction set the function runs on (arm64 or x86_64)."
+  value       = module.function.architecture
+}
+
 output "role_name" {
   description = "Function execution role name, created or brought in."
   value       = module.function.role_name

@@ -8,6 +8,11 @@ output "function_arn" {
   value       = module.function.function_arn
 }
 
+output "memory_mb" {
+  description = "Function memory (MB)."
+  value       = module.function.memory_mb
+}
+
 output "role_name" {
   description = "Function execution role name (both functions), created or brought in."
   value       = module.function.role_name
