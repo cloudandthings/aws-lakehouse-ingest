@@ -12,15 +12,17 @@ modules/
                        weekly maintenance DAG
   pipeline/            once per source (kind api or db): the bronze function(s), silver configs and Airflow DAGs;
                        wiring only, over the _internal/ components below
-  _internal/bronze_api/  component: API function (config in CONFIG_JSON) + drain loop + states role + alarms
-  _internal/bronze_db/   component: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
-  _internal/silver/      component: a source's silver configs and its optional custom Glue job (table -> job name map)
-  _internal/dags/        component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
-  _internal/config_dir/  building block: reads a pipeline's config_dir (below)
-  _internal/glue_job/  building block: one Glue job from the lake's glue_job_defaults and common_arguments
-  _internal/lambda_function/  building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
-  _internal/drain_loop/       building block: one function's drain-loop state machine and its failure alarms (no role)
-  _internal/states_role/      building block: a source's Step Functions role (created: may invoke the functions passed in) or the one brought in
+  _internal/           what pipeline is built from: components (one concern of a source) and
+                       building blocks (one AWS resource family with this repo's defaults)
+    bronze_api/        component: API function (config in CONFIG_JSON) + drain loop + states role + alarms
+    bronze_db/         component: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
+    silver/            component: a source's silver configs and its optional custom Glue job (table -> job name map)
+    dags/              component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
+    config_dir/        building block: reads a pipeline's config_dir (below)
+    glue_job/          building block: one Glue job from the lake's glue_job_defaults and common_arguments
+    lambda_function/   building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
+    drain_loop/        building block: one function's drain-loop state machine and its failure alarms (no role)
+    states_role/       building block: the source's Step Functions role, created (invokes its functions only) or brought in
 examples/
   walkthrough/         start here: two sources (api shopfront, Postgres inventory) as config_dir folders,
                        commented step by step (docs/terraform.md explains the concepts)
