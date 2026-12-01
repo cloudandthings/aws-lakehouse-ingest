@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-#MISE description="tflint (terraform + AWS rulesets, terraform/.tflint.hcl) over every module and example"
+#MISE description="tflint (terraform + AWS rulesets, terraform/.tflint.hcl) over every module (including modules/_internal/) and example"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT/terraform"
 
