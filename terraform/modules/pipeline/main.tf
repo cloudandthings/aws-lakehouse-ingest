@@ -11,7 +11,7 @@ locals {
   # terraform_data.inputs reports a missing pipeline_name, connection or table list.
   config = merge(
     { pipeline_name = var.source_id, (local.tables_key) = [] },
-    { for k, v in { connection = {} } : k => v if var.kind == "db" },
+    local.kind.placeholders,
     local.config_in,
     {
       bucket_url   = var.lake.bronze_root
@@ -20,38 +20,31 @@ locals {
   )
 
   function = merge(var.function, {
-    memory_mb = coalesce(var.function.memory_mb, var.kind == "api" ? 1536 : 1024)
+    memory_mb = coalesce(var.function.memory_mb, local.kind.memory_mb)
   })
   api = var.api == null ? { architecture = "arm64" } : var.api
+
+  roles = {
+    create_function_role            = var.create_function_role
+    existing_function_role_arn      = var.existing_function_role_arn
+    create_state_machine_role       = var.create_state_machine_role
+    existing_state_machine_role_arn = var.existing_state_machine_role_arn
+  }
 }
 
 module "bronze_api" {
   source = "../_internal/bronze_api"
   count  = var.kind == "api" ? 1 : 0
 
-  source_id     = var.source_id
-  function_name = local.function.function_name
-  config        = local.config
+  source_id = var.source_id
+  config    = local.config
+  # function carries max_loop_iterations: the drain loop exists for any incremental resource;
+  # a group's loop only picks the DAG's ingest operator below (docs/orchestration/design.md O7).
+  function = merge(local.function, local.api)
+  roles    = local.roles
 
-  image_uri            = local.function.image_uri
-  architecture         = local.api.architecture
-  memory_mb            = local.function.memory_mb
-  ephemeral_storage_mb = local.function.ephemeral_storage_mb
-  timeout_s            = local.function.timeout_s
-  safety_margin_s      = local.function.safety_margin_s
-  log_level            = local.function.log_level
-  log_retention_days   = local.function.log_retention_days
-  extra_secret_ids     = var.extra_secret_ids
-  kms_key_arns         = var.kms_key_arns
-
-  create_function_role            = var.create_function_role
-  existing_function_role_arn      = var.existing_function_role_arn
-  create_state_machine_role       = var.create_state_machine_role
-  existing_state_machine_role_arn = var.existing_state_machine_role_arn
-
-  # The drain loop exists for any incremental resource; a group's loop only picks the DAG's
-  # ingest operator below (docs/orchestration/design.md O7).
-  max_loop_iterations = local.function.max_loop_iterations
+  extra_secret_ids = var.extra_secret_ids
+  kms_key_arns     = var.kms_key_arns
 
   alarm_actions = var.alarm_actions
   tags          = var.tags
@@ -61,17 +54,13 @@ module "bronze_db" {
   source = "../_internal/bronze_db"
   count  = var.kind == "db" ? 1 : 0
 
-  source_id     = var.source_id
-  function_name = local.function.function_name
-  config        = local.config
-
-  image_uri            = local.function.image_uri
-  memory_mb            = local.function.memory_mb
-  ephemeral_storage_mb = local.function.ephemeral_storage_mb
-  timeout_s            = local.function.timeout_s
-  safety_margin_s      = local.function.safety_margin_s
-  log_level            = local.function.log_level
-  log_retention_days   = local.function.log_retention_days
+  source_id = var.source_id
+  config    = local.config
+  # function carries max_loop_iterations: the drain loop exists for any cursor table; a
+  # group's loop only picks the DAG's ingest operator below (docs/orchestration/design.md O7).
+  # Paged groups run on the parallel function's state machine instead.
+  function = local.function
+  roles    = local.roles
 
   vpc_id                   = var.db.vpc_id
   subnet_ids               = var.db.subnet_ids
@@ -83,16 +72,6 @@ module "bronze_db" {
 
   extra_secret_ids = var.extra_secret_ids
   kms_key_arns     = var.kms_key_arns
-
-  create_function_role            = var.create_function_role
-  existing_function_role_arn      = var.existing_function_role_arn
-  create_state_machine_role       = var.create_state_machine_role
-  existing_state_machine_role_arn = var.existing_state_machine_role_arn
-
-  # The drain loop exists for any cursor table; a group's loop only picks the DAG's ingest
-  # operator below (docs/orchestration/design.md O7). Paged groups run on the parallel
-  # function's state machine instead.
-  max_loop_iterations = local.function.max_loop_iterations
 
   snapshot_state_machine   = length(local.paged_groups) > 0
   snapshot_max_concurrency = var.db.snapshot_max_concurrency

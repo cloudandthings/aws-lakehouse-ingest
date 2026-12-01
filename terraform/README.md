@@ -12,14 +12,17 @@ modules/
                        weekly maintenance DAG
   pipeline/            once per source (kind api or db): the bronze function(s), silver configs and Airflow DAGs;
                        wiring only, over the _internal/ components below
-  _internal/bronze_api/  component: API function (config in CONFIG_JSON) + drain loop + states role + alarms
-  _internal/bronze_db/   component: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
-  _internal/silver/      component: a source's silver configs and its optional custom Glue job (table -> job name map)
-  _internal/dags/        component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
-  _internal/config_dir/  building block: reads a pipeline's config_dir (below)
-  _internal/glue_job/  building block: one Glue job from the lake's glue_job_defaults and common_arguments
-  _internal/lambda_function/  building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
-  _internal/drain_loop/       building block: one function's drain-loop state machine and its failure alarms (no role)
+  _internal/           what pipeline is built from: components (one concern of a source) and
+                       building blocks (one AWS resource family with this repo's defaults)
+    bronze_api/        component: API function (config in CONFIG_JSON) + drain loop + states role + alarms
+    bronze_db/         component: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
+    silver/            component: a source's silver configs and its optional custom Glue job (table -> job name map)
+    dags/              component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
+    config_dir/        building block: reads a pipeline's config_dir (below)
+    glue_job/          building block: one Glue job from the lake's glue_job_defaults and common_arguments
+    lambda_function/   building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
+    drain_loop/        building block: one function's drain-loop state machine and its failure alarms (no role)
+    states_role/       building block: the source's Step Functions role, created (invokes its functions only) or brought in
 examples/
   walkthrough/         start here: two sources (api shopfront, Postgres inventory) as config_dir folders,
                        commented step by step (docs/terraform.md explains the concepts)
@@ -259,8 +262,9 @@ or brought in, like the platform's components: `create_function_role`
 or `existing_function_role_arn`, and `create_state_machine_role` or
 `existing_state_machine_role_arn` (one role for all the source's state machines), exactly
 one of each pair. A db source's main and parallel functions share the one function role.
-The source modules own both roles; the building blocks they compose take ARNs
-(`_internal/drain_loop` creates no role). A role the module did not create gets nothing attached: `grants` is then
+The bronze components own both roles, through two building blocks that create the role or
+pass the ARN through (`_internal/lambda_function`: the function role; `_internal/states_role`:
+the states role); the state machines take the ARN (`_internal/drain_loop` creates no role). A role the module did not create gets nothing attached: `grants` is then
 what it must allow ([docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
 The outputs `role_name`, `role_arn` and `state_machine_role_arn` are the same either way.
 

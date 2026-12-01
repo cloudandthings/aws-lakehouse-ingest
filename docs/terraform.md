@@ -35,7 +35,8 @@ an environment root (e.g. terraform/examples/walkthrough/)
 ├── pipeline               once per source: everything for that source (kind = "api" | "db")
 │     ├── _internal/bronze_api or _internal/bronze_db   the Lambda side, picked by kind (functions, IAM, loops, alarms)
 │     │     ├── _internal/lambda_function        building block: one Lambda function, its logs, alarm, optional role
-│     │     └── _internal/drain_loop             building block: one function's drain-loop state machine
+│     │     ├── _internal/drain_loop             building block: one function's drain-loop state machine
+│     │     └── _internal/states_role            building block: the source's Step Functions role, created or brought in
 │     ├── _internal/silver                       component: silver configs, the custom Glue job, table -> job name
 │     │     └── _internal/glue_job               the custom silver job, built like the shared one
 │     ├── _internal/dags                         component: DAG YAML, Airflow policy (from ARNs and job names)

@@ -25,45 +25,20 @@ variable "config" {
   }
 }
 
-variable "function_name" {
-  description = "Lambda function name. Default: bronze-api-<source_id>, underscores as dashes."
-  type        = string
-  default     = null
-}
-
-variable "image_uri" {
-  description = "bronze_api image in ECR (deploy/docker/Dockerfile.api). One image serves every API source."
-  type        = string
-}
-
-variable "architecture" {
-  description = "arm64 or x86_64; must match the platform the image was built for (docker:build -p)."
-  type        = string
-  default     = "arm64"
-}
-
-variable "memory_mb" {
-  description = "A page is held several times over (bytes, text, parsed, Arrow): size to the largest page. Start at 1-2 GB and measure."
-  type        = number
-  default     = 1536
-}
-
-variable "ephemeral_storage_mb" {
-  description = "/tmp size (2-10 GB): dlt buffers files there before upload."
-  type        = number
-  default     = 2048
-}
-
-variable "timeout_s" {
-  description = "Split loading uses the remaining time; unsorted APIs must finish within it."
-  type        = number
-  default     = 900
-}
-
-variable "safety_margin_s" {
-  description = "SAFETY_MARGIN_S."
-  type        = number
-  default     = 120
+variable "function" {
+  description = "The function: image_uri (bronze_api image in ECR, deploy/docker/Dockerfile.api; one image serves every API source), function_name (default bronze-api-<source_id>, underscores as dashes), architecture (arm64 or x86_64; must match the platform the image was built for, docker:build -p), memory_mb (a page is held several times over: bytes, text, parsed, Arrow; size to the largest page, start at 1-2 GB and measure), ephemeral_storage_mb (/tmp, 2-10 GB: dlt buffers files there before upload), timeout_s (split loading uses the remaining time; unsorted APIs must finish within it), safety_margin_s (SAFETY_MARGIN_S), log_level (LOG_LEVEL), log_retention_days, max_loop_iterations (split-loading loop cap)."
+  type = object({
+    image_uri            = string
+    function_name        = optional(string)
+    architecture         = optional(string, "arm64")
+    memory_mb            = optional(number, 1536)
+    ephemeral_storage_mb = optional(number, 2048)
+    timeout_s            = optional(number, 900)
+    safety_margin_s      = optional(number, 120)
+    log_level            = optional(string, "INFO")
+    log_retention_days   = optional(number, 30)
+    max_loop_iterations  = optional(number, 48)
+  })
 }
 
 variable "reserved_concurrency" {
@@ -71,18 +46,6 @@ variable "reserved_concurrency" {
   type        = number
   default     = 1
   nullable    = true
-}
-
-variable "log_level" {
-  description = "LOG_LEVEL."
-  type        = string
-  default     = "INFO"
-}
-
-variable "log_retention_days" {
-  description = "CloudWatch log retention."
-  type        = number
-  default     = 30
 }
 
 variable "extra_secret_ids" {
@@ -97,41 +60,22 @@ variable "kms_key_arns" {
   default     = []
 }
 
-variable "max_loop_iterations" {
-  description = "Split-loading loop cap."
-  type        = number
-  default     = 48
-}
-
 # --- Roles: created, or brought in ----------------------------------------------------
 
-variable "create_function_role" {
-  description = "Create the function role <function_name>-function with exactly the grants derived from the config. Default false (roles are owned by the IAM repo): pass existing_function_role_arn instead."
-  type        = bool
-  default     = false
-}
-
-variable "existing_function_role_arn" {
-  description = "Existing Lambda execution role (with create_function_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
-  type        = string
-  default     = null
-}
-
-variable "create_state_machine_role" {
-  description = "Create the role <function_name>-states for this source's drain loop when one exists (an incremental resource). Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
-  type        = bool
-  default     = false
+variable "roles" {
+  description = "Created or brought in, exactly one of each pair (default: neither, roles are owned by the IAM repo). create_function_role: <function_name>-function, with exactly the grants derived from the config; existing_function_role_arn: the role brought in. create_state_machine_role: <function_name>-states for this source's drain loop, when one exists (_internal/states_role); existing_state_machine_role_arn: the role brought in. Nothing is attached to a role brought in: docs/deployment.md lists what it must allow."
+  type = object({
+    create_function_role            = optional(bool, false)
+    existing_function_role_arn      = optional(string)
+    create_state_machine_role       = optional(bool, false)
+    existing_state_machine_role_arn = optional(string)
+  })
+  default = {}
 
   validation {
-    condition     = var.create_state_machine_role != (var.existing_state_machine_role_arn != null)
+    condition     = var.roles.create_state_machine_role != (var.roles.existing_state_machine_role_arn != null)
     error_message = "Set exactly one of create_state_machine_role = true or existing_state_machine_role_arn."
   }
-}
-
-variable "existing_state_machine_role_arn" {
-  description = "Existing Step Functions role for this source's state machines (with create_state_machine_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
-  type        = string
-  default     = null
 }
 
 variable "alarm_actions" {

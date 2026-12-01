@@ -4,8 +4,12 @@ set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 
 status=0
-shopt -s nullglob  # no _internal/ folder: the glob expands to nothing
+shopt -s nullglob
+# modules/*/ also matches modules/_internal/ itself, which holds only folders: a directory
+# without .tf files is not a module, so skip it.
 for dir in terraform/modules/*/ terraform/modules/_internal/*/ terraform/examples/*/; do
+  tf_files=("$dir"*.tf)
+  (( ${#tf_files[@]} )) || continue
   echo "== ${dir}"
   if ! terraform -chdir="$dir" init -backend=false -input=false -no-color >/dev/null; then
     terraform -chdir="$dir" init -backend=false -input=false -no-color >&2 || true

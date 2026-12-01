@@ -31,12 +31,11 @@ mock_provider "aws" {
 
 variables {
   # Roles are off by default; these tests exercise the created-role path.
-  create_function_role      = true
-  create_state_machine_role = true
+  roles = { create_function_role = true, create_state_machine_role = true }
 
   source_id      = "core_banking"
   config         = jsondecode(file("../../../../config/examples/db/core_banking.json"))
-  image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
+  function       = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
   vpc_id         = "vpc-1"
   subnet_ids     = ["subnet-1"]
   db_cidr_blocks = ["10.0.0.10/32"]
@@ -153,7 +152,7 @@ run "snapshot_only_source_gets_no_drain_loop" {
   }
 
   assert {
-    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null && length(aws_iam_role.states) == 0
+    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null && module.states_role.role_name == null
     error_message = "A source with only snapshot tables gets neither the drain loop nor its role."
   }
 }
@@ -162,30 +161,30 @@ run "existing_roles" {
   command = plan
 
   variables {
-    create_function_role            = false
-    existing_function_role_arn      = "arn:aws:iam::123456789012:role/bronze-db-fn"
-    create_state_machine_role       = false
-    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-db-states"
-    snapshot_state_machine          = true
+    roles = {
+      existing_function_role_arn      = "arn:aws:iam::123456789012:role/bronze-db-fn"
+      existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-db-states"
+    }
+    snapshot_state_machine = true
   }
 
   assert {
-    condition     = output.role_arn == var.existing_function_role_arn && output.role_name == "bronze-db-fn"
+    condition     = output.role_arn == var.roles.existing_function_role_arn && output.role_name == "bronze-db-fn"
     error_message = "The function runs under the role brought in."
   }
 
   assert {
-    condition     = aws_sfn_state_machine.snapshot[0].role_arn == var.existing_state_machine_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    condition     = aws_sfn_state_machine.snapshot[0].role_arn == var.roles.existing_state_machine_role_arn && output.state_machine_role_arn == var.roles.existing_state_machine_role_arn
     error_message = "The snapshot state machine runs under the state machine role brought in."
   }
 
   assert {
-    condition     = module.parallel[0].role_arn == var.existing_function_role_arn && module.drain_loop[0].role_arn == var.existing_state_machine_role_arn
+    condition     = module.parallel[0].role_arn == var.roles.existing_function_role_arn && module.drain_loop[0].role_arn == var.roles.existing_state_machine_role_arn
     error_message = "The parallel function and the drain loop run under the roles brought in."
   }
 
   assert {
-    condition     = length(aws_iam_role.states) + length(aws_iam_role_policy.states) == 0
+    condition     = module.states_role.role_name == null
     error_message = "No states role is created and nothing is attached to the one brought in."
   }
 }
@@ -235,7 +234,7 @@ run "parallel_function" {
   }
 
   override_resource {
-    target          = aws_iam_role.states[0]
+    target          = module.states_role.aws_iam_role.this[0]
     override_during = plan
     values          = { arn = "arn:aws:iam::123456789012:role/bronze-db-core-banking-states" }
   }
@@ -276,17 +275,16 @@ run "parallel_function" {
 
   assert {
     condition = (
-      length(aws_iam_role.states) == 1
-      && aws_iam_role.states[0].name == "bronze-db-core-banking-states"
-      && aws_sfn_state_machine.snapshot[0].role_arn == aws_iam_role.states[0].arn
-      && aws_sfn_state_machine.backfill[0].role_arn == aws_iam_role.states[0].arn
-      && module.drain_loop[0].role_arn == aws_iam_role.states[0].arn
+      module.states_role.role_name == "bronze-db-core-banking-states"
+      && aws_sfn_state_machine.snapshot[0].role_arn == "arn:aws:iam::123456789012:role/bronze-db-core-banking-states"
+      && aws_sfn_state_machine.backfill[0].role_arn == "arn:aws:iam::123456789012:role/bronze-db-core-banking-states"
+      && module.drain_loop[0].role_arn == "arn:aws:iam::123456789012:role/bronze-db-core-banking-states"
     )
     error_message = "One states role, shared by the drain loop, the snapshot and the backfill state machines."
   }
 
   assert {
-    condition = one(data.aws_iam_policy_document.invoke_function.statement).resources == toset([
+    condition = module.states_role.invoked_resources == toset([
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking",
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking:*",
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel",
@@ -327,7 +325,7 @@ run "states_role_without_a_drain_loop" {
   }
 
   assert {
-    condition = one(data.aws_iam_policy_document.invoke_function.statement).resources == toset([
+    condition = module.states_role.invoked_resources == toset([
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel",
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel:*",
     ])
