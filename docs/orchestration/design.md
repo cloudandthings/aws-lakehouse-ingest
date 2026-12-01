@@ -296,6 +296,23 @@ Tested by `tests/fixtures/vendor` (api) and `tests/fixtures/core_banking` (db), 
 sample configs split by table and must render the same `config_json`, `silver_configs` and DAG
 YAML as the variables (except table order). Layout errors are tested in `_internal/config_dir`.
 
+### O15. Two public modules: `lake_platform` and `pipeline`
+
+`terraform/modules/` exposes `lake_platform` (once per environment) and `pipeline` (once per
+source, `kind = "api" | "db"`). Everything else lives in `_internal/`: components (one concern
+of a source: bronze Lambda side, silver, DAGs) and building blocks (one AWS resource family
+with this repo's defaults: `lambda_function`, `drain_loop`, `glue_job`, `config_dir`).
+Internal modules are not an interface: they change shape freely and are promoted to public
+only when a real outside caller appears. The db snapshot and backfill state machines stay
+templates until a second caller needs them as blocks.
+
+*Rejected names for the bronze function block:* `bronze_source_*`, `bronze_function`. Both
+read as public source modules and hid that the block is one Lambda; `lambda_function` says
+what it builds. Earlier names `pipeline_api`, `pipeline_db`, `pipeline_dags` and
+`pipeline_config_dir` made the kind a module choice and exposed internals; `kind` is now an
+input of one module. IAM roles follow one rule: no module creates a role unless its
+`create_*_role` input is true.
+
 ## Build order
 
 1. Python 3.13 across the repo
@@ -303,8 +320,8 @@ YAML as the variables (except table order). Layout errors are tested in `_intern
 3. `CONFIG_JSON` (O1)
 4. `silver_glue` ([silver design](../silver/design.md)), then SP1
 5. Maintenance job
-6. Terraform: `lake_platform`, the windowed-backfill state machine, `pipeline_api` /
-   `pipeline_db`
+6. Terraform: `lake_platform`, the windowed-backfill state machine, the pipeline module
+   (first built as `pipeline_api` / `pipeline_db`, now the single `pipeline`, O15)
 7. Airflow scaffolding, SP2
 
 ## Spikes
