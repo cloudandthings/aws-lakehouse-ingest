@@ -1,5 +1,6 @@
-# Offline: mocked AWS provider, plan only. kind = "db", the sample source: transactions incremental (drain
-# loop), branches (a snapshot table) daily full, and transactions as a weekly paged snapshot.
+# Offline: mocked AWS provider, plan only. kind = "db", the sample source: transactions
+# incremental (drain loop), branches (a snapshot table) daily full, and transactions as a
+# weekly paged snapshot.
 
 mock_provider "aws" {
   override_during = plan

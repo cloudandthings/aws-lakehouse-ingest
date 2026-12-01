@@ -1,5 +1,5 @@
-# Offline: mocked AWS provider, plan only. kind = "api", a mixed source: incremental orders (drain loop) and
-# daily-full countries, with the repo's sample configs.
+# Offline: mocked AWS provider, plan only. kind = "api", a mixed source: incremental orders
+# (drain loop) and daily-full countries, with the repo's sample configs.
 
 mock_provider "aws" {
   override_during = plan
