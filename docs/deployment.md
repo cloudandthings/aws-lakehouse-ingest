@@ -109,7 +109,7 @@ real table has **not** been measured yet.
   Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
   the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
   `mode=backfill` partition before re-running a failed execution. Enable it with
-  `backfill_state_machine = true` on `pipeline_db` (or on a `bronze_source_db` with its own
+  `backfill_state_machine = true` on `pipeline_db` (or on a `bronze_db` with its own
   `pipeline_name` and no reserved concurrency). On `pipeline_db` the manual DAG starts it
   (`mode` `backfill` with `windows` and one table) and then runs silver; started by hand,
   trigger the manual DAG afterwards with `mode` `backfill` and that `run_date` to run silver.
@@ -141,7 +141,7 @@ each name starts with the function name.
 
 `terraform/modules/pipeline_api` and `terraform/modules/pipeline_db` author a whole
 pipeline: the source, each table's silver config and the Airflow DAGs. They are built from
-`terraform/modules/bronze_source_api` and `terraform/modules/bronze_source_db`, which encode
+`terraform/modules/_internal/bronze_api` and `terraform/modules/_internal/bronze_db`, which encode
 this section (function with the config in `CONFIG_JSON`, IAM derived from the config,
 the split-loading loop, alarms; for db also the VPC security group and the
 paged-snapshot and windowed-backfill state machines), and

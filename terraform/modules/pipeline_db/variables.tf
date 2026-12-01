@@ -97,7 +97,7 @@ variable "airflow" {
   default = {}
 }
 
-# --- The function (bronze_source_db) ---------------------------------------------------
+# --- The function (bronze_db) ---------------------------------------------------
 
 variable "function_name" {
   description = "Lambda function name. Default: bronze-db-<source_id>, underscores as dashes. The parallel function (paged snapshots, windowed backfills) is <function_name>-parallel."

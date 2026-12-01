@@ -8,7 +8,7 @@ from pathlib import Path
 from bronze.db.config import SourceConfig as DbSourceConfig
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATE = ROOT / "terraform/modules/bronze_source_db/templates/db_snapshot.asl.json.tftpl"
+TEMPLATE = ROOT / "terraform/modules/_internal/bronze_db/templates/db_snapshot.asl.json.tftpl"
 EXAMPLE_ASL = ROOT / "config/examples/stepfunctions/db_snapshot.asl.json"
 EXAMPLE_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-snapshot"
 
@@ -23,7 +23,7 @@ def test_snapshot_template_matches_example_asl():
     assert json.loads(rendered) == json.loads(EXAMPLE_ASL.read_text())
 
 
-BACKFILL_TEMPLATE = ROOT / "terraform/modules/bronze_source_db/templates/db_backfill.asl.json.tftpl"
+BACKFILL_TEMPLATE = ROOT / "terraform/modules/_internal/bronze_db/templates/db_backfill.asl.json.tftpl"
 BACKFILL_EXAMPLE = ROOT / "config/examples/stepfunctions/db_backfill.asl.json"
 
 
