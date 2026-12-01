@@ -272,6 +272,26 @@ run "manual_dag_starts_the_windowed_backfill" {
   }
 }
 
+run "custom_ingest_route_callable" {
+  command = plan
+
+  variables {
+    db      = merge(var.db, { backfill_state_machine = true })
+    airflow = { ingest_route_callable = "my_dags.route" }
+  }
+
+  override_resource {
+    target          = module.bronze_db[0].aws_sfn_state_machine.backfill[0]
+    override_during = plan
+    values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill" }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : t.python_callable if t.task_id == "ingest_route"] == ["my_dags.route"]
+    error_message = "airflow.ingest_route_callable replaces the manual DAG's branch callable."
+  }
+}
+
 run "manual_dag_without_backfill_state_machine" {
   command = plan
 
