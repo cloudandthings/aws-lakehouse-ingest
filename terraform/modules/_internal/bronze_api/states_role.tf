@@ -6,8 +6,8 @@ module "states_role" {
   source = "../states_role"
 
   name              = "${local.function_name}-states"
-  create            = var.create_state_machine_role && local.drain_loop
-  existing_role_arn = var.existing_state_machine_role_arn
+  create            = var.roles.create_state_machine_role && local.drain_loop
+  existing_role_arn = var.roles.existing_state_machine_role_arn
   function_arns     = [module.function.function_arn]
   tags              = var.tags
 }

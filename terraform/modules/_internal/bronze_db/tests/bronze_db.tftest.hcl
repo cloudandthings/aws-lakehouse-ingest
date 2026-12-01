@@ -31,12 +31,11 @@ mock_provider "aws" {
 
 variables {
   # Roles are off by default; these tests exercise the created-role path.
-  create_function_role      = true
-  create_state_machine_role = true
+  roles = { create_function_role = true, create_state_machine_role = true }
 
   source_id      = "core_banking"
   config         = jsondecode(file("../../../../config/examples/db/core_banking.json"))
-  image_uri      = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1"
+  function       = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
   vpc_id         = "vpc-1"
   subnet_ids     = ["subnet-1"]
   db_cidr_blocks = ["10.0.0.10/32"]
@@ -162,25 +161,25 @@ run "existing_roles" {
   command = plan
 
   variables {
-    create_function_role            = false
-    existing_function_role_arn      = "arn:aws:iam::123456789012:role/bronze-db-fn"
-    create_state_machine_role       = false
-    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-db-states"
-    snapshot_state_machine          = true
+    roles = {
+      existing_function_role_arn      = "arn:aws:iam::123456789012:role/bronze-db-fn"
+      existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-db-states"
+    }
+    snapshot_state_machine = true
   }
 
   assert {
-    condition     = output.role_arn == var.existing_function_role_arn && output.role_name == "bronze-db-fn"
+    condition     = output.role_arn == var.roles.existing_function_role_arn && output.role_name == "bronze-db-fn"
     error_message = "The function runs under the role brought in."
   }
 
   assert {
-    condition     = aws_sfn_state_machine.snapshot[0].role_arn == var.existing_state_machine_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    condition     = aws_sfn_state_machine.snapshot[0].role_arn == var.roles.existing_state_machine_role_arn && output.state_machine_role_arn == var.roles.existing_state_machine_role_arn
     error_message = "The snapshot state machine runs under the state machine role brought in."
   }
 
   assert {
-    condition     = module.parallel[0].role_arn == var.existing_function_role_arn && module.drain_loop[0].role_arn == var.existing_state_machine_role_arn
+    condition     = module.parallel[0].role_arn == var.roles.existing_function_role_arn && module.drain_loop[0].role_arn == var.roles.existing_state_machine_role_arn
     error_message = "The parallel function and the drain loop run under the roles brought in."
   }
 

@@ -28,12 +28,11 @@ mock_provider "aws" {
 
 variables {
   # Roles are off by default; these tests exercise the created-role path.
-  create_function_role      = true
-  create_state_machine_role = true
+  roles = { create_function_role = true, create_state_machine_role = true }
 
   source_id = "vendor_orders"
   config    = jsondecode(file("../../../../config/examples/api/vendor_orders.json"))
-  image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
+  function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
 }
 
 run "grants_from_config" {
@@ -121,19 +120,19 @@ run "existing_roles" {
   command = plan
 
   variables {
-    create_function_role            = false
-    existing_function_role_arn      = "arn:aws:iam::123456789012:role/bronze-api-fn"
-    create_state_machine_role       = false
-    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-api-states"
+    roles = {
+      existing_function_role_arn      = "arn:aws:iam::123456789012:role/bronze-api-fn"
+      existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-api-states"
+    }
   }
 
   assert {
-    condition     = output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    condition     = output.role_arn == var.roles.existing_function_role_arn && output.state_machine_role_arn == var.roles.existing_state_machine_role_arn
     error_message = "The function and its drain loop run under the roles brought in."
   }
 
   assert {
-    condition     = module.drain_loop[0].role_arn == var.existing_state_machine_role_arn && module.states_role.role_name == null
+    condition     = module.drain_loop[0].role_arn == var.roles.existing_state_machine_role_arn && module.states_role.role_name == null
     error_message = "No states role is created and nothing is attached to the one brought in."
   }
 }
@@ -142,8 +141,8 @@ run "state_machine_role_create_xor_existing" {
   command = plan
 
   variables {
-    create_state_machine_role = false
+    roles = { create_function_role = true }
   }
 
-  expect_failures = [var.create_state_machine_role]
+  expect_failures = [var.roles]
 }

@@ -25,39 +25,19 @@ variable "config" {
   }
 }
 
-variable "function_name" {
-  description = "Lambda function name. Default: bronze-db-<source_id>, underscores as dashes."
-  type        = string
-  default     = null
-}
-
-variable "image_uri" {
-  description = "bronze_db image in ECR (deploy/docker/Dockerfile.db, linux/amd64 only: the function is x86_64)."
-  type        = string
-}
-
-variable "memory_mb" {
-  description = "Size from a measured validate-plus-run on the largest table (docs/deployment.md \"Memory sizing\"); ~1 GB covers the fixed cost."
-  type        = number
-  default     = 1024
-}
-
-variable "ephemeral_storage_mb" {
-  description = "/tmp size: dlt buffers files there before upload."
-  type        = number
-  default     = 2048
-}
-
-variable "timeout_s" {
-  description = "Longer than SAFETY_MARGIN_S plus the slowest page."
-  type        = number
-  default     = 900
-}
-
-variable "safety_margin_s" {
-  description = "SAFETY_MARGIN_S."
-  type        = number
-  default     = 120
+variable "function" {
+  description = "The main function (the parallel one is <function_name>-parallel, otherwise the same): image_uri (bronze_db image in ECR, deploy/docker/Dockerfile.db, linux/amd64 only: the function is x86_64), function_name (default bronze-db-<source_id>, underscores as dashes), memory_mb (size from a measured validate-plus-run on the largest table, docs/deployment.md \"Memory sizing\"; ~1 GB covers the fixed cost), ephemeral_storage_mb (/tmp: dlt buffers files there before upload), timeout_s (longer than SAFETY_MARGIN_S plus the slowest page), safety_margin_s (SAFETY_MARGIN_S), log_level (LOG_LEVEL), log_retention_days, max_loop_iterations (split-loading loop cap)."
+  type = object({
+    image_uri            = string
+    function_name        = optional(string)
+    memory_mb            = optional(number, 1024)
+    ephemeral_storage_mb = optional(number, 2048)
+    timeout_s            = optional(number, 900)
+    safety_margin_s      = optional(number, 120)
+    log_level            = optional(string, "INFO")
+    log_retention_days   = optional(number, 30)
+    max_loop_iterations  = optional(number, 48)
+  })
 }
 
 variable "reserved_concurrency" {
@@ -65,18 +45,6 @@ variable "reserved_concurrency" {
   type        = number
   default     = 1
   nullable    = true
-}
-
-variable "log_level" {
-  description = "LOG_LEVEL."
-  type        = string
-  default     = "INFO"
-}
-
-variable "log_retention_days" {
-  description = "CloudWatch log retention."
-  type        = number
-  default     = 30
 }
 
 # --- Network --------------------------------------------------------------------------
@@ -140,12 +108,6 @@ variable "kms_key_arns" {
   default     = []
 }
 
-variable "max_loop_iterations" {
-  description = "Split-loading loop cap."
-  type        = number
-  default     = 48
-}
-
 variable "snapshot_state_machine" {
   description = "Create the paged-snapshot state machine (plan -> Map over pages -> finalize; config/examples/stepfunctions/db_snapshot.asl.json) on the parallel function: <function_name>-parallel, unreserved, with its own pipeline_name <pipeline_name>_parallel."
   type        = bool
@@ -172,33 +134,20 @@ variable "backfill_max_concurrency" {
 
 # --- Roles: created, or brought in ----------------------------------------------------
 
-variable "create_function_role" {
-  description = "Create the function role <function_name>-function, shared by the main and parallel functions, with exactly the grants derived from the config. Default false (roles are owned by the IAM repo): pass existing_function_role_arn instead."
-  type        = bool
-  default     = false
-}
-
-variable "existing_function_role_arn" {
-  description = "Existing Lambda execution role (with create_function_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
-  type        = string
-  default     = null
-}
-
-variable "create_state_machine_role" {
-  description = "Create the role <function_name>-states, shared by this source's state machines (drain loop, paged snapshot, windowed backfill), when one exists. Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
-  type        = bool
-  default     = false
+variable "roles" {
+  description = "Created or brought in, exactly one of each pair (default: neither, roles are owned by the IAM repo). create_function_role: <function_name>-function, shared by the main and parallel functions, with exactly the grants derived from the config; existing_function_role_arn: the role brought in. create_state_machine_role: <function_name>-states for this source's state machines (drain loop, paged snapshot, windowed backfill), when one exists (_internal/states_role); existing_state_machine_role_arn: the role brought in. Nothing is attached to a role brought in: docs/deployment.md lists what it must allow."
+  type = object({
+    create_function_role            = optional(bool, false)
+    existing_function_role_arn      = optional(string)
+    create_state_machine_role       = optional(bool, false)
+    existing_state_machine_role_arn = optional(string)
+  })
+  default = {}
 
   validation {
-    condition     = var.create_state_machine_role != (var.existing_state_machine_role_arn != null)
+    condition     = var.roles.create_state_machine_role != (var.roles.existing_state_machine_role_arn != null)
     error_message = "Set exactly one of create_state_machine_role = true or existing_state_machine_role_arn."
   }
-}
-
-variable "existing_state_machine_role_arn" {
-  description = "Existing Step Functions role for this source's state machines (with create_state_machine_role = false). Nothing is attached to it: docs/deployment.md lists what it must allow."
-  type        = string
-  default     = null
 }
 
 variable "alarm_actions" {

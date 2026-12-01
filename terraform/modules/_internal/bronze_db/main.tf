@@ -5,7 +5,7 @@
 # The image is x86_64 only: ibm_db has no aarch64 wheel.
 
 locals {
-  function_name = coalesce(var.function_name, "bronze-db-${replace(var.source_id, "_", "-")}")
+  function_name = coalesce(var.function.function_name, "bronze-db-${replace(var.source_id, "_", "-")}")
   pipeline_name = var.config.pipeline_name
 
   # Data, _dlt_loads, _dlt_pipeline_state and _manifests all live under <bucket_url>/<dataset_name>.
@@ -98,15 +98,15 @@ module "function" {
   function_name = local.function_name
   config        = var.config
 
-  image_uri            = var.image_uri
+  image_uri            = var.function.image_uri
   architecture         = "x86_64"
-  memory_mb            = var.memory_mb
-  ephemeral_storage_mb = var.ephemeral_storage_mb
-  timeout_s            = var.timeout_s
-  safety_margin_s      = var.safety_margin_s
+  memory_mb            = var.function.memory_mb
+  ephemeral_storage_mb = var.function.ephemeral_storage_mb
+  timeout_s            = var.function.timeout_s
+  safety_margin_s      = var.function.safety_margin_s
   reserved_concurrency = var.reserved_concurrency
-  log_level            = var.log_level
-  log_retention_days   = var.log_retention_days
+  log_level            = var.function.log_level
+  log_retention_days   = var.function.log_retention_days
 
   vpc_config = {
     subnet_ids         = var.subnet_ids
@@ -119,8 +119,8 @@ module "function" {
 
   # The parallel function runs under this role too (same dataset, same secrets): it may also
   # write the parallel function's log group.
-  create_function_role       = var.create_function_role
-  existing_function_role_arn = var.existing_function_role_arn
+  create_function_role       = var.roles.create_function_role
+  existing_function_role_arn = var.roles.existing_function_role_arn
   shared_role_function_names = local.parallel ? [local.functions.parallel.name] : []
 
   alarm_actions = var.alarm_actions
@@ -134,15 +134,15 @@ module "parallel" {
   function_name = local.functions.parallel.name
   config        = local.parallel_config
 
-  image_uri            = var.image_uri
+  image_uri            = var.function.image_uri
   architecture         = "x86_64"
-  memory_mb            = var.memory_mb
-  ephemeral_storage_mb = var.ephemeral_storage_mb
-  timeout_s            = var.timeout_s
-  safety_margin_s      = var.safety_margin_s
+  memory_mb            = var.function.memory_mb
+  ephemeral_storage_mb = var.function.ephemeral_storage_mb
+  timeout_s            = var.function.timeout_s
+  safety_margin_s      = var.function.safety_margin_s
   reserved_concurrency = null
-  log_level            = var.log_level
-  log_retention_days   = var.log_retention_days
+  log_level            = var.function.log_level
+  log_retention_days   = var.function.log_retention_days
 
   vpc_config = {
     subnet_ids         = var.subnet_ids
@@ -168,7 +168,7 @@ module "drain_loop" {
   function_name       = module.function.function_name
   function_arn        = module.function.function_arn
   role_arn            = local.state_machine_role_arn
-  max_loop_iterations = var.max_loop_iterations
+  max_loop_iterations = var.function.max_loop_iterations
   alarm_actions       = var.alarm_actions
   tags                = var.tags
 }

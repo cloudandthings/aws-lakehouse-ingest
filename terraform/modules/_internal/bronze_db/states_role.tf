@@ -7,8 +7,8 @@ module "states_role" {
   source = "../states_role"
 
   name              = "${local.function_name}-states"
-  create            = var.create_state_machine_role && (local.drain_loop || local.parallel)
-  existing_role_arn = var.existing_state_machine_role_arn
+  create            = var.roles.create_state_machine_role && (local.drain_loop || local.parallel)
+  existing_role_arn = var.roles.existing_state_machine_role_arn
   function_arns = concat(
     local.drain_loop ? [module.function.function_arn] : [],
     module.parallel[*].function_arn,
