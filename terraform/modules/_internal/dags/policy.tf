@@ -17,7 +17,7 @@ locals {
   execution_arns = [for a in local.state_machine_arns : "${replace(a, ":stateMachine:", ":execution:")}:*"]
 
   glue_job_arns = [
-    for j in sort(distinct(values(local.silver_job))) :
+    for j in sort(distinct(values(var.silver_jobs))) :
     "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:job/${j}"
   ]
 

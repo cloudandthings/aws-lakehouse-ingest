@@ -1,4 +1,4 @@
-# Renders a pipeline's silver configs and its dag-factory 1.1.0 YAML (docs/orchestration/design.md
+# Renders a pipeline's dag-factory 1.1.0 YAML (docs/orchestration/design.md
 # O4, O5, O8): per group ingest_needed -> ingest -> one GlueJobOperator per silver table.
 
 locals {
@@ -9,25 +9,12 @@ locals {
 
   pool = coalesce(var.airflow.pool, "silver__${var.source_id}")
 
-  # --- Silver ------------------------------------------------------------------------
-
-  silver_configs = {
-    for t, s in var.silver : t => jsonencode(merge(s.config, {
-      source_id = var.source_id
-      table     = t
-      kind      = var.kind
-    }))
-  }
-
-  custom_job_name = var.custom_job == null ? null : coalesce(var.custom_job.name, "silver-${replace(var.source_id, "_", "-")}")
-  silver_job      = { for t, s in var.silver : t => try(s.custom, false) ? local.custom_job_name : var.lake.silver_job_name }
-
   # Sizing per run (S9): run_job_kwargs, from the config's `glue` (defaults as silver.config).
   run_job_kwargs = {
-    for t, s in var.silver : t => {
-      WorkerType      = try(s.config.glue.worker_type, "G.1X")
-      NumberOfWorkers = try(s.config.glue.workers, 2)
-      Timeout         = try(s.config.glue.timeout_min, 60)
+    for t, c in var.silver_configs : t => {
+      WorkerType      = try(jsondecode(c).glue.worker_type, "G.1X")
+      NumberOfWorkers = try(jsondecode(c).glue.workers, 2)
+      Timeout         = try(jsondecode(c).glue.timeout_min, 60)
     }
   }
 
@@ -35,12 +22,12 @@ locals {
 
   # One Glue task per silver table; `mode` is a literal or a template.
   silver_task = {
-    for t, s in var.silver : t => merge(local.aws_conn, {
+    for t, c in var.silver_configs : t => merge(local.aws_conn, {
       task_id  = "silver__${t}"
       operator = "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
-      job_name = local.silver_job[t]
+      job_name = var.silver_jobs[t]
       script_args = {
-        "--pipeline_config" = base64encode(local.silver_configs[t])
+        "--pipeline_config" = base64encode(c)
         "--partition_date"  = local.run_date
         "--bronze_root"     = var.lake.bronze_root
         "--warehouse"       = var.lake.warehouse
@@ -139,7 +126,7 @@ locals {
         [local.ingest_task[g]],
         [for t in grp.tables : merge(local.silver_task[t], {
           script_args = merge(local.silver_task[t].script_args, { "--mode" = grp.mode })
-        }) if contains(keys(var.silver), t)],
+        }) if contains(keys(var.silver_configs), t)],
       )
     })
   }
@@ -256,7 +243,7 @@ locals {
           dependencies    = [local.manual_windows ? "ingest_route" : "ingest_needed"]
         })],
         local.manual_windows ? [local.manual_windows_task] : [],
-        [for t in sort(keys(var.silver)) : merge(local.silver_task[t], {
+        [for t in sort(keys(var.silver_configs)) : merge(local.silver_task[t], {
           script_args  = merge(local.silver_task[t].script_args, { "--mode" = "{{ params.mode }}" })
           dependencies = local.manual_windows ? ["ingest", "ingest_windows"] : ["ingest"]
         })],

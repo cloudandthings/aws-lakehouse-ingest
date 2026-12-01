@@ -1,53 +1,33 @@
-# Internal: what pipeline_api and pipeline_db share. The callers validate every input; this
-# module only renders (silver configs, the custom silver job, DAG YAML, the Airflow policy).
+# Internal component: a source's Airflow DAGs. The pipeline module validates every input; this
+# module renders the DAG YAML and the Airflow role's policy from the ARNs and Glue job names it
+# is given.
 
 variable "source_id" {
-  description = "Source id (validated by the caller): DAG ids <source_id>__<group>, silver tables silver.<source_id>__<table>."
+  description = "Source id (validated by the caller): DAG ids <source_id>__<group>, silver Assets silver.<source_id>__<table>, pool silver__<source_id>."
   type        = string
 }
 
 variable "kind" {
-  description = "api or db: the silver reader (silver config `kind`)."
+  description = "api or db: the DAGs' <kind>_bronze tag."
   type        = string
 }
 
 variable "lake" {
-  description = "lake_platform outputs used here."
+  description = "lake_platform outputs the silver tasks pass to the Glue job (pass the module's lake object)."
   type = object({
-    bucket                      = string
-    bronze_root                 = string
-    warehouse                   = string
-    artifacts_root              = string
-    silver_job_name             = optional(string)
-    glue_role_arn               = string
-    silver_glue_zip             = optional(string)
-    glue_security_configuration = optional(string)
-    common_arguments            = map(string)
-    glue_job_defaults = object({
-      glue_version      = string
-      worker_type       = string
-      number_of_workers = number
-      command           = string
-      python_version    = string
-    })
+    bronze_root = string
+    warehouse   = string
   })
 }
 
-variable "silver" {
-  description = "{ <bronze table> = { config = <silver config>, custom = <bool> } }: source_id, table and kind are filled in; custom = true runs the table through the custom job. `any`: configs differ in shape."
-  type        = any
+variable "silver_configs" {
+  description = "Rendered silver config (JSON) per bronze table: the silver component's pipeline_configs. One Glue task per table; its `glue` sizes the run."
+  type        = map(string)
 }
 
-variable "custom_job" {
-  description = "The pipeline's own silver Glue job, for tables with custom = true. Null: none."
-  type = object({
-    script      = string
-    name        = optional(string)
-    role_arn    = optional(string)
-    arguments   = optional(map(string), {})
-    max_retries = optional(number, 0)
-  })
-  default = null
+variable "silver_jobs" {
+  description = "Glue job name per silver table (same keys as silver_configs): the silver component's job_names."
+  type        = map(string)
 }
 
 variable "groups" {

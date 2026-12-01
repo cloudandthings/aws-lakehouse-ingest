@@ -35,12 +35,12 @@ output "grants" {
 
 output "silver_configs" {
   description = "Rendered silver config per table (JSON), as the Glue job gets it base64 in --pipeline_config. Validate before apply."
-  value       = module.dags.silver_configs
+  value       = module.silver.pipeline_configs
 }
 
 output "silver_jobs" {
   description = "Glue job per silver table."
-  value       = module.dags.silver_jobs
+  value       = module.silver.job_names
 }
 
 output "dag_yaml" {
@@ -70,5 +70,5 @@ output "airflow_policy_json" {
 
 output "custom_job" {
   description = "The pipeline's custom silver Glue job: name, arn, role_arn, glue_version, worker_type, number_of_workers, timeout, max_retries, max_concurrent_runs, security_configuration, command_name, python_version, script_location, default_arguments (null without custom_job)."
-  value       = module.dags.custom_job
+  value       = module.silver.custom_job
 }

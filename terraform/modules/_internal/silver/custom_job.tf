@@ -7,7 +7,7 @@ locals {
   # "s3://<bucket>/<artifacts_prefix>" -> "<artifacts_prefix>"
   artifacts_prefix  = trimprefix(var.lake.artifacts_root, "s3://${var.lake.bucket}/")
   custom_script_key = var.custom_job == null ? null : "${local.artifacts_prefix}/glue/pipelines/${var.source_id}/${basename(var.custom_job.script)}"
-  custom_tables     = [for t, s in var.silver : t if try(s.custom, false)]
+  custom_tables     = [for t, s in var.tables : t if try(s.custom, false)]
 }
 
 resource "aws_s3_object" "custom_script" {
@@ -23,7 +23,7 @@ resource "aws_s3_object" "custom_script" {
 
 module "custom_job" {
   count  = var.custom_job == null ? 0 : 1
-  source = "../_internal/glue_job"
+  source = "../glue_job"
 
   lake            = var.lake
   name            = local.custom_job_name

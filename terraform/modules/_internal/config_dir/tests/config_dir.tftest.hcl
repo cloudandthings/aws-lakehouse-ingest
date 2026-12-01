@@ -1,7 +1,7 @@
 # The folder layout only; pipeline_api and pipeline_db test what they render from it.
 
 variables {
-  dir           = "../pipeline_api/tests/fixtures/vendor"
+  dir           = "../../pipeline_api/tests/fixtures/vendor"
   tables_key    = "resources"
   schedule_keys = ["mode", "tables", "schedule", "timezone", "loop"]
 }

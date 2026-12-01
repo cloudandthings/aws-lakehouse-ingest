@@ -4,7 +4,7 @@
 # terraform_data.inputs, which tests name in expect_failures.
 
 module "config_dir" {
-  source = "../pipeline_config_dir"
+  source = "../_internal/config_dir"
 
   dir           = var.config_dir
   tables_key    = "resources"

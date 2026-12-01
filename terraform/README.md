@@ -14,8 +14,9 @@ modules/
   pipeline_db/         one database pipeline: the same, + a parallel function for paged snapshots/backfills
   _internal/bronze_api/  component: API function (config in CONFIG_JSON) + drain loop + states role + alarms
   _internal/bronze_db/   component: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
-  pipeline_dags/       internal: what the two pipeline modules share (silver configs, custom job, DAG YAML, policy)
-  pipeline_config_dir/ internal: reads a pipeline's config_dir (below)
+  _internal/silver/      component: a source's silver configs and its optional custom Glue job (table -> job name map)
+  _internal/dags/        component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
+  _internal/config_dir/  building block: reads a pipeline's config_dir (below)
   _internal/glue_job/  building block: one Glue job from the lake's glue_job_defaults and common_arguments
   _internal/lambda_function/  building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
   _internal/drain_loop/       building block: one function's drain-loop state machine and its failure alarms (no role)

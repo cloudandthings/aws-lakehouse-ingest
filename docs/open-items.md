@@ -118,8 +118,8 @@ The Glue checks need SP1's environment.
 
 **Outcomes.** All pass: mark the SP2 facts in
 [orchestration/design.md](orchestration/design.md) *integration*. If the date renders wrong, fix
-`run_date_expr` in `terraform/modules/pipeline_dags/main.tf` and the expected strings in the
-`pipeline_api` / `pipeline_db` `.tftest.hcl` files, then `mise run tf`. If silver is skipped behind
+`run_date_expr` in `terraform/modules/_internal/dags/main.tf` and the expected strings in the
+`_internal/dags`, `pipeline_api` and `pipeline_db` `.tftest.hcl` files, then `mise run tf`. If silver is skipped behind
 the short-circuit, check that `ignore_downstream_trigger_rules = false` (set in
-`pipeline_dags/main.tf`) reached the `ShortCircuitOperator`; if it did, O5's trigger rule changes. If no Asset is
-emitted, `outlets` in `pipeline_dags/main.tf` is not reaching the operator through dag-factory.
+`_internal/dags/main.tf`) reached the `ShortCircuitOperator`; if it did, O5's trigger rule changes. If no Asset is
+emitted, `outlets` in `_internal/dags/main.tf` is not reaching the operator through dag-factory.

@@ -49,14 +49,25 @@ module "source" {
   tags          = var.tags
 }
 
-module "dags" {
-  source = "../pipeline_dags"
+module "silver" {
+  source = "../_internal/silver"
 
   source_id  = var.source_id
   kind       = "api"
   lake       = var.lake
-  silver     = local.valid_silver
+  tables     = local.valid_silver
   custom_job = var.custom_job
+  tags       = var.tags
+}
+
+module "dags" {
+  source = "../_internal/dags"
+
+  source_id      = var.source_id
+  kind           = "api"
+  lake           = var.lake
+  silver_configs = module.silver.pipeline_configs
+  silver_jobs    = module.silver.job_names
 
   groups = {
     for g, s in local.valid_schedules : g => {
