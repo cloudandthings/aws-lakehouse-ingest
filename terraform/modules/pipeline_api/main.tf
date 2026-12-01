@@ -1,10 +1,10 @@
-# One API pipeline (docs/orchestration/design.md O1, O8): the bronze function (bronze_source_api),
+# One API pipeline (docs/orchestration/design.md O1, O8): the bronze function (bronze_api),
 # each table's silver config and the source's Airflow DAGs, from one module block. The inputs
 # (config_dir and the variables merged over it) are assembled and validated in inputs.tf.
 
 locals {
   # Silver reads <bronze_root>/<source_id>/<table>: the lake decides bucket_url, source_id the dataset.
-  # The first map only keeps bronze_source_api's own validation quiet while terraform_data.inputs
+  # The first map only keeps bronze_api's own validation quiet while terraform_data.inputs
   # reports a missing pipeline_name or resources.
   config = merge({ pipeline_name = var.source_id, resources = [] }, local.config_in, {
     bucket_url   = var.lake.bronze_root
@@ -19,7 +19,7 @@ locals {
 }
 
 module "source" {
-  source = "../bronze_source_api"
+  source = "../_internal/bronze_api"
 
   source_id     = var.source_id
   function_name = var.function_name

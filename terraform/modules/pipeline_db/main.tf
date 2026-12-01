@@ -1,19 +1,19 @@
 # One database pipeline (docs/orchestration/design.md O1, O6, O8): the bronze functions
-# (bronze_source_db: the main function, and a parallel one for paged snapshots and windowed
+# (bronze_db: the main function, and a parallel one for paged snapshots and windowed
 # backfills when needed), each table's silver config and the source's Airflow DAGs, from one
 # module block. The
 # inputs (config_dir and the variables merged over it) are assembled and validated in inputs.tf.
 
 locals {
   # Silver reads <bronze_root>/<source_id>/<table>: the lake decides bucket_url, source_id the dataset.
-  # The first map only keeps bronze_source_db's own validation quiet while terraform_data.inputs
+  # The first map only keeps bronze_db's own validation quiet while terraform_data.inputs
   # reports a missing pipeline_name, connection or tables.
   config = merge({ pipeline_name = var.source_id, connection = {}, tables = [] }, local.config_in, {
     bucket_url   = var.lake.bronze_root
     dataset_name = var.source_id
   })
 
-  # Paged groups run on the parallel function's snapshot state machine (bronze_source_db).
+  # Paged groups run on the parallel function's snapshot state machine (bronze_db).
   paged_groups = [for g, s in local.valid_schedules : g if s.page_size != null]
 
   cursor_tables = [for t in local.tables : t.name if try(t.cursor, null) != null]
@@ -38,7 +38,7 @@ locals {
 }
 
 module "source" {
-  source = "../bronze_source_db"
+  source = "../_internal/bronze_db"
 
   source_id     = var.source_id
   function_name = var.function_name

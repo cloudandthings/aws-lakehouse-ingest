@@ -117,7 +117,7 @@ than one invocation, so they can run without Airflow:
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
    (`config/examples/stepfunctions/db_snapshot.asl.json`).
 3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now
-   built (`bronze_source_db/backfill.tf`, `config/examples/stepfunctions/db_backfill.asl.json`).
+   built (`bronze_db/backfill.tf`, `config/examples/stepfunctions/db_backfill.asl.json`).
 
 Terraform creates a state machine only when the pipeline's config needs it. Single-
 invocation ingestion is invoked by Airflow directly. Silver and everything after it is
@@ -157,8 +157,7 @@ caller's own trigger outside these modules.
 ### O8. DAGs
 
 Generated as **dag-factory 1.1.0 YAML** by two Terraform modules, `pipeline_api` and
-`pipeline_db` (the existing `*_bronze_source` modules become their internal building
-blocks). For each source:
+`pipeline_db` (the `_internal/bronze_api` and `_internal/bronze_db` components). For each source:
 
 - One **scheduled DAG per schedule group** (a mode, a schedule and its tables, declared in
   the module's `schedules`), `<src>__<group>`, e.g. `<src>__incremental`,
