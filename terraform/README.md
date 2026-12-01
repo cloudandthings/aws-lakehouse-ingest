@@ -20,6 +20,7 @@ modules/
   _internal/glue_job/  building block: one Glue job from the lake's glue_job_defaults and common_arguments
   _internal/lambda_function/  building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
   _internal/drain_loop/       building block: one function's drain-loop state machine and its failure alarms (no role)
+  _internal/states_role/      building block: a source's Step Functions role (created: may invoke the functions passed in) or the one brought in
 examples/
   walkthrough/         start here: two sources (api shopfront, Postgres inventory) as config_dir folders,
                        commented step by step (docs/terraform.md explains the concepts)
@@ -259,8 +260,9 @@ or brought in, like the platform's components: `create_function_role`
 or `existing_function_role_arn`, and `create_state_machine_role` or
 `existing_state_machine_role_arn` (one role for all the source's state machines), exactly
 one of each pair. A db source's main and parallel functions share the one function role.
-The source modules own both roles; the building blocks they compose take ARNs
-(`_internal/drain_loop` creates no role). A role the module did not create gets nothing attached: `grants` is then
+The bronze components own both roles, through two building blocks that create the role or
+pass the ARN through (`_internal/lambda_function`: the function role; `_internal/states_role`:
+the states role); the state machines take the ARN (`_internal/drain_loop` creates no role). A role the module did not create gets nothing attached: `grants` is then
 what it must allow ([docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
 The outputs `role_name`, `role_arn` and `state_machine_role_arn` are the same either way.
 

@@ -301,7 +301,7 @@ YAML as the variables (except table order). Layout errors are tested in `_intern
 `terraform/modules/` exposes `lake_platform` (once per environment) and `pipeline` (once per
 source, `kind = "api" | "db"`). Everything else lives in `_internal/`: components (one concern
 of a source: bronze Lambda side, silver, DAGs) and building blocks (one AWS resource family
-with this repo's defaults: `lambda_function`, `drain_loop`, `glue_job`, `config_dir`).
+with this repo's defaults: `lambda_function`, `drain_loop`, `states_role`, `glue_job`, `config_dir`).
 Internal modules are not an interface: they change shape freely and are promoted to public
 only when a real outside caller appears. The db snapshot and backfill state machines stay
 templates until a second caller needs them as blocks.

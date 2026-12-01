@@ -85,17 +85,17 @@ run "incremental_source_gets_the_drain_loop" {
   }
 
   assert {
-    condition     = length(aws_iam_role.states) == 1 && aws_iam_role.states[0].name == "bronze-api-vendor-orders-states"
+    condition     = module.states_role.role_name == "bronze-api-vendor-orders-states"
     error_message = "The source owns one created states role, <function_name>-states."
   }
 
   assert {
-    condition     = module.drain_loop[0].role_arn == aws_iam_role.states[0].arn && output.state_machine_role_arn == aws_iam_role.states[0].arn
+    condition     = module.drain_loop[0].role_arn == module.states_role.role_arn && output.state_machine_role_arn == module.states_role.role_arn && output.state_machine_role_arn != null
     error_message = "The drain loop runs under the source's states role."
   }
 
   assert {
-    condition = one(data.aws_iam_policy_document.invoke_function.statement).resources == toset([
+    condition = module.states_role.invoked_resources == toset([
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders",
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders:*",
     ])
@@ -112,7 +112,7 @@ run "snapshot_only_source_gets_no_drain_loop" {
   }
 
   assert {
-    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null && length(aws_iam_role.states) == 0
+    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null && module.states_role.role_name == null
     error_message = "A source with only snapshot resources gets neither the drain loop nor its role."
   }
 }
@@ -133,7 +133,7 @@ run "existing_roles" {
   }
 
   assert {
-    condition     = module.drain_loop[0].role_arn == var.existing_state_machine_role_arn && length(aws_iam_role.states) + length(aws_iam_role_policy.states) == 0
+    condition     = module.drain_loop[0].role_arn == var.existing_state_machine_role_arn && module.states_role.role_name == null
     error_message = "No states role is created and nothing is attached to the one brought in."
   }
 }
