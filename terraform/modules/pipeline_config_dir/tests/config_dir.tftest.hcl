@@ -3,7 +3,7 @@
 variables {
   dir           = "../pipeline_api/tests/fixtures/vendor"
   tables_key    = "resources"
-  schedule_keys = ["mode", "tables", "schedule", "timezone", "loop", "expression"]
+  schedule_keys = ["mode", "tables", "schedule", "timezone", "loop"]
 }
 
 run "reads_the_folder" {

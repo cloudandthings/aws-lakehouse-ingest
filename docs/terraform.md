@@ -75,8 +75,9 @@ One block is one source. On apply it creates:
   one source never overlap.
 - **An IAM role** derived from the config: S3 on `bronze/<source_id>/` only, and Secrets
   Manager on exactly the secrets the config references.
-- **A drain-loop state machine**, if a schedule group has `loop: true`. It re-invokes the
-  Lambda until an incremental run has caught up (one run is capped at 15 minutes).
+- **A drain-loop state machine**, if the source has an incremental table. It re-invokes the
+  Lambda until an incremental run has caught up (one run is capped at 15 minutes). A DAG
+  starts it only for a schedule group with `loop: true`.
 - **Alarms**: Lambda errors and state machine failures; for an API source, broken pages too.
 - **db only:**
   - The function runs in your VPC, with its own security group.
@@ -135,8 +136,8 @@ Each schedule group becomes one DAG, on its cron:
 The `__manual` DAG takes parameters (`mode`, window, tables, `run_date`) for backfills,
 ad-hoc full reloads and re-runs.
 
-With `orchestrator = "aws"` there are no DAGs. Each group becomes an EventBridge schedule
-that runs ingestion only, with no silver. That mode exists for bronze-only use.
+Airflow is the only scheduler: nothing else runs a source on a schedule
+([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)).
 
 ## Environments and state
 

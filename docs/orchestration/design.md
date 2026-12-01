@@ -73,8 +73,8 @@ so there is no migration.
 
 - Both Lambdas accept **`partition_date`** (`YYYY-MM-DD`) on **every** mode (db already
   accepts it for snapshot pages). Bronze writes `year/month/day` from it through dlt's
-  `current_datetime` (the mode goes through `extra_placeholders`). Absent (console run,
-  EventBridge), it defaults to the UTC date when the invocation starts. Future dates are
+  `current_datetime` (the mode goes through `extra_placeholders`). Absent (console run, a
+  caller's own trigger), it defaults to the UTC date when the invocation starts. Future dates are
   rejected; past dates are allowed.
 - **Backfills are dated by the run date**, no longer by window start.
 - Pages of a planned db snapshot keep the plan's `partition_date`, which is the plan's own
@@ -112,7 +112,8 @@ A state machine wraps **ingestion only**, and only for the three shapes that nee
 than one invocation, so they can run without Airflow:
 
 1. **Drain loop** (split loading): invoke until `is_empty`, capped by `max_loop_iterations`.
-   Exists today in `bronze_function/schedule.tf`.
+   Built in `bronze_function/loop.tf`, for every source with at least one incremental
+   table (O7).
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
    (`config/examples/stepfunctions/db_snapshot.asl.json`).
 3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now
@@ -126,11 +127,32 @@ orchestrated by Airflow, never by a state machine.
 AWS, Airflow only triggers); the plan Lambda starting a state machine. Rejected: silver
 belongs to Airflow; a Lambda starting an orchestrator hides failures.
 
-### O7. Who triggers runs
+### O7. Who triggers runs: Airflow only
 
-Each pipeline module has `orchestrator = "airflow" | "aws"`. With `airflow`, Terraform
-creates **no EventBridge schedules** for it, so two orchestrators can never both run it.
-With `aws`, today's schedules stay (ingestion only, no silver).
+**Airflow is the only scheduler.** The modules create no EventBridge Scheduler schedule and
+no scheduler role; there is no `orchestrator` input and a schedule group has no
+`expression`. A schedule group is an Airflow DAG and nothing else.
+
+The **drain loop exists for every source with at least one incremental table** (api: a
+resource with `incremental`; db: a table with a `cursor`), whatever the schedules say. A
+group's `loop` flag only chooses the DAG's ingest operator: `loop = true` starts the drain
+loop, otherwise the DAG invokes the Lambda once. The state machine therefore does not
+appear or disappear as groups change, and the manual DAG or an operator can start it
+without a looping group. db: the parallel function never drains, so it has none.
+
+*Previously:* each pipeline had `orchestrator = "airflow" | "aws"`. With `aws` every group
+became an EventBridge schedule (its `expression`) on the function or the drain loop, and
+no DAG was rendered; with `airflow` no schedule was created, so two orchestrators never ran
+one source. The drain loop existed only when a group had `loop = true`, which tied a
+bronze resource to the schedules.
+
+*Why dropped:* `orchestrator = "aws"` gave **ingestion only**: no silver and no manual
+DAG. That narrow mode doubled the scheduling surface (two trigger paths, a scheduler role,
+schedule ARNs as outputs, an `expression` beside every `schedule`) and made a bronze
+resource, the drain loop, depend on how the source was scheduled.
+*Consequence:* a source can no longer run on a schedule without Airflow. Without Airflow
+the function and the drain loop still exist and can be invoked or started by hand or by a
+caller's own trigger outside these modules.
 
 ### O8. DAGs
 

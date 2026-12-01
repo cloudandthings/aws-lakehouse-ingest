@@ -581,8 +581,10 @@ More: [deployment.md](deployment.md#orchestration).
 - **Step Functions** wrap ingestion only, and only the shapes that need more than one
   invocation: the drain loop, paged snapshots and windowed backfills. They can run
   without Airflow.
-- A pipeline has exactly one orchestrator (`orchestrator = "airflow"` or `"aws"`), so two
-  schedulers never both run it.
+- **Airflow is the only scheduler** (no EventBridge schedules), so two schedulers never
+  both run a source. The drain loop exists for every source with an incremental table; a
+  schedule group's `loop` flag only chooses whether its DAG starts it or invokes the Lambda
+  once.
 - **Data-aware scheduling:** each silver Glue task emits an Airflow Asset for its table,
   so downstream DAGs trigger on data rather than on a clock.
 

@@ -81,11 +81,6 @@ variable "lambda_timeout_s" {
   type        = number
 }
 
-variable "orchestrator" {
-  description = "airflow renders and writes the DAGs; aws renders none."
-  type        = string
-}
-
 variable "dag_bucket" {
   description = "Bucket the DAG YAML is written to (null: output only)."
   type        = string

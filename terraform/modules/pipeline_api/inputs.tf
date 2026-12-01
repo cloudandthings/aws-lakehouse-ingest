@@ -8,10 +8,12 @@ module "config_dir" {
 
   dir           = var.config_dir
   tables_key    = "resources"
-  schedule_keys = ["mode", "tables", "schedule", "timezone", "loop", "expression"]
+  schedule_keys = local.schedule_keys
 }
 
 locals {
+  schedule_keys = ["mode", "tables", "schedule", "timezone", "loop"]
+
   config_in      = merge(module.config_dir.config, var.config)
   resources      = try(local.config_in.resources, [])
   resource_names = [for r in local.resources : try(r.name, "")]
@@ -30,12 +32,11 @@ locals {
   }
   schedules = {
     for g, s in local.schedules_in : g => {
-      mode       = try(tostring(s.mode), null)
-      tables     = try(tolist(s.tables), [])
-      schedule   = try(tostring(s.schedule), null)
-      timezone   = try(coalesce(s.timezone, "UTC"), "UTC")
-      loop       = try(coalesce(tobool(s.loop), false), false)
-      expression = try(tostring(s.expression), null)
+      mode     = try(tostring(s.mode), null)
+      tables   = try(tolist(s.tables), [])
+      schedule = try(tostring(s.schedule), null)
+      timezone = try(coalesce(s.timezone, "UTC"), "UTC")
+      loop     = try(coalesce(tobool(s.loop), false), false)
     }
   }
 
@@ -55,6 +56,7 @@ locals {
     silver_size        = alltrue([for t, s in local.silver : length(base64encode(jsonencode(try(s.config, {})))) <= 100000])
     silver_shared_job  = var.lake.silver_job_name != null || alltrue([for s in values(local.silver) : try(s.custom, false)])
     silver_custom_job  = var.custom_job != null || !anytrue([for s in values(local.silver) : try(s.custom, false)])
+    group_keys         = alltrue([for s in values(var.schedules) : can(keys(s)) && length(setsubtract(keys(s), local.schedule_keys)) == 0])
     group_names        = alltrue([for g in keys(local.schedules) : can(regex("^[a-z][a-z0-9_]*$", g)) && !strcontains(g, "__") && g != "manual"])
     group_mode_tables  = alltrue([for s in values(local.schedules) : contains(["incremental", "full"], coalesce(s.mode, "-")) && length(s.tables) > 0])
     group_tables_known = alltrue(flatten([for s in values(local.schedules) : [for t in s.tables : contains(local.resource_names, t)]]))
@@ -64,9 +66,13 @@ locals {
       ]
     ]))
     loop_incremental = alltrue([for s in values(local.schedules) : !s.loop || s.mode == "incremental"])
-    group_trigger = alltrue([
-      for s in values(local.schedules) : var.orchestrator == "aws" ? s.expression != null : s.schedule != null
-    ])
+    # Split loading applies only when every resource of the run is sorted (docs/api/runs.md).
+    loop_sorted = alltrue(flatten([
+      for s in values(local.schedules) : [
+        for r in local.resources : try(r.incremental.sorted_ascending, false) if s.loop && contains(s.tables, try(r.name, ""))
+      ]
+    ]))
+    group_schedule = alltrue([for s in values(local.schedules) : s.schedule != null])
   }
   valid = alltrue(values(local.checks))
 
@@ -128,6 +134,11 @@ resource "terraform_data" "inputs" {
     }
 
     precondition {
+      condition     = local.checks.group_keys
+      error_message = "A schedules group's attributes are ${join(", ", local.schedule_keys)}. expression and orchestrator are gone: Airflow is the only scheduler (docs/orchestration/design.md O7)."
+    }
+
+    precondition {
       condition     = local.checks.group_names
       error_message = "Group names (DAG ids <source_id>__<name>) must match ^[a-z][a-z0-9_]*$ with no '__', and not be \"manual\"."
     }
@@ -153,8 +164,13 @@ resource "terraform_data" "inputs" {
     }
 
     precondition {
-      condition     = local.checks.group_trigger
-      error_message = "Every group needs a schedule (Airflow cron or preset) with orchestrator = airflow, an expression (EventBridge) with orchestrator = aws."
+      condition     = local.checks.loop_sorted
+      error_message = "loop = true needs every resource of the group to be incremental with sorted_ascending = true: split loading is off otherwise, and one run must finish inside the timeout."
+    }
+
+    precondition {
+      condition     = local.checks.group_schedule
+      error_message = "Every group needs a schedule (Airflow cron or preset)."
     }
   }
 }

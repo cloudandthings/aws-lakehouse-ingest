@@ -2,7 +2,7 @@
 # they derive the S3 grants from the source config and set the package-specific defaults.
 
 variable "function_name" {
-  description = "Lambda function name; also names the role, log group, schedules and state machine."
+  description = "Lambda function name; also names the role, log group and state machine."
   type        = string
 }
 
@@ -124,37 +124,10 @@ variable "kms_key_arns" {
   type        = list(string)
 }
 
-variable "schedules" {
-  description = "EventBridge Scheduler schedules. event is the Lambda event as a JSON string. loop=true runs the event through the split-loading state machine, which re-invokes while is_empty is false; only incremental events may loop."
-  type = map(object({
-    expression = string
-    event      = string
-    loop       = optional(bool, false)
-    timezone   = optional(string, "UTC")
-    enabled    = optional(bool, true)
-  }))
-
-  validation {
-    condition     = alltrue([for s in values(var.schedules) : can(jsondecode(s.event))])
-    error_message = "Every schedule event must be a JSON string (use jsonencode)."
-  }
-
-  validation {
-    condition = alltrue([
-      for s in values(var.schedules) : !s.loop || try(jsondecode(s.event).mode, "incremental") == "incremental"
-    ])
-    error_message = "Only incremental events may loop: a full or backfill run returns is_empty=false whenever it lands rows, so the loop would re-run it."
-  }
-}
-
-variable "orchestrator" {
-  description = "Who triggers runs: aws (the schedules become EventBridge Scheduler schedules) or airflow (no schedules are created, so two orchestrators never both run the source; a looping schedule still creates the drain-loop state machine, which Airflow starts)."
-  type        = string
-
-  validation {
-    condition     = contains(["airflow", "aws"], var.orchestrator)
-    error_message = "orchestrator must be airflow or aws."
-  }
+variable "drain_loop" {
+  description = "Create the split-loading (drain-loop) state machine, which re-invokes an incremental run while is_empty is false. True for a source with at least one incremental table; Airflow starts it for groups with loop = true."
+  type        = bool
+  default     = false
 }
 
 variable "create_state_machine_role" {

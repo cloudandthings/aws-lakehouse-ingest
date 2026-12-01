@@ -80,18 +80,18 @@ real table has **not** been measured yet.
 
 ## Orchestration
 
-- **Who triggers runs:** each pipeline (and source) module has `orchestrator`:
-  `"airflow"` (the pipeline modules' default: generated DAGs run ingestion and silver; no
-  EventBridge schedules are created, so two orchestrators never both run a source; the state
-  machines still exist for Airflow to start) or `"aws"` (the source modules' default: the
-  schedules become EventBridge Scheduler schedules, ingestion only).
+- **Who triggers runs:** Airflow only ([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)).
+  The generated DAGs run ingestion and silver; no EventBridge schedule is created, so a
+  source runs on a schedule only through Airflow. The state machines exist for the DAGs
+  (or an operator) to start.
 - **Airflow:** `pipeline_api` / `pipeline_db` render one dag-factory DAG per schedule group
   (`ingest_needed` → ingest → one Glue task per silver table) plus `<source_id>__manual`,
   and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-pipeline_api-and-pipeline_db)).
   Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
   Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
-- **Steady state:** schedule `{"source_id": ...}`. With split loading, a Step Function
-  loops while `is_empty` is false. It fixes the run date once (the event's
+- **Steady state:** each schedule group's DAG ingests its tables. Every source with an
+  incremental table has a drain-loop state machine; a group with `loop = true` (split
+  loading) starts it, and it loops while `is_empty` is false. It fixes the run date once (the event's
   `partition_date`, else the UTC date the execution started) and passes it to every
   invocation, so a drain that crosses midnight lands in one folder.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
@@ -143,7 +143,7 @@ each name starts with the function name.
 pipeline: the source, each table's silver config and the Airflow DAGs. They are built from
 `terraform/modules/bronze_source_api` and `terraform/modules/bronze_source_db`, which encode
 this section (function with the config in `CONFIG_JSON`, IAM derived from the config,
-schedules, the split-loading loop, alarms; for db also the VPC security group and the
+the split-loading loop, alarms; for db also the VPC security group and the
 paged-snapshot and windowed-backfill state machines), and
 `terraform/examples/` deploys the sample pipelines. `terraform/modules/lake_platform` holds
 what they share ([Lake platform](#lake-platform)). See
@@ -262,8 +262,7 @@ An existing function role must trust `lambda.amazonaws.com` and allow:
 
 An existing state machine role (one per source, for the drain loop and the db snapshot and
 backfill state machines) must trust `states.amazonaws.com` and allow `lambda:InvokeFunction`
-on the function's ARN and `<arn>:*`. With `orchestrator = "aws"` the module still creates the
-EventBridge Scheduler role for the schedules.
+on the function's ARN and `<arn>:*`.
 
 `pipeline_db` gives existing roles to both of its functions: the function role's log
 permissions and the state machine role's `lambda:InvokeFunction` must then also cover the

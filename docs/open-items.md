@@ -31,7 +31,9 @@ What has not been validated yet, across both packages.
    preflight minimum (11.5): they fail preflight.
 8. **Kerberos** database auth is a placeholder ([db/kerberos.md](db/kerberos.md)).
 9. **Airflow**: the generated DAGs have only been loaded into a local `DagBag`
-   (`mise run tf:configs`), not run. To run: [SP2](#sp2-airflow-3).
+   (`mise run tf:configs`), not run. Airflow is the only scheduler
+   ([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)), so no
+   source has run on a schedule yet. To run: [SP2](#sp2-airflow-3).
 
 ## Spikes to run
 

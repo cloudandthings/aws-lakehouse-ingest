@@ -153,7 +153,7 @@ def outputs(**changes) -> dict:
             "vendor": {"orders_raw": example("silver_vendor_orders.json")},
             "core_banking": {"transactions": example("silver_core_banking_transactions.json")},
         },
-        "dags": {"vendor": None},  # orchestrator = "aws" renders no DAG
+        "dags": {"vendor": None},  # a pipeline with no DAG (no group, no incremental table) renders none
     }
     return out | changes
 

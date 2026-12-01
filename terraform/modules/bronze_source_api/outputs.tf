@@ -23,13 +23,8 @@ output "state_machine_role_arn" {
   value       = module.function.state_machine_role_arn
 }
 
-output "schedule_arns" {
-  description = "EventBridge Scheduler schedule ARN per schedule name (empty with orchestrator = airflow)."
-  value       = module.function.schedule_arns
-}
-
 output "loop_state_machine_arn" {
-  description = "Split-loading state machine ARN (null when no schedule loops)."
+  description = "Drain-loop state machine ARN (null without an incremental resource)."
   value       = module.function.loop_state_machine_arn
 }
 

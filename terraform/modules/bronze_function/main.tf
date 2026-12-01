@@ -23,16 +23,13 @@ locals {
   environment_bytes = ceil(length(base64encode(jsonencode(local.environment))) * 3 / 4)
   environment_limit = 4096
 
-  loop_enabled = anytrue([for s in values(var.schedules) : s.loop])
+  loop_enabled = var.drain_loop
 
   function_role_arn = var.create_function_role ? aws_iam_role.function[0].arn : var.existing_function_role_arn
 
   # One role for every state machine of the source; created only when one exists.
   create_states_role     = var.create_state_machine_role && (local.loop_enabled || var.state_machine_role_needed)
   state_machine_role_arn = var.create_state_machine_role ? try(aws_iam_role.states[0].arn, null) : var.existing_state_machine_role_arn
-
-  # EventBridge runs the schedules only when AWS orchestrates (docs/orchestration/design.md O7).
-  scheduled = var.orchestrator == "aws" ? var.schedules : {}
 }
 
 # --- Function -----------------------------------------------------------------------
@@ -90,9 +87,10 @@ resource "aws_lambda_function" "this" {
   ]
 }
 
-# EventBridge Scheduler invokes Lambda asynchronously. Lambda would otherwise retry a
-# failed run twice on its own; a failure should surface once (Errors alarm) and the next
-# scheduled run retries it, since a failed run lands nothing and holds the cursor.
+# Airflow and the state machines invoke synchronously; an asynchronous invoke (by hand, or a
+# caller's own trigger) would otherwise be retried twice by Lambda. A failure should surface
+# once (Errors alarm) and the next run retries it, since a failed run lands nothing and holds
+# the cursor.
 resource "aws_lambda_function_event_invoke_config" "this" {
   function_name          = aws_lambda_function.this.function_name
   maximum_retry_attempts = 0
