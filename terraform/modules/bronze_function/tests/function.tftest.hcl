@@ -39,13 +39,9 @@ variables {
   secret_ids           = ["ingest/vendor", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:other-AbCdEf"]
   kms_key_arns         = []
   max_loop_iterations  = 10
-  orchestrator         = "aws"
+  drain_loop           = true
   alarm_actions        = []
   tags                 = {}
-  schedules = {
-    incremental = { expression = "rate(15 minutes)", event = "{\"source_id\":\"orders\"}", loop = true }
-    full        = { expression = "cron(0 2 * * ? *)", event = "{\"source_id\":\"orders\",\"mode\":\"full\"}" }
-  }
 }
 
 run "function" {
@@ -72,6 +68,11 @@ run "function" {
   }
 
   assert {
+    condition     = toset([for a in aws_cloudwatch_metric_alarm.loop_failed : a.metric_name]) == toset(["ExecutionsFailed", "ExecutionsTimedOut"])
+    error_message = "The drain loop alarms on failure."
+  }
+
+  assert {
     condition     = [for s in data.aws_iam_policy_document.function.statement : s.resources if s.sid == "ReadWriteData1"][0] == toset(["arn:aws:s3:::bronze/bronze/_quarantine/orders/*"])
     error_message = "Data grants are scoped to the prefix (trailing slash trimmed)."
   }
@@ -93,7 +94,7 @@ run "function" {
 
   assert {
     condition     = length(aws_sfn_state_machine.loop) == 1
-    error_message = "A looping schedule creates the split-loading state machine."
+    error_message = "drain_loop creates the split-loading state machine."
   }
 
   assert {
@@ -120,16 +121,6 @@ run "function" {
     )
     error_message = "Every invocation gets the same partition_date: the event's own, else the default merged in once at the start."
   }
-
-  assert {
-    condition     = jsondecode(aws_scheduler_schedule.this["incremental"].target[0].input) == { event = { source_id = "orders" } }
-    error_message = "A looping schedule wraps the event for the state machine."
-  }
-
-  assert {
-    condition     = aws_scheduler_schedule.this["full"].target[0].arn == aws_lambda_function.this.arn
-    error_message = "A non-looping schedule invokes the function directly."
-  }
 }
 
 run "no_vpc_no_loop" {
@@ -137,7 +128,7 @@ run "no_vpc_no_loop" {
 
   variables {
     reserved_concurrency = null
-    schedules            = {}
+    drain_loop           = false
   }
 
   assert {
@@ -146,21 +137,9 @@ run "no_vpc_no_loop" {
   }
 
   assert {
-    condition     = length(aws_sfn_state_machine.loop) == 0 && length(aws_iam_role.scheduler) == 0
-    error_message = "No schedules, no loop: neither role nor state machine."
+    condition     = length(aws_sfn_state_machine.loop) + length(aws_iam_role.states) + length(aws_cloudwatch_metric_alarm.loop_failed) == 0
+    error_message = "No drain loop: no state machine, no states role, no loop alarms."
   }
-}
-
-run "loop_rejects_full_mode" {
-  command = plan
-
-  variables {
-    schedules = {
-      full = { expression = "rate(1 day)", event = "{\"source_id\":\"orders\",\"mode\":\"full\"}", loop = true }
-    }
-  }
-
-  expect_failures = [var.schedules]
 }
 
 run "timeout_leaves_a_budget" {
@@ -186,39 +165,6 @@ run "config_fits_the_environment" {
   expect_failures = [aws_lambda_function.this]
 }
 
-run "airflow_plans_no_schedules" {
-  command = plan
-
-  variables {
-    orchestrator = "airflow"
-  }
-
-  assert {
-    condition     = length(aws_scheduler_schedule.this) == 0 && length(aws_iam_role.scheduler) == 0
-    error_message = "With orchestrator = airflow, EventBridge triggers nothing: no schedules, no scheduler role."
-  }
-
-  assert {
-    condition     = length(aws_sfn_state_machine.loop) == 1
-    error_message = "The drain loop is still needed: Airflow starts it."
-  }
-
-  assert {
-    condition     = toset([for a in aws_cloudwatch_metric_alarm.loop_failed : a.metric_name]) == toset(["ExecutionsFailed", "ExecutionsTimedOut"])
-    error_message = "The drain loop alarms on failure whoever starts it."
-  }
-}
-
-run "orchestrator_is_airflow_or_aws" {
-  command = plan
-
-  variables {
-    orchestrator = "cron"
-  }
-
-  expect_failures = [var.orchestrator]
-}
-
 run "existing_roles" {
   command = plan
 
@@ -227,13 +173,12 @@ run "existing_roles" {
     existing_function_role_arn      = "arn:aws:iam::123456789012:role/platform/bronze-fn"
     create_state_machine_role       = false
     existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-states"
-    orchestrator                    = "airflow"
     vpc_config                      = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
   }
 
   assert {
     condition = (
-      length(aws_iam_role.function) + length(aws_iam_role.states) + length(aws_iam_role.scheduler) == 0
+      length(aws_iam_role.function) + length(aws_iam_role.states) == 0
       && length(aws_iam_role_policy.function) + length(aws_iam_role_policy.states) + length(aws_iam_role_policy_attachment.vpc) == 0
     )
     error_message = "Existing roles: no role is created and nothing is attached to the ones brought in."
@@ -254,7 +199,7 @@ run "state_machine_role_for_the_caller" {
   command = plan
 
   variables {
-    schedules                 = {}
+    drain_loop                = false
     state_machine_role_needed = true
   }
 
