@@ -263,6 +263,64 @@ run "manual_dag_without_backfill_state_machine" {
   }
 }
 
+# --- The drain loop and the ingest operator (O7) ------------------------------------------
+
+run "drain_loop_without_a_looping_group" {
+  command = plan
+
+  variables {
+    schedules = {
+      incremental = { mode = "incremental", tables = ["transactions"], schedule = "@hourly" }
+      weekly_full = { mode = "full", tables = ["transactions"], schedule = "0 4 * * 0", page_size = 500000 }
+    }
+  }
+
+  assert {
+    condition     = output.loop_state_machine_arn != null
+    error_message = "A source with a cursor table gets the drain loop though no group loops."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).core_banking__incremental.tasks[1].operator == "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
+      && yamldecode(output.dag_yaml).core_banking__incremental.tasks[1].function_name == output.function_arn
+    )
+    error_message = "Without loop the incremental group invokes the Lambda once, not the drain loop."
+  }
+
+  assert {
+    condition     = module.parallel[0].loop_state_machine_arn == null
+    error_message = "The parallel function never drains: no drain loop of its own."
+  }
+}
+
+run "snapshot_only_source_has_no_drain_loop" {
+  command = plan
+
+  variables {
+    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    })
+    silver    = {}
+    schedules = { branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *" } }
+  }
+
+  assert {
+    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null
+    error_message = "A source with only snapshot tables gets neither the drain loop nor its role."
+  }
+}
+
+run "expression_is_rejected" {
+  command = plan
+
+  variables {
+    schedules = { branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *", expression = "rate(1 day)" } }
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
 # --- Validation ------------------------------------------------------------------------
 
 run "incremental_group_with_snapshot_table" {

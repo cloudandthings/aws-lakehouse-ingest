@@ -8,10 +8,12 @@ module "config_dir" {
 
   dir           = var.config_dir
   tables_key    = "tables"
-  schedule_keys = ["mode", "tables", "schedule", "timezone", "loop", "page_size", "expression"]
+  schedule_keys = local.schedule_keys
 }
 
 locals {
+  schedule_keys = ["mode", "tables", "schedule", "timezone", "loop", "page_size"]
+
   config_in   = merge(module.config_dir.config, var.config)
   tables      = try(local.config_in.tables, [])
   table_names = [for t in local.tables : try(t.name, "")]
@@ -30,13 +32,12 @@ locals {
   }
   schedules = {
     for g, s in local.schedules_in : g => {
-      mode       = try(tostring(s.mode), null)
-      tables     = try(tolist(s.tables), [])
-      schedule   = try(tostring(s.schedule), null)
-      timezone   = try(coalesce(s.timezone, "UTC"), "UTC")
-      loop       = try(coalesce(tobool(s.loop), false), false)
-      page_size  = try(tonumber(s.page_size), null)
-      expression = try(tostring(s.expression), null)
+      mode      = try(tostring(s.mode), null)
+      tables    = try(tolist(s.tables), [])
+      schedule  = try(tostring(s.schedule), null)
+      timezone  = try(coalesce(s.timezone, "UTC"), "UTC")
+      loop      = try(coalesce(tobool(s.loop), false), false)
+      page_size = try(tonumber(s.page_size), null)
     }
   }
 
@@ -56,6 +57,7 @@ locals {
     silver_size        = alltrue([for t, s in local.silver : length(base64encode(jsonencode(try(s.config, {})))) <= 100000])
     silver_shared_job  = var.lake.silver_job_name != null || alltrue([for s in values(local.silver) : try(s.custom, false)])
     silver_custom_job  = var.custom_job != null || !anytrue([for s in values(local.silver) : try(s.custom, false)])
+    group_keys         = alltrue([for s in values(var.schedules) : can(keys(s)) && length(setsubtract(keys(s), local.schedule_keys)) == 0])
     group_names        = alltrue([for g in keys(local.schedules) : can(regex("^[a-z][a-z0-9_]*$", g)) && !strcontains(g, "__") && g != "manual"])
     group_mode_tables  = alltrue([for s in values(local.schedules) : contains(["incremental", "full"], coalesce(s.mode, "-")) && length(s.tables) > 0])
     group_tables_known = alltrue(flatten([for s in values(local.schedules) : [for t in s.tables : contains(local.table_names, t)]]))
@@ -65,10 +67,8 @@ locals {
       ]
     ]))
     loop_incremental = alltrue([for s in values(local.schedules) : !s.loop || s.mode == "incremental"])
-    page_size        = alltrue([for s in values(local.schedules) : s.page_size == null || (s.mode == "full" && length(s.tables) == 1 && !s.loop && var.orchestrator == "airflow")])
-    group_trigger = alltrue([
-      for s in values(local.schedules) : var.orchestrator == "aws" ? s.expression != null : s.schedule != null
-    ])
+    page_size        = alltrue([for s in values(local.schedules) : s.page_size == null || (s.mode == "full" && length(s.tables) == 1 && !s.loop)])
+    group_schedule   = alltrue([for s in values(local.schedules) : s.schedule != null])
   }
   valid = alltrue(values(local.checks))
 
@@ -130,6 +130,11 @@ resource "terraform_data" "inputs" {
     }
 
     precondition {
+      condition     = local.checks.group_keys
+      error_message = "A schedules group's attributes are ${join(", ", local.schedule_keys)}. expression and orchestrator are gone: Airflow is the only scheduler (docs/orchestration/design.md O7)."
+    }
+
+    precondition {
       condition     = local.checks.group_names
       error_message = "Group names (DAG ids <source_id>__<name>) must match ^[a-z][a-z0-9_]*$ with no '__', and not be \"manual\"."
     }
@@ -156,12 +161,12 @@ resource "terraform_data" "inputs" {
 
     precondition {
       condition     = local.checks.page_size
-      error_message = "page_size (a paged snapshot) needs mode = full, exactly one table, no loop and orchestrator = airflow."
+      error_message = "page_size (a paged snapshot) needs mode = full, exactly one table and no loop."
     }
 
     precondition {
-      condition     = local.checks.group_trigger
-      error_message = "Every group needs a schedule (Airflow cron or preset) with orchestrator = airflow, an expression (EventBridge) with orchestrator = aws."
+      condition     = local.checks.group_schedule
+      error_message = "Every group needs a schedule (Airflow cron or preset)."
     }
   }
 }
