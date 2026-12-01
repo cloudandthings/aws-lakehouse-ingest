@@ -18,11 +18,9 @@ locals {
 
   tables = toset([for t in var.config.tables : t.name])
 
-  schedules = {
-    for k, s in var.schedules : k => merge(s, {
-      event = coalesce(s.event, jsonencode({ source_id = var.source_id }))
-    })
-  }
+  # The drain loop exists whenever a table has a cursor (unless turned off, as on the parallel
+  # function); Airflow chooses per group whether to start it (docs/orchestration/design.md O7).
+  drain_loop = var.drain_loop && anytrue([for t in var.config.tables : try(t.cursor, null) != null])
 }
 
 # --- Network --------------------------------------------------------------------------
@@ -103,8 +101,7 @@ module "function" {
   create_state_machine_role       = var.create_state_machine_role
   existing_state_machine_role_arn = var.existing_state_machine_role_arn
 
-  schedules    = local.schedules
-  orchestrator = var.orchestrator
+  drain_loop = local.drain_loop
 
   state_machine_role_needed = var.snapshot_state_machine || var.backfill_state_machine
   max_loop_iterations       = var.max_loop_iterations
