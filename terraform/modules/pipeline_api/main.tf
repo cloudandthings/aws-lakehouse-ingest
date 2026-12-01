@@ -41,16 +41,8 @@ module "source" {
   create_state_machine_role       = var.create_state_machine_role
   existing_state_machine_role_arn = var.existing_state_machine_role_arn
 
-  # With airflow no schedule is created; a looping group still gets the drain-loop state machine.
-  orchestrator = var.orchestrator
-  schedules = {
-    for g, s in local.valid_schedules : g => {
-      expression = coalesce(s.expression, "rate(1 day)")
-      event      = local.events[g]
-      loop       = s.loop
-      timezone   = s.timezone
-    }
-  }
+  # The drain loop exists for any incremental resource; a group's loop only picks the DAG's
+  # ingest operator below (docs/orchestration/design.md O7).
   max_loop_iterations = var.max_loop_iterations
 
   alarm_actions = var.alarm_actions
@@ -87,7 +79,6 @@ module "dags" {
   }
 
   lambda_timeout_s = var.timeout_s
-  orchestrator     = var.orchestrator
   dag_bucket       = var.dag_bucket
   dag_prefix       = var.dag_prefix
   airflow          = var.airflow

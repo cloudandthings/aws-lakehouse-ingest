@@ -266,7 +266,7 @@ locals {
 
   dags = merge(local.scheduled_dags, local.manual_dag)
   # Known at plan (the YAML itself holds ARNs that may not be).
-  render   = var.orchestrator == "airflow" && (length(var.groups) > 0 || var.manual != null)
+  render   = length(var.groups) > 0 || var.manual != null
   dag_yaml = local.render ? yamlencode(local.dags) : null
   dag_key  = "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}.yaml"
 }
