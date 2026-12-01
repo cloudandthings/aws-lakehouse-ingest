@@ -5,7 +5,8 @@ set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 
 status=0
-for dir in terraform/modules/*/ terraform/examples/*/; do
+shopt -s nullglob  # no _internal/ folder: the glob expands to nothing
+for dir in terraform/modules/*/ terraform/modules/_internal/*/ terraform/examples/*/; do
   [[ -d "${dir}tests" ]] || continue
   echo "== ${dir}"
   terraform -chdir="$dir" test -no-color || status=1
