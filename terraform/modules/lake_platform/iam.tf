@@ -14,7 +14,7 @@ locals {
   glue_role_arn = var.create_glue_role ? aws_iam_role.glue["silver"].arn : var.existing_glue_role_arn
   maintenance_role_arn = (
     var.create_maintenance_role ? aws_iam_role.glue["maintenance"].arn :
-    coalesce(var.existing_maintenance_role_arn, local.glue_role_arn)
+    var.existing_maintenance_role_arn != null ? var.existing_maintenance_role_arn : local.glue_role_arn
   )
 
   partition  = data.aws_partition.current.partition
