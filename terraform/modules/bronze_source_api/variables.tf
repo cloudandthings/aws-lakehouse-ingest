@@ -121,6 +121,11 @@ variable "create_state_machine_role" {
   description = "Create the role <function_name>-states for this source's drain loop when one exists (an incremental resource). Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
   type        = bool
   default     = false
+
+  validation {
+    condition     = var.create_state_machine_role != (var.existing_state_machine_role_arn != null)
+    error_message = "Set exactly one of create_state_machine_role = true or existing_state_machine_role_arn."
+  }
 }
 
 variable "existing_state_machine_role_arn" {
