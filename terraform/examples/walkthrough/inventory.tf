@@ -9,6 +9,11 @@
 module "inventory" {
   source = "../../modules/pipeline_db"
 
+  # Roles are off by default. Created here so the example applies on its own; production
+  # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
+  create_function_role      = true
+  create_state_machine_role = true
+
   source_id  = "inventory"
   config_dir = "${path.module}/sources/inventory"
 

@@ -189,9 +189,9 @@ variable "backfill_max_concurrency" {
 # --- Roles: created, or brought in ----------------------------------------------------
 
 variable "create_function_role" {
-  description = "Create the function role <function_name>-function with exactly the grants derived from the config. False: set existing_function_role_arn."
+  description = "Create the function role <function_name>-function with exactly the grants derived from the config. Default false (roles are owned by the IAM repo): pass existing_function_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "existing_function_role_arn" {
@@ -201,9 +201,9 @@ variable "existing_function_role_arn" {
 }
 
 variable "create_state_machine_role" {
-  description = "Create the role <function_name>-states for this source's state machines when one exists. False: set existing_state_machine_role_arn."
+  description = "Create the role <function_name>-states for this source's state machines when one exists. Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "existing_state_machine_role_arn" {

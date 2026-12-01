@@ -170,7 +170,12 @@ of the pair; setting both, or neither, fails `plan`. The maintenance role is the
 set at most one, and with neither the maintenance job uses the Glue role. The outputs are
 the same either way.
 
-| Component | Create (default) | Bring |
+**IAM roles are the exception to "created by default":** every `create_*_role` defaults to
+`false`, so a caller that sets no role input gets a validation error asking for an
+`existing_*_role_arn`. Roles are owned by the IAM repo; set `create_*_role = true` only to
+try the modules out (the examples and walkthrough do, with a comment saying so).
+
+| Component | Create | Bring |
 |---|---|---|
 | Lake bucket | `create_bucket`: `<name_prefix>-lake` | `existing_bucket_name` |
 | api ECR repository | `create_api_repository`: `<name_prefix>-bronze-api` | `existing_api_repository_name` |
@@ -224,6 +229,22 @@ outputs them as data, `lifecycle_rules`), and turn versioning on.
 A created bucket uses SSE-S3 (or SSE-KMS with `kms_key_arn`), blocks public access and
 enforces bucket-owner object ownership.
 
+### Who owns which policy
+
+- **Roles this repo consumes** (the Lambda function role, the Step Functions role, the Glue
+  role and the maintenance role): the IAM repo owns the role **and** its policies. This
+  repo takes the ARN and attaches nothing to it; the tables below list the grants each role
+  needs, and the module output `grants` lists the S3 prefixes and secrets derived from a
+  source's config.
+- **The Airflow role**: it lives outside this repo, and this repo outputs the policy JSON
+  (`airflow_policy_json`, `maintenance_airflow_policy_json`, see below) for the IAM repo to
+  attach.
+
+Recommended: **one Lambda function role per source**, with the grants derived from that
+source's config. A role shared by several sources is allowed (any ARN works), but it must
+allow the union of their grants, so it can read every source's secrets and write every
+source's bronze prefix.
+
 ### Permissions an existing role must have
 
 The module attaches nothing to a role it did not create. An existing Glue role
@@ -244,9 +265,9 @@ An existing maintenance role (`existing_maintenance_role_arn`) needs the same wi
 Lambda S3 action set, they are a first guess until the first real run
 ([open-items.md](open-items.md) item 1).
 
-The source modules take an existing **function role** (`create_function_role = false`,
-`existing_function_role_arn`) and an existing **state machine role**
-(`create_state_machine_role = false`, `existing_state_machine_role_arn`) the same way.
+The source modules take an existing **function role** (`existing_function_role_arn`, with
+`create_function_role` left `false`) and an existing **state machine role**
+(`existing_state_machine_role_arn`, with `create_state_machine_role` left `false`) the same way.
 The module output `grants` lists the S3 prefixes and secrets derived from the config.
 
 An existing function role must trust `lambda.amazonaws.com` and allow:
