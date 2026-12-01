@@ -35,12 +35,20 @@ output "airflow_policy_json" {
 
 output "custom_job" {
   description = "The pipeline's custom silver Glue job (null without custom_job)."
-  value = one([for j in aws_glue_job.custom : {
-    name              = j.name
-    arn               = j.arn
-    role_arn          = j.role_arn
-    glue_version      = j.glue_version
-    script_location   = j.command[0].script_location
-    default_arguments = j.default_arguments
+  value = one([for j in module.custom_job : {
+    name                   = j.name
+    arn                    = j.arn
+    role_arn               = j.role_arn
+    glue_version           = j.glue_version
+    worker_type            = j.worker_type
+    number_of_workers      = j.number_of_workers
+    timeout                = j.timeout
+    max_retries            = j.max_retries
+    max_concurrent_runs    = j.max_concurrent_runs
+    security_configuration = j.security_configuration
+    command_name           = j.command.name
+    python_version         = j.command.python_version
+    script_location        = j.command.script_location
+    default_arguments      = j.default_arguments
   }])
 }
