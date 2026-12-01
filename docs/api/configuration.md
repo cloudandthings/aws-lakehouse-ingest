@@ -6,7 +6,7 @@ Terraform sets; it wins over the other two), at `${CONFIG_URI}/${source_id}.json
 fsspec URL), or inline in the event as `config` ([runs.md](runs.md),
 [../deployment.md](../deployment.md#environment)). Examples:
 `config/examples/api/vendor_orders.json`, `config/examples/api/vendor_countries.json`, and
-`config/examples/api/vendor.json` (both endpoints in one config, as the `pipeline_api`
+`config/examples/api/vendor.json` (both endpoints in one config, as the `api`
 Terraform example deploys it). JSON Schema:
 `config/schemas/bronze_api.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
 

@@ -32,9 +32,8 @@ an environment root (e.g. terraform/examples/walkthrough/)
 ├── lake_platform          once per environment: what every source shares
 │     └── _internal/glue_job                     building block: one Glue job from the lake's defaults
 │
-├── pipeline_api   ┐       once per source: everything for that source
-├── pipeline_db    ┘
-│     ├── _internal/bronze_api, _internal/bronze_db   the Lambda side (functions, IAM, loops, alarms)
+├── pipeline               once per source: everything for that source (kind = "api" | "db")
+│     ├── _internal/bronze_api or _internal/bronze_db   the Lambda side, picked by kind (functions, IAM, loops, alarms)
 │     │     ├── _internal/lambda_function        building block: one Lambda function, its logs, alarm, optional role
 │     │     └── _internal/drain_loop             building block: one function's drain-loop state machine
 │     ├── _internal/silver                       component: silver configs, the custom Glue job, table -> job name
@@ -43,8 +42,9 @@ an environment root (e.g. terraform/examples/walkthrough/)
 │     └── _internal/config_dir                   building block: reads config_dir
 ```
 
-You only ever write `lake_platform` and `pipeline_api` / `pipeline_db` blocks. The rest are
-building blocks.
+You only ever write `lake_platform` and `pipeline` blocks. The rest is internal: components
+(one concern of a source) and building blocks (one AWS resource family with this repo's
+defaults).
 
 ### `lake_platform`: once per environment
 
@@ -71,9 +71,13 @@ shared silver job adds `--bronze_root`, the maintenance job `--database`, and a 
 custom silver job `--bronze_root` and its `custom_job.arguments`. A Glue version bump or a
 new shared argument is made once, in `lake_platform`, and reaches all three.
 
-### `pipeline_api` / `pipeline_db`: once per source
+### `pipeline`: once per source
 
-One block is one source. On apply it creates:
+One block is one source. `kind` says what the source is: `"api"` (a REST API, run by the
+bronze_api image) or `"db"` (a relational database, bronze_db). Settings both kinds share sit
+at the top level, the function's in a `function` object (`image_uri`, `memory_mb`, ...); what
+only one kind takes sits in an `api` object (optional) or a `db` object (required for a
+database: its VPC, subnets and network rules). On apply it creates:
 
 - **A Lambda function** (`bronze-api-<source_id>` / `bronze-db-<source_id>`) running the
   shared image, with its config in `CONFIG_JSON`. Reserved concurrency is 1, so two runs of
@@ -86,7 +90,7 @@ One block is one source. On apply it creates:
   Lambda until an incremental run has caught up (one run is capped at 15 minutes). A DAG
   starts it only for a schedule group with `loop: true`.
 - **Alarms**: Lambda errors and state machine failures; for an API source, broken pages too.
-- **db only:**
+- **db only** (from the `db` object):
   - The function runs in your VPC, with its own security group.
   - Optionally a **parallel function**, for paged snapshots and parallel backfill windows,
     under the same function role.

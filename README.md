@@ -55,18 +55,19 @@ are explained in **[docs/data-engineering-concepts.md](docs/data-engineering-con
 ## What a source looks like
 
 A pipeline is one module block. This is the sample API source from
-[terraform/examples/pipeline_api](terraform/examples/pipeline_api/main.tf), trimmed: an
+[terraform/examples/api](terraform/examples/api/main.tf), trimmed: an
 incremental endpoint drained every 15 minutes, a reference endpoint reloaded daily, and
 a silver table for each.
 
 ```hcl
 module "vendor" {
-  source = "../../modules/pipeline_api"
+  source = "../../modules/pipeline"
+  kind   = "api"                                                    # a REST API source (or "db")
 
   source_id = "vendor"
   config    = jsondecode(file("config/examples/api/vendor.json"))   # bronze: client, auth, endpoints, cursors
   lake      = module.platform                                       # lake_platform, once per environment
-  image_uri = "${module.platform.api_repository_url}:${var.image_tag}"
+  function  = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
 
   silver = {                                                        # one silver config per table
     orders_raw    = { config = jsondecode(file("config/examples/silver/silver_vendor_orders.json")) }
@@ -82,8 +83,8 @@ module "vendor" {
 }
 ```
 
-A database source is the same with `pipeline_db` (see
-[terraform/examples/pipeline_db](terraform/examples/pipeline_db/main.tf)). Supported
+A database source is the same module with `kind = "db"` and a `db` object for its network
+(see [terraform/examples/db](terraform/examples/db/main.tf)). Supported
 engines: SQL Server, PostgreSQL, MySQL, Oracle and Db2 for LUW (SQLite in tests), read
 through ConnectorX or the engine's own driver.
 

@@ -60,9 +60,11 @@ silver), then name the table in a `schedules.yaml` group.
 
 ## Step 3: the module blocks
 
-[shopfront.tf](shopfront.tf) and [inventory.tf](inventory.tf). Each is about 15 lines:
-`source_id`, `config_dir`, the platform, the image, and the function settings. The comment at
-the top of each lists every AWS resource the block creates.
+[shopfront.tf](shopfront.tf) and [inventory.tf](inventory.tf). Both use the one `pipeline`
+module; `kind` (`"api"` or `"db"`) says which source it is. Each is about 20 lines:
+`source_id`, `config_dir`, the platform, the `function` object (the image and function
+settings) and, for the database, the `db` object (its network). The comment at the top of
+each lists every AWS resource the block creates.
 
 ## Step 4: plan and inspect, without AWS
 

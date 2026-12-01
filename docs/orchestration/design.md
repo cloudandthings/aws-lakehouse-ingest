@@ -35,8 +35,8 @@ block. Two constraints shape everything below:
 
 ### O1. Terraform is the source of truth
 
-A pipeline is authored once, as a Terraform module block (`pipeline_api` or
-`pipeline_db`, O8). Terraform renders every runtime document from it: the bronze config,
+A pipeline is authored once, as a Terraform module block (`pipeline`, with
+`kind = "api"` or `"db"`, O8). Terraform renders every runtime document from it: the bronze config,
 each table's silver config, and the DAG YAML. Each runtime still validates its own strict
 JSON (`config.py` stays authoritative).
 
@@ -156,8 +156,8 @@ caller's own trigger outside these modules.
 
 ### O8. DAGs
 
-Generated as **dag-factory 1.1.0 YAML** by two Terraform modules, `pipeline_api` and
-`pipeline_db` (the `_internal/bronze_api` and `_internal/bronze_db` components). For each source:
+Generated as **dag-factory 1.1.0 YAML** by the Terraform module `pipeline` (for either
+kind; the YAML comes from its `_internal/dags` component). For each source:
 
 - One **scheduled DAG per schedule group** (a mode, a schedule and its tables, declared in
   the module's `schedules`), `<src>__<group>`, e.g. `<src>__incremental`,

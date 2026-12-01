@@ -111,7 +111,7 @@ More: [api/configuration.md](api/configuration.md), [db/configuration.md](db/con
 
 ### 1.5 Infrastructure as code is the source of truth
 
-A pipeline is one Terraform block (`pipeline_api` or `pipeline_db`). Terraform renders
+A pipeline is one Terraform block (the `pipeline` module, `kind = "api"` or `"db"`). Terraform renders
 every runtime document from it: the bronze config (into the Lambda's `CONFIG_JSON`
 environment variable), each table's silver config (into the Glue job arguments), and the
 Airflow DAG YAML. Each runtime still validates its own config, and `mise run tf:configs`
@@ -567,7 +567,7 @@ More: [orchestration/design.md O5](orchestration/design.md#o5-re-runs-ingestion-
 - **One concurrent run per pipeline name.** Two runs would read the same state and the
   last writer would win. Ingestion functions have a reserved concurrency of 1; paged
   snapshots and parallel backfill windows use a separate function with its own
-  `pipeline_name` (`pipeline_db` creates it as `<pipeline_name>_parallel`).
+  `pipeline_name` (a db `pipeline` creates it as `<pipeline_name>_parallel`).
 - **One silver writer per source.** Every silver Glue task of a source runs in an Airflow
   pool of one slot, so two DAG runs never write the same source's tables at once; Iceberg
   commit retries cover what is left.

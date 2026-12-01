@@ -48,7 +48,7 @@ docs/
 | Write or run a silver job | [bronze-contract.md](bronze-contract.md), then [silver/configuration.md](silver/configuration.md) and [silver/scd2.md](silver/scd2.md) |
 | Know what type a database column lands as | [db/types.md](db/types.md) |
 | Size a function's memory or timeout | [deployment.md](deployment.md#function-settings), [deployment.md](deployment.md#memory-sizing) |
-| Onboard a source end to end (bronze, silver, DAGs) | `pipeline_api` / `pipeline_db` in [../terraform/README.md](../terraform/README.md#pipelines-pipeline_api-and-pipeline_db), render with `mise run tf:configs`, then [orchestration/airflow.md](orchestration/airflow.md) |
+| Onboard a source end to end (bronze, silver, DAGs) | `pipeline` in [../terraform/README.md](../terraform/README.md#pipelines-pipeline), render with `mise run tf:configs`, then [orchestration/airflow.md](orchestration/airflow.md) |
 | Understand the Terraform, or walk through an example | [terraform.md](terraform.md), then [../terraform/examples/walkthrough/](../terraform/examples/walkthrough/README.md) |
 | Deploy with Terraform | [../terraform/README.md](../terraform/README.md), with [deployment.md](deployment.md) |
 | Deploy the Airflow scaffolding, re-run a date | [orchestration/airflow.md](orchestration/airflow.md) |
