@@ -7,7 +7,7 @@
 #   - the shared silver Glue job (runs every table's silver.yaml) and the Iceberg maintenance job
 #   - the weekly maintenance DAG, written to dag_bucket beside the sources' DAGs
 #
-# Each source module below takes `lake = module.platform`: that is how a source learns where
+# Each pipeline block below takes `lake = module.platform`: that is how a source learns where
 # bronze lives (bucket_url), which Glue job runs its silver, and so on. The `lake` object also
 # carries the Glue job defaults (glue_job_defaults: Glue 6.0, G.1X x 2) and the arguments every
 # silver-reading job shares (common_arguments), so a source's own custom silver job is built

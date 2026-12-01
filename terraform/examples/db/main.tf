@@ -1,4 +1,4 @@
-# The sample database source as one pipeline (docs/orchestration/design.md O8):
+# The sample database source as one pipeline (kind = "db", docs/orchestration/design.md O8):
 # config/examples/db/core_banking.json with
 #
 #   transactions  (cursor, keyset) incremental every 30 min through the drain loop, and a weekly
@@ -37,7 +37,8 @@ resource "aws_sns_topic_subscription" "alarm_email" {
 }
 
 module "core_banking" {
-  source = "../../modules/pipeline_db"
+  source = "../../modules/pipeline"
+  kind   = "db"
 
   # Roles are off by default. Created here so the example applies on its own; production
   # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
@@ -48,11 +49,15 @@ module "core_banking" {
   config    = jsondecode(file("${path.module}/../../../config/examples/db/core_banking.json"))
   lake      = module.platform
 
-  image_uri      = "${module.platform.db_repository_url}:${var.image_tag}"
-  vpc_id         = var.vpc_id
-  subnet_ids     = var.subnet_ids
-  db_cidr_blocks = var.db_cidr_blocks
-  alarm_actions  = [aws_sns_topic.alarms.arn]
+  function = { image_uri = "${module.platform.db_repository_url}:${var.image_tag}" }
+  db = {
+    vpc_id      = var.vpc_id
+    subnet_ids  = var.subnet_ids
+    cidr_blocks = var.db_cidr_blocks
+    # The windowed-backfill state machine (see above).
+    backfill_state_machine = true
+  }
+  alarm_actions = [aws_sns_topic.alarms.arn]
 
   silver = {
     transactions = { config = jsondecode(file("${path.module}/../../../config/examples/silver/silver_core_banking_transactions.json")) }
@@ -65,8 +70,6 @@ module "core_banking" {
     branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *", timezone = "Africa/Johannesburg" }
     weekly_full   = { mode = "full", tables = ["transactions"], schedule = "0 4 * * 0", page_size = 500000 }
   }
-
-  backfill_state_machine = true
 
   dag_bucket = var.dag_bucket
 }

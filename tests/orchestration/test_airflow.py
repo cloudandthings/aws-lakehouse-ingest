@@ -196,17 +196,17 @@ def terraform_test_json(path: Path, outputs: dict | None, status: str = "pass") 
 
 
 def test_main_passes_valid_examples(tmp_path):
-    api = terraform_test_json(tmp_path / "pipeline_api.jsonl", outputs())
+    api = terraform_test_json(tmp_path / "api.jsonl", outputs())
     assert tf_configs.main([str(api)]) == 0
 
 
 def test_main_fails_on_an_invalid_config(tmp_path, capsys):
     bad = outputs(configs={"vendor": json.dumps(json.loads(example("vendor.json")) | {"surprise": 1})})
-    api = terraform_test_json(tmp_path / "pipeline_api.jsonl", outputs())
-    db = terraform_test_json(tmp_path / "pipeline_db.jsonl", bad)
+    api = terraform_test_json(tmp_path / "api.jsonl", outputs())
+    db = terraform_test_json(tmp_path / "db.jsonl", bad)
 
     assert tf_configs.main([str(api), str(db)]) == 1
-    assert "pipeline_db: configs.vendor: " in capsys.readouterr().out
+    assert "db: configs.vendor: " in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("rendered", "status"), [(None, "pass"), (outputs(), "fail")])

@@ -7,7 +7,8 @@
 #     function_security_group_ids)
 
 module "inventory" {
-  source = "../../modules/pipeline_db"
+  source = "../../modules/pipeline"
+  kind   = "db" # a database source (the bronze_db function): the config has `tables`
 
   # Roles are off by default. Created here so the example applies on its own; production
   # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
@@ -17,17 +18,20 @@ module "inventory" {
   source_id  = "inventory"
   config_dir = "${path.module}/sources/inventory"
 
-  lake      = module.platform
-  image_uri = "${module.platform.db_repository_url}:${var.db_image_tag}"
+  lake     = module.platform
+  function = { image_uri = "${module.platform.db_repository_url}:${var.db_image_tag}" }
 
-  vpc_id         = var.vpc_id
-  subnet_ids     = var.subnet_ids
-  db_cidr_blocks = var.inventory_db_cidr_blocks
+  # db-only settings, required for kind = "db": the network the function runs in.
+  db = {
+    vpc_id      = var.vpc_id
+    subnet_ids  = var.subnet_ids
+    cidr_blocks = var.inventory_db_cidr_blocks
+
+    # Optional extras for big tables (each adds a second "parallel" function):
+    #   backfill_state_machine = true   # the manual DAG can then backfill in parallel windows
+    # and a schedules.yaml group with page_size adds a paged-snapshot state machine.
+  }
 
   alarm_actions = [aws_sns_topic.alarms.arn]
   dag_bucket    = var.dag_bucket
-
-  # Optional extras for big tables (each adds a second "parallel" function):
-  #   backfill_state_machine = true   # the manual DAG can then backfill in parallel windows
-  # and a schedules.yaml group with page_size adds a paged-snapshot state machine.
 }

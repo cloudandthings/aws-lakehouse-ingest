@@ -1,5 +1,5 @@
-# Offline: mocked AWS provider, plan only. A mixed source: incremental orders (drain loop) and
-# daily-full countries, with the repo's sample configs.
+# Offline: mocked AWS provider, plan only. kind = "api", a mixed source: incremental orders
+# (drain loop) and daily-full countries, with the repo's sample configs.
 
 mock_provider "aws" {
   override_during = plan
@@ -33,8 +33,9 @@ variables {
   create_state_machine_role = true
 
   source_id = "vendor"
+  kind      = "api"
   config    = jsondecode(file("../../../config/examples/api/vendor.json"))
-  image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
+  function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
 
   lake = {
     bucket                      = "lake"
@@ -631,4 +632,99 @@ run "config_dir_with_resources_in_config" {
     config_dir = "tests/fixtures/vendor"
   }
   expect_failures = [terraform_data.inputs]
+}
+
+# --- kind and the per-kind objects ------------------------------------------------------
+
+run "api_defaults" {
+  command = plan
+
+  assert {
+    condition     = module.bronze_api[0].memory_mb == 1536 && module.bronze_api[0].architecture == "arm64"
+    error_message = "An api function gets 1536 MB and arm64 unless function.memory_mb and api.architecture say otherwise."
+  }
+
+  assert {
+    condition = (
+      output.security_group_id == null
+      && output.parallel_function_name == null
+      && output.parallel_security_group_id == null
+      && output.parallel_config_json == null
+      && output.snapshot_state_machine_arn == null
+      && output.backfill_state_machine_arn == null
+    )
+    error_message = "The db-only outputs are null for kind api."
+  }
+}
+
+run "api_settings" {
+  command = plan
+
+  variables {
+    function = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1", memory_mb = 3008 }
+    api      = { architecture = "x86_64" }
+  }
+
+  assert {
+    condition     = module.bronze_api[0].memory_mb == 3008 && module.bronze_api[0].architecture == "x86_64"
+    error_message = "function.memory_mb and api.architecture reach the function."
+  }
+}
+
+run "kind_must_be_api_or_db" {
+  command = plan
+  variables {
+    kind = "rest"
+  }
+  expect_failures = [var.kind]
+}
+
+run "db_object_is_rejected_for_api" {
+  command = plan
+  variables {
+    db = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"], cidr_blocks = ["10.0.0.10/32"] }
+  }
+  expect_failures = [var.db]
+}
+
+run "page_size_is_rejected_for_api" {
+  command = plan
+  variables {
+    schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *", page_size = 1000 } }
+  }
+  expect_failures = [terraform_data.inputs]
+}
+
+# --- Roles: created (above) or brought in -----------------------------------------------
+
+run "existing_roles" {
+  command = plan
+
+  variables {
+    create_function_role            = false
+    create_state_machine_role       = false
+    existing_function_role_arn      = "arn:aws:iam::123456789012:role/iam-repo-vendor-function"
+    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/iam-repo-vendor-states"
+  }
+
+  assert {
+    condition     = output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    error_message = "The pipeline runs on the roles it is given."
+  }
+}
+
+run "function_role_create_xor_existing" {
+  command = plan
+  variables {
+    existing_function_role_arn = "arn:aws:iam::123456789012:role/iam-repo-vendor-function"
+  }
+  expect_failures = [var.create_function_role]
+}
+
+run "state_machine_role_create_xor_existing" {
+  command = plan
+  variables {
+    create_state_machine_role = false
+  }
+  expect_failures = [var.create_state_machine_role]
 }

@@ -84,9 +84,9 @@ real table has **not** been measured yet.
   The generated DAGs run ingestion and silver; no EventBridge schedule is created, so a
   source runs on a schedule only through Airflow. The state machines exist for the DAGs
   (or an operator) to start.
-- **Airflow:** `pipeline_api` / `pipeline_db` render one dag-factory DAG per schedule group
+- **Airflow:** the `pipeline` module renders one dag-factory DAG per schedule group
   (`ingest_needed` → ingest → one Glue task per silver table) plus `<source_id>__manual`,
-  and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-pipeline_api-and-pipeline_db)).
+  and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-pipeline)).
   Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
   Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** each schedule group's DAG ingests its tables. Every source with an
@@ -97,7 +97,7 @@ real table has **not** been measured yet.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
   the same function execute one at a time. To run windows in parallel, or to run a db
   paged snapshot, deploy a second function with a copy of the config whose
-  `pipeline_name` differs and no reserved concurrency (`pipeline_db` does this for you:
+  `pipeline_name` differs and no reserved concurrency (`pipeline` with `kind = "db"` does this for you:
   `<pipeline_name>_parallel`). Backfills never write the cursor, but they still write dlt
   state rows, so they must never share a pipeline name with a concurrently running
   incremental.
@@ -109,8 +109,9 @@ real table has **not** been measured yet.
   Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
   the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
   `mode=backfill` partition before re-running a failed execution. Enable it with
-  `backfill_state_machine = true` on `pipeline_db` (or on a `bronze_db` with its own
-  `pipeline_name` and no reserved concurrency). On `pipeline_db` the manual DAG starts it
+  `db = { backfill_state_machine = true, ... }` on a db `pipeline` (or
+  `backfill_state_machine = true` on a `bronze_db` with its own `pipeline_name` and no
+  reserved concurrency). On a db `pipeline` the manual DAG starts it
   (`mode` `backfill` with `windows` and one table) and then runs silver; started by hand,
   trigger the manual DAG afterwards with `mode` `backfill` and that `run_date` to run silver.
 - **Every invocation is a cold start** by design: the local working directory is dropped
@@ -139,8 +140,8 @@ each name starts with the function name.
 
 ## Terraform
 
-`terraform/modules/pipeline_api` and `terraform/modules/pipeline_db` author a whole
-pipeline: the source, each table's silver config and the Airflow DAGs. They are built from
+`terraform/modules/pipeline` authors a whole pipeline (`kind = "api"` or `"db"`): the
+source, each table's silver config and the Airflow DAGs. It is built from
 `terraform/modules/_internal/bronze_api` and `terraform/modules/_internal/bronze_db`, which encode
 this section (function with the config in `CONFIG_JSON`, IAM derived from the config,
 the split-loading loop, alarms; for db also the VPC security group and the
@@ -306,8 +307,8 @@ maintenance job).
   starts from `initial_value`. Do not delete `_dlt_loads/` objects: silver uses them to
   decide which data files are complete. Never delete bronze data prefixes to do this
   either: dlt also wipes local state when its dataset disappears.
-- **Adding a source:** a pipeline module block (`pipeline_api` / `pipeline_db`) with the
-  config (it becomes `CONFIG_JSON`), the image, a silver config per table and its schedule
+- **Adding a source:** a `pipeline` module block (with its `kind`) with the
+  config (it becomes `CONFIG_JSON`), the image (`function.image_uri`), a silver config per table and its schedule
   groups, in HCL or as a `config_dir` with a folder per table ([terraform/README.md](../terraform/README.md#one-folder-per-table-config_dir)); then create its Airflow pool (1 slot) and attach its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
 - **Upgrading dlt** (pinned at 1.32.0 on purpose): the api envelope relies on
   RESTClient internals (the response hook replacing the default `raise_for_status`,

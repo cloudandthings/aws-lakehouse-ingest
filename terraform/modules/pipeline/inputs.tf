@@ -2,21 +2,32 @@
 # over them by key. Variable validations cannot see the merged values (a validation that reads a
 # local derived from its own variable is a cycle), so every rule on them is a precondition on
 # terraform_data.inputs, which tests name in expect_failures.
+#
+# The two kinds differ in the config's table list (api: `resources`, an incremental resource has
+# `incremental`; db: `tables`, an incremental table has a `cursor`), in what a loop needs (api:
+# sorted resources) and in page_size (db only: a paged snapshot).
 
 module "config_dir" {
   source = "../_internal/config_dir"
 
-  dir           = var.config_dir
-  tables_key    = "resources"
-  schedule_keys = local.schedule_keys
+  dir        = var.config_dir
+  tables_key = local.tables_key
+  # page_size is read for either kind; terraform_data.inputs rejects it for api with its reason.
+  schedule_keys = concat(local.schedule_keys, ["page_size"])
 }
 
 locals {
-  schedule_keys = ["mode", "tables", "schedule", "timezone", "loop"]
+  tables_key = var.kind == "api" ? "resources" : "tables"
+  noun       = var.kind == "api" ? "resource" : "table"
 
-  config_in      = merge(module.config_dir.config, var.config)
-  resources      = try(local.config_in.resources, [])
-  resource_names = [for r in local.resources : try(r.name, "")]
+  schedule_keys = concat(["mode", "tables", "schedule", "timezone", "loop"], var.kind == "db" ? ["page_size"] : [])
+
+  config_in   = merge(module.config_dir.config, var.config)
+  tables      = try(local.config_in[local.tables_key], [])
+  table_names = [for t in local.tables : try(t.name, "")]
+
+  # api: a resource with `incremental`; db: a table with a `cursor`. Everything else is a snapshot.
+  incremental_tables = [for t in local.tables : try(t.name, "") if try(t[var.kind == "api" ? "incremental" : "cursor"], null) != null]
 
   silver = {
     for t in distinct(concat(keys(module.config_dir.silver), keys(var.silver))) : t => merge(
@@ -32,46 +43,49 @@ locals {
   }
   schedules = {
     for g, s in local.schedules_in : g => {
-      mode     = try(tostring(s.mode), null)
-      tables   = try(tolist(s.tables), [])
-      schedule = try(tostring(s.schedule), null)
-      timezone = try(coalesce(s.timezone, "UTC"), "UTC")
-      loop     = try(coalesce(tobool(s.loop), false), false)
+      mode      = try(tostring(s.mode), null)
+      tables    = try(tolist(s.tables), [])
+      schedule  = try(tostring(s.schedule), null)
+      timezone  = try(coalesce(s.timezone, "UTC"), "UTC")
+      loop      = try(coalesce(tobool(s.loop), false), false)
+      page_size = try(tonumber(s.page_size), null)
     }
   }
 
   # Every rule on the merged inputs. Each is a precondition below; until all hold, silver and
   # schedules reach the inner modules empty, so a broken input fails here and nowhere else.
   checks = {
-    config_set                  = var.config != null || var.config_dir != null
-    no_resources_with_dir       = var.config_dir == null || !can(var.config.resources)
-    pipeline_name_and_resources = can(local.config_in.pipeline_name) && length(local.resources) > 0
-    dataset_name                = try(local.config_in.dataset_name, var.source_id) == var.source_id
-    resource_names              = alltrue([for n in local.resource_names : can(regex("^[a-z][a-z0-9_]*$", n)) && !strcontains(n, "__")])
-    silver_tables               = alltrue([for t, s in local.silver : contains(local.resource_names, t) && can(s.config.columns)])
+    config_set         = var.config != null || var.config_dir != null
+    no_tables_with_dir = var.config_dir == null || !can(var.config[local.tables_key])
+    required_keys      = can(local.config_in.pipeline_name) && (var.kind == "api" || can(local.config_in.connection)) && length(local.tables) > 0
+    dataset_name       = try(local.config_in.dataset_name, var.source_id) == var.source_id
+    table_names        = alltrue([for n in local.table_names : can(regex("^[a-z][a-z0-9_]*$", n)) && !strcontains(n, "__")])
+    silver_tables      = alltrue([for t, s in local.silver : contains(local.table_names, t) && can(s.config.columns)])
     silver_names = alltrue([
-      for t, s in local.silver : try(s.config.source_id, var.source_id) == var.source_id && try(s.config.table, t) == t && try(s.config.kind, "api") == "api"
+      for t, s in local.silver : try(s.config.source_id, var.source_id) == var.source_id && try(s.config.table, t) == t && try(s.config.kind, var.kind) == var.kind
     ])
     # Glue arguments are limited to 260 KB in total (docs/silver/design.md S9); keep each config well under.
     silver_size        = alltrue([for t, s in local.silver : length(base64encode(jsonencode(try(s.config, {})))) <= 100000])
     silver_shared_job  = var.lake.silver_job_name != null || alltrue([for s in values(local.silver) : try(s.custom, false)])
     silver_custom_job  = var.custom_job != null || !anytrue([for s in values(local.silver) : try(s.custom, false)])
-    group_keys         = alltrue([for s in values(var.schedules) : can(keys(s)) && length(setsubtract(keys(s), local.schedule_keys)) == 0])
+    page_size_db_only  = var.kind == "db" || alltrue([for s in values(local.schedules_in) : !contains(keys(s), "page_size")])
+    group_keys         = alltrue([for s in values(var.schedules) : can(keys(s)) && length(setsubtract(keys(s), concat(local.schedule_keys, ["page_size"]))) == 0])
     group_names        = alltrue([for g in keys(local.schedules) : can(regex("^[a-z][a-z0-9_]*$", g)) && !strcontains(g, "__") && g != "manual"])
     group_mode_tables  = alltrue([for s in values(local.schedules) : contains(["incremental", "full"], coalesce(s.mode, "-")) && length(s.tables) > 0])
-    group_tables_known = alltrue(flatten([for s in values(local.schedules) : [for t in s.tables : contains(local.resource_names, t)]]))
+    group_tables_known = alltrue(flatten([for s in values(local.schedules) : [for t in s.tables : contains(local.table_names, t)]]))
     incremental_groups = alltrue(flatten([
       for s in values(local.schedules) : [
-        for r in local.resources : try(r.incremental, null) != null if s.mode == "incremental" && contains(s.tables, try(r.name, ""))
+        for t in local.tables : contains(local.incremental_tables, try(t.name, "")) if s.mode == "incremental" && contains(s.tables, try(t.name, ""))
       ]
     ]))
     loop_incremental = alltrue([for s in values(local.schedules) : !s.loop || s.mode == "incremental"])
-    # Split loading applies only when every resource of the run is sorted (docs/api/runs.md).
-    loop_sorted = alltrue(flatten([
+    # api: split loading applies only when every resource of the run is sorted (docs/api/runs.md).
+    loop_sorted = var.kind == "db" || alltrue(flatten([
       for s in values(local.schedules) : [
-        for r in local.resources : try(r.incremental.sorted_ascending, false) if s.loop && contains(s.tables, try(r.name, ""))
+        for r in local.tables : try(r.incremental.sorted_ascending, false) if s.loop && contains(s.tables, try(r.name, ""))
       ]
     ]))
+    page_size      = alltrue([for s in values(local.schedules) : s.page_size == null || (s.mode == "full" && length(s.tables) == 1 && !s.loop)])
     group_schedule = alltrue([for s in values(local.schedules) : s.schedule != null])
   }
   valid = alltrue(values(local.checks))
@@ -89,13 +103,13 @@ resource "terraform_data" "inputs" {
     }
 
     precondition {
-      condition     = local.checks.no_resources_with_dir
-      error_message = "With config_dir the resources are tables/<name>/bronze.yaml: leave resources out of config."
+      condition     = local.checks.no_tables_with_dir
+      error_message = "With config_dir the ${local.tables_key} are tables/<name>/bronze.yaml: leave ${local.tables_key} out of config."
     }
 
     precondition {
-      condition     = local.checks.pipeline_name_and_resources
-      error_message = "config must have pipeline_name and resources."
+      condition     = local.checks.required_keys
+      error_message = "config must have pipeline_name, ${var.kind == "db" ? "connection, " : ""}and ${local.tables_key}."
     }
 
     precondition {
@@ -104,18 +118,18 @@ resource "terraform_data" "inputs" {
     }
 
     precondition {
-      condition     = local.checks.resource_names
-      error_message = "Resource names must match ^[a-z][a-z0-9_]*$ with no '__' (silver table silver.<source_id>__<name>)."
+      condition     = local.checks.table_names
+      error_message = "${title(local.noun)} names must match ^[a-z][a-z0-9_]*$ with no '__' (silver table silver.<source_id>__<name>)."
     }
 
     precondition {
       condition     = local.checks.silver_tables
-      error_message = "silver: every key must be a resource name of the config, with a config (columns, key, ...)."
+      error_message = "silver: every key must be a ${local.noun} name of the config, with a config (columns, key, ...)."
     }
 
     precondition {
       condition     = local.checks.silver_names
-      error_message = "silver: a config's source_id, table and kind (if given) must be this source_id, its key and \"api\"."
+      error_message = "silver: a config's source_id, table and kind (if given) must be this source_id, its key and \"${var.kind}\"."
     }
 
     precondition {
@@ -131,6 +145,11 @@ resource "terraform_data" "inputs" {
     precondition {
       condition     = local.checks.silver_custom_job
       error_message = "custom_job is required while a silver table has custom = true."
+    }
+
+    precondition {
+      condition     = local.checks.page_size_db_only
+      error_message = "page_size (a paged snapshot) is for kind = \"db\" only: an API source has no paged snapshot."
     }
 
     precondition {
@@ -150,12 +169,12 @@ resource "terraform_data" "inputs" {
 
     precondition {
       condition     = local.checks.group_tables_known
-      error_message = "A group's tables must be resource names of the config."
+      error_message = "A group's tables must be ${local.noun} names of the config."
     }
 
     precondition {
       condition     = local.checks.incremental_groups
-      error_message = "An incremental group may only name incremental resources: a snapshot resource runs mode=full only."
+      error_message = var.kind == "api" ? "An incremental group may only name incremental resources: a snapshot resource runs mode=full only." : "An incremental group may only name tables with a cursor: a snapshot table runs mode=full only."
     }
 
     precondition {
@@ -166,6 +185,11 @@ resource "terraform_data" "inputs" {
     precondition {
       condition     = local.checks.loop_sorted
       error_message = "loop = true needs every resource of the group to be incremental with sorted_ascending = true: split loading is off otherwise, and one run must finish inside the timeout."
+    }
+
+    precondition {
+      condition     = local.checks.page_size
+      error_message = "page_size (a paged snapshot) needs mode = full, exactly one table and no loop."
     }
 
     precondition {
