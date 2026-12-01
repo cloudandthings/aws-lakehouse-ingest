@@ -96,7 +96,7 @@ variable "airflow" {
   default = {}
 }
 
-# --- The function (bronze_source_api) --------------------------------------------------
+# --- The function (bronze_api) --------------------------------------------------
 
 variable "function_name" {
   description = "Lambda function name. Default: bronze-api-<source_id>, underscores as dashes."

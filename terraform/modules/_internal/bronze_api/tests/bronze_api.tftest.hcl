@@ -32,7 +32,7 @@ variables {
   create_state_machine_role = true
 
   source_id = "vendor_orders"
-  config    = jsondecode(file("../../../config/examples/api/vendor_orders.json"))
+  config    = jsondecode(file("../../../../config/examples/api/vendor_orders.json"))
   image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1"
 }
 
@@ -67,7 +67,7 @@ run "quarantine_url_override" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../config/examples/api/vendor_orders.json")), { quarantine_url = "s3://q-bucket/q/" })
+    config = merge(jsondecode(file("../../../../config/examples/api/vendor_orders.json")), { quarantine_url = "s3://q-bucket/q/" })
   }
 
   assert {
@@ -107,7 +107,7 @@ run "snapshot_only_source_gets_no_drain_loop" {
   command = plan
 
   variables {
-    config    = jsondecode(file("../../../config/examples/api/vendor_countries.json"))
+    config    = jsondecode(file("../../../../config/examples/api/vendor_countries.json"))
     source_id = "vendor_countries"
   }
 

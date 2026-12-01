@@ -12,10 +12,10 @@ modules/
                        weekly maintenance DAG
   pipeline_api/        one API pipeline: the source, its silver configs and its Airflow DAGs
   pipeline_db/         one database pipeline: the same, + a parallel function for paged snapshots/backfills
-  bronze_source_api/   building block: API function (config in CONFIG_JSON) + drain loop + states role + alarms
-  bronze_source_db/    building block: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
-  _internal/silver/    component: a source's silver configs and its optional custom Glue job (table -> job name map)
-  _internal/dags/      component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
+  _internal/bronze_api/  component: API function (config in CONFIG_JSON) + drain loop + states role + alarms
+  _internal/bronze_db/   component: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
+  _internal/silver/      component: a source's silver configs and its optional custom Glue job (table -> job name map)
+  _internal/dags/        component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
   _internal/config_dir/  building block: reads a pipeline's config_dir (below)
   _internal/glue_job/  building block: one Glue job from the lake's glue_job_defaults and common_arguments
   _internal/lambda_function/  building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
@@ -28,7 +28,7 @@ examples/
                        silver for both, windowed backfill state machine
 ```
 
-Author a pipeline with `pipeline_api` or `pipeline_db`; the `*_bronze_source` modules are what
+Author a pipeline with `pipeline_api` or `pipeline_db`; the `_internal/bronze_api` and `_internal/bronze_db` components are what
 they are built from and still work alone (bronze only: nothing runs them on a schedule, since
 Airflow is the only scheduler, docs/orchestration/design.md O7).
 
@@ -114,7 +114,7 @@ module "vendor" {
 | `airflow` | `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable` (`lake_airflow.ingest_needed`), db `ingest_route_callable` (`lake_airflow.ingest_route`), `pool` (`silver__<source_id>`), `ingest_timeout_min` (720: how long a state machine ingest is waited for), `aws_conn_id` |
 
 The function settings (`image_uri`, memory, timeout, roles, alarms, db networking...) are the
-source modules' and pass through. `pipeline_db` (through `bronze_source_db`) adds a **parallel function**
+source modules' and pass through. `pipeline_db` (through `bronze_db`) adds a **parallel function**
 `<function_name>-parallel` (config `pipeline_name` `<pipeline_name>_parallel`, same dataset,
 no reserved concurrency) when a group has `page_size` (its paged-snapshot state machine) or
 `backfill_state_machine = true` (the windowed-backfill state machine, started by the manual DAG

@@ -34,7 +34,7 @@ an environment root (e.g. terraform/examples/walkthrough/)
 │
 ├── pipeline_api   ┐       once per source: everything for that source
 ├── pipeline_db    ┘
-│     ├── bronze_source_api / bronze_source_db   the Lambda side (functions, IAM, loops, alarms)
+│     ├── _internal/bronze_api, _internal/bronze_db   the Lambda side (functions, IAM, loops, alarms)
 │     │     ├── _internal/lambda_function        building block: one Lambda function, its logs, alarm, optional role
 │     │     └── _internal/drain_loop             building block: one function's drain-loop state machine
 │     ├── _internal/silver                       component: silver configs, the custom Glue job, table -> job name

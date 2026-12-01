@@ -93,7 +93,7 @@ resource "aws_vpc_security_group_egress_rule" "https" {
 # --- Functions ------------------------------------------------------------------------
 
 module "function" {
-  source = "../_internal/lambda_function"
+  source = "../lambda_function"
 
   function_name = local.function_name
   config        = var.config
@@ -128,7 +128,7 @@ module "function" {
 }
 
 module "parallel" {
-  source = "../_internal/lambda_function"
+  source = "../lambda_function"
   count  = local.parallel ? 1 : 0
 
   function_name = local.functions.parallel.name
@@ -162,7 +162,7 @@ module "parallel" {
 }
 
 module "drain_loop" {
-  source = "../_internal/drain_loop"
+  source = "../drain_loop"
   count  = local.drain_loop ? 1 : 0
 
   function_name       = module.function.function_name
