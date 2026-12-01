@@ -11,7 +11,7 @@ locals {
   # terraform_data.inputs reports a missing pipeline_name, connection or table list.
   config = merge(
     { pipeline_name = var.source_id, (local.tables_key) = [] },
-    { for k, v in { connection = {} } : k => v if var.kind == "db" },
+    local.kind.placeholders,
     local.config_in,
     {
       bucket_url   = var.lake.bronze_root
@@ -20,7 +20,7 @@ locals {
   )
 
   function = merge(var.function, {
-    memory_mb = coalesce(var.function.memory_mb, var.kind == "api" ? 1536 : 1024)
+    memory_mb = coalesce(var.function.memory_mb, local.kind.memory_mb)
   })
   api = var.api == null ? { architecture = "arm64" } : var.api
 

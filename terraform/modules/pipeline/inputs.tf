@@ -5,7 +5,44 @@
 #
 # The two kinds differ in the config's table list (api: `resources`, an incremental resource has
 # `incremental`; db: `tables`, an incremental table has a `cursor`), in what a loop needs (api:
-# sorted resources) and in page_size (db only: a paged snapshot).
+# sorted resources) and in page_size (db only: a paged snapshot). local.kinds holds every such
+# difference: ask the entry (local.kind) rather than compare kind names. What still compares
+# names: the variable validations of api and db (a validation is about the variable it guards)
+# and main.tf's count on each bronze component (the dispatch itself).
+
+locals {
+  kinds = {
+    # tables_key: the config's table list; incremental_key: the key that makes an entry
+    # incremental; required_keys: the config's required keys besides tables_key, with
+    # placeholders main.tf fills in for the bronze component while one is missing; memory_mb:
+    # the function's default; loop_needs_sorted: split loading applies only when every entry
+    # of the run is sorted (docs/api/runs.md); paged_snapshot: page_size, a paged snapshot on
+    # the parallel function.
+    api = {
+      tables_key        = "resources"
+      noun              = "resource"
+      incremental_key   = "incremental"
+      incremental_noun  = "incremental resources"
+      required_keys     = ["pipeline_name"]
+      placeholders      = {}
+      memory_mb         = 1536
+      loop_needs_sorted = true
+      paged_snapshot    = false
+    }
+    db = {
+      tables_key        = "tables"
+      noun              = "table"
+      incremental_key   = "cursor"
+      incremental_noun  = "tables with a cursor"
+      required_keys     = ["pipeline_name", "connection"]
+      placeholders      = { connection = {} }
+      memory_mb         = 1024
+      loop_needs_sorted = false
+      paged_snapshot    = true
+    }
+  }
+  kind = local.kinds[var.kind]
+}
 
 module "config_dir" {
   source = "../_internal/config_dir"
@@ -17,17 +54,17 @@ module "config_dir" {
 }
 
 locals {
-  tables_key = var.kind == "api" ? "resources" : "tables"
-  noun       = var.kind == "api" ? "resource" : "table"
+  tables_key = local.kind.tables_key
+  noun       = local.kind.noun
 
-  schedule_keys = concat(["mode", "tables", "schedule", "timezone", "loop"], var.kind == "db" ? ["page_size"] : [])
+  schedule_keys = concat(["mode", "tables", "schedule", "timezone", "loop"], local.kind.paged_snapshot ? ["page_size"] : [])
 
   config_in   = merge(module.config_dir.config, var.config)
   tables      = try(local.config_in[local.tables_key], [])
   table_names = [for t in local.tables : try(t.name, "")]
 
   # api: a resource with `incremental`; db: a table with a `cursor`. Everything else is a snapshot.
-  incremental_tables = [for t in local.tables : try(t.name, "") if try(t[var.kind == "api" ? "incremental" : "cursor"], null) != null]
+  incremental_tables = [for t in local.tables : try(t.name, "") if try(t[local.kind.incremental_key], null) != null]
 
   silver = {
     for t in distinct(concat(keys(module.config_dir.silver), keys(var.silver))) : t => merge(
@@ -57,7 +94,7 @@ locals {
   checks = {
     config_set         = var.config != null || var.config_dir != null
     no_tables_with_dir = var.config_dir == null || !can(var.config[local.tables_key])
-    required_keys      = can(local.config_in.pipeline_name) && (var.kind == "api" || can(local.config_in.connection)) && length(local.tables) > 0
+    required_keys      = alltrue([for k in local.kind.required_keys : can(local.config_in[k])]) && length(local.tables) > 0
     dataset_name       = try(local.config_in.dataset_name, var.source_id) == var.source_id
     table_names        = alltrue([for n in local.table_names : can(regex("^[a-z][a-z0-9_]*$", n)) && !strcontains(n, "__")])
     silver_tables      = alltrue([for t, s in local.silver : contains(local.table_names, t) && can(s.config.columns)])
@@ -68,7 +105,7 @@ locals {
     silver_size        = alltrue([for t, s in local.silver : length(base64encode(jsonencode(try(s.config, {})))) <= 100000])
     silver_shared_job  = var.lake.silver_job_name != null || alltrue([for s in values(local.silver) : try(s.custom, false)])
     silver_custom_job  = var.custom_job != null || !anytrue([for s in values(local.silver) : try(s.custom, false)])
-    page_size_db_only  = var.kind == "db" || alltrue([for s in values(local.schedules_in) : !contains(keys(s), "page_size")])
+    page_size_db_only  = local.kind.paged_snapshot || alltrue([for s in values(local.schedules_in) : !contains(keys(s), "page_size")])
     group_keys         = alltrue([for s in values(var.schedules) : can(keys(s)) && length(setsubtract(keys(s), concat(local.schedule_keys, ["page_size"]))) == 0])
     group_names        = alltrue([for g in keys(local.schedules) : can(regex("^[a-z][a-z0-9_]*$", g)) && !strcontains(g, "__") && g != "manual"])
     group_mode_tables  = alltrue([for s in values(local.schedules) : contains(["incremental", "full"], coalesce(s.mode, "-")) && length(s.tables) > 0])
@@ -79,8 +116,7 @@ locals {
       ]
     ]))
     loop_incremental = alltrue([for s in values(local.schedules) : !s.loop || s.mode == "incremental"])
-    # api: split loading applies only when every resource of the run is sorted (docs/api/runs.md).
-    loop_sorted = var.kind == "db" || alltrue(flatten([
+    loop_sorted = !local.kind.loop_needs_sorted || alltrue(flatten([
       for s in values(local.schedules) : [
         for r in local.tables : try(r.incremental.sorted_ascending, false) if s.loop && contains(s.tables, try(r.name, ""))
       ]
@@ -109,7 +145,7 @@ resource "terraform_data" "inputs" {
 
     precondition {
       condition     = local.checks.required_keys
-      error_message = "config must have pipeline_name, ${var.kind == "db" ? "connection, " : ""}and ${local.tables_key}."
+      error_message = "config must have ${join(", ", local.kind.required_keys)} and ${local.tables_key}."
     }
 
     precondition {
@@ -174,7 +210,7 @@ resource "terraform_data" "inputs" {
 
     precondition {
       condition     = local.checks.incremental_groups
-      error_message = var.kind == "api" ? "An incremental group may only name incremental resources: a snapshot resource runs mode=full only." : "An incremental group may only name tables with a cursor: a snapshot table runs mode=full only."
+      error_message = "An incremental group may only name ${local.kind.incremental_noun}: a snapshot ${local.noun} runs mode=full only."
     }
 
     precondition {
