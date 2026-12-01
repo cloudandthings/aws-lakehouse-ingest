@@ -30,27 +30,27 @@ output "security_group_id" {
 
 output "parallel_function_name" {
   description = "The parallel function (paged snapshots, windowed backfills; null when neither is configured)."
-  value       = one(module.parallel[*].function_name)
+  value       = module.source.parallel_function_name
 }
 
 output "parallel_security_group_id" {
   description = "The parallel function's security group (null without one): allow it in the database's ingress."
-  value       = one(module.parallel[*].security_group_id)
+  value       = module.source.parallel_security_group_id
 }
 
 output "parallel_config_json" {
   description = "The parallel function's rendered config (its own pipeline_name, <pipeline_name>_parallel). Validate before apply."
-  value       = one(module.parallel[*].config_json)
+  value       = module.source.parallel_config_json
 }
 
 output "snapshot_state_machine_arn" {
   description = "Paged-snapshot state machine (null without a page_size group)."
-  value       = one(module.parallel[*].snapshot_state_machine_arn)
+  value       = module.source.snapshot_state_machine_arn
 }
 
 output "backfill_state_machine_arn" {
   description = "Windowed-backfill state machine (null unless backfill_state_machine). The manual DAG starts it (mode backfill with windows); by hand, start it with {\"source_id\", \"table\", \"windows\", \"partition_date\"}, then re-run silver with the manual DAG (mode backfill, that run_date)."
-  value       = one(module.parallel[*].backfill_state_machine_arn)
+  value       = module.source.backfill_state_machine_arn
 }
 
 output "config_json" {

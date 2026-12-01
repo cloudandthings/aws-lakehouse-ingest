@@ -1,6 +1,7 @@
-# One database pipeline (docs/orchestration/design.md O1, O6, O8): the bronze function
-# (bronze_source_db), a parallel function for paged snapshots and windowed backfills when
-# needed, each table's silver config and the source's Airflow DAGs, from one module block. The
+# One database pipeline (docs/orchestration/design.md O1, O6, O8): the bronze functions
+# (bronze_source_db: the main function, and a parallel one for paged snapshots and windowed
+# backfills when needed), each table's silver config and the source's Airflow DAGs, from one
+# module block. The
 # inputs (config_dir and the variables merged over it) are assembled and validated in inputs.tf.
 
 locals {
@@ -12,13 +13,8 @@ locals {
     dataset_name = var.source_id
   })
 
-  # Paged snapshots and windowed backfills run in parallel and write dlt state rows: their own
-  # function, unreserved, under their own pipeline_name; same dataset, so silver reads them too.
-  # A second function rather than a second state machine on the first: the config (pipeline_name)
-  # is the function's CONFIG_JSON, and the incremental function keeps reserved concurrency 1.
-  parallel_config = merge(local.config, { pipeline_name = "${local.config.pipeline_name}_parallel" })
-  paged_groups    = [for g, s in local.valid_schedules : g if s.page_size != null]
-  parallel        = length(local.paged_groups) > 0 || var.backfill_state_machine
+  # Paged groups run on the parallel function's snapshot state machine (bronze_source_db).
+  paged_groups = [for g, s in local.valid_schedules : g if s.page_size != null]
 
   cursor_tables = [for t in local.tables : t.name if try(t.cursor, null) != null]
 
@@ -77,48 +73,10 @@ module "source" {
   # function's state machine instead.
   max_loop_iterations = var.max_loop_iterations
 
-  alarm_actions = var.alarm_actions
-  tags          = var.tags
-}
-
-module "parallel" {
-  source = "../bronze_source_db"
-  count  = local.parallel ? 1 : 0
-
-  source_id     = "${var.source_id}_parallel"
-  function_name = var.function_name == null ? null : "${var.function_name}-parallel"
-  config        = local.parallel_config
-
-  image_uri            = var.image_uri
-  memory_mb            = var.memory_mb
-  ephemeral_storage_mb = var.ephemeral_storage_mb
-  timeout_s            = var.timeout_s
-  safety_margin_s      = var.safety_margin_s
-  log_level            = var.log_level
-  log_retention_days   = var.log_retention_days
-
-  vpc_id                   = local.network.vpc_id
-  subnet_ids               = local.network.subnet_ids
-  db_port                  = local.network.db_port
-  db_cidr_blocks           = local.network.db_cidr_blocks
-  db_security_group_id     = local.network.db_security_group_id
-  https_egress_cidr_blocks = local.network.https_egress_cidr_blocks
-  extra_security_group_ids = local.network.extra_security_group_ids
-
-  extra_secret_ids = var.extra_secret_ids
-  kms_key_arns     = var.kms_key_arns
-
-  create_function_role            = var.create_function_role
-  existing_function_role_arn      = var.existing_function_role_arn
-  create_state_machine_role       = var.create_state_machine_role
-  existing_state_machine_role_arn = var.existing_state_machine_role_arn
-
-  reserved_concurrency     = null
   snapshot_state_machine   = length(local.paged_groups) > 0
   snapshot_max_concurrency = var.snapshot_max_concurrency
   backfill_state_machine   = var.backfill_state_machine
   backfill_max_concurrency = var.backfill_max_concurrency
-  drain_loop               = false
 
   alarm_actions = var.alarm_actions
   tags          = var.tags
@@ -142,7 +100,7 @@ module "dags" {
       ingest = {
         target = s.loop || s.page_size != null ? "state_machine" : "lambda"
         arn = (
-          s.page_size != null ? module.parallel[0].snapshot_state_machine_arn
+          s.page_size != null ? module.source.snapshot_state_machine_arn
           : s.loop ? module.source.loop_state_machine_arn
           : module.source.function_arn
         )
@@ -155,7 +113,7 @@ module "dags" {
   manual = length(local.cursor_tables) == 0 ? null : {
     function_arn               = module.source.function_arn
     incremental_tables         = local.cursor_tables
-    backfill_state_machine_arn = one(module.parallel[*].backfill_state_machine_arn)
+    backfill_state_machine_arn = module.source.backfill_state_machine_arn
   }
 
   lambda_timeout_s = var.timeout_s
