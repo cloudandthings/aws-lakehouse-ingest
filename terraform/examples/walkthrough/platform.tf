@@ -8,7 +8,10 @@
 #   - the weekly maintenance DAG, written to dag_bucket beside the sources' DAGs
 #
 # Each source module below takes `lake = module.platform`: that is how a source learns where
-# bronze lives (bucket_url), which Glue job runs its silver, and so on.
+# bronze lives (bucket_url), which Glue job runs its silver, and so on. The `lake` object also
+# carries the Glue job defaults (glue_job_defaults: Glue 6.0, G.1X x 2) and the arguments every
+# silver-reading job shares (common_arguments), so a source's own custom silver job is built
+# exactly like the shared one.
 
 module "platform" {
   source = "../../modules/lake_platform"

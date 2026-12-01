@@ -44,8 +44,22 @@ variables {
     silver_job_name             = "acme-silver"
     glue_role_arn               = "arn:aws:iam::123456789012:role/acme-silver-glue"
     silver_glue_zip             = "s3://lake/artifacts/glue/silver_glue.zip"
-    spark_conf                  = "spark.sql.extensions=x"
     glue_security_configuration = null
+    common_arguments = {
+      "--extra-py-files"                   = "s3://lake/artifacts/glue/silver_glue.zip"
+      "--datalake-formats"                 = "iceberg"
+      "--conf"                             = "spark.sql.extensions=x"
+      "--warehouse"                        = "s3://lake/silver"
+      "--enable-continuous-cloudwatch-log" = "true"
+      "--job-language"                     = "python"
+    }
+    glue_job_defaults = {
+      glue_version      = "6.0"
+      worker_type       = "G.1X"
+      number_of_workers = 2
+      command           = "glueetl"
+      python_version    = "3"
+    }
   }
 
   silver = {
@@ -400,28 +414,65 @@ run "custom_job" {
 
   assert {
     condition = (
-      output.custom_job.glue_version == "6.0"
+      output.custom_job.name == "silver-vendor"
       && output.custom_job.role_arn == var.lake.glue_role_arn
+      && output.custom_job.glue_version == "6.0"
+      && output.custom_job.worker_type == "G.1X"
+      && output.custom_job.number_of_workers == 2
+      && output.custom_job.timeout == 60
+      && output.custom_job.max_retries == 0
+      && output.custom_job.max_concurrent_runs == 2
+      && output.custom_job.security_configuration == null
+      && output.custom_job.command_name == "glueetl"
+      && output.custom_job.python_version == "3"
       && output.custom_job.script_location == "s3://lake/artifacts/glue/pipelines/vendor/custom_silver.py"
     )
-    error_message = "The custom job is a Glue 6.0 job under the lake's Glue role, its script uploaded under the lake's artifacts/."
+    error_message = "The custom job is a Glue 6.0 G.1X x 2 job under the lake's Glue role, two runs per custom table, its script uploaded under the lake's artifacts/."
   }
 
   assert {
-    condition = alltrue([
-      output.custom_job.default_arguments["--extra-py-files"] == "s3://lake/artifacts/glue/silver_glue.zip",
-      output.custom_job.default_arguments["--datalake-formats"] == "iceberg",
-      output.custom_job.default_arguments["--conf"] == "spark.sql.extensions=x",
-      output.custom_job.default_arguments["--warehouse"] == "s3://lake/silver",
-      output.custom_job.default_arguments["--bronze_root"] == "s3://lake/bronze",
-      output.custom_job.default_arguments["--extra"] == "1",
-    ])
-    error_message = "The custom job gets the shared job's arguments and silver_glue.zip, plus its own."
+    condition = output.custom_job.default_arguments == tomap({
+      "--extra-py-files"                   = "s3://lake/artifacts/glue/silver_glue.zip"
+      "--datalake-formats"                 = "iceberg"
+      "--conf"                             = "spark.sql.extensions=x"
+      "--warehouse"                        = "s3://lake/silver"
+      "--enable-continuous-cloudwatch-log" = "true"
+      "--job-language"                     = "python"
+      "--bronze_root"                      = "s3://lake/bronze"
+      "--extra"                            = "1"
+    })
+    error_message = "The custom job gets the shared job's arguments and silver_glue.zip, --bronze_root, plus its own."
   }
 
   assert {
     condition     = contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:glue:eu-west-1:123456789012:job/silver-vendor")
     error_message = "The Airflow policy covers the custom job."
+  }
+}
+
+run "custom_job_takes_lake_arguments" {
+  command = plan
+
+  variables {
+    silver = {
+      countries_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), custom = true }
+    }
+    custom_job = { script = "tests/fixtures/custom_silver.py", arguments = { "--job-language" = "scala-not-really" } }
+    lake = merge(var.lake, {
+      common_arguments            = merge(var.lake.common_arguments, { "--new-shared" = "on" })
+      glue_job_defaults           = merge(var.lake.glue_job_defaults, { glue_version = "7.0" })
+      glue_security_configuration = "acme-lake"
+    })
+  }
+
+  assert {
+    condition = (
+      output.custom_job.default_arguments["--new-shared"] == "on"
+      && output.custom_job.default_arguments["--job-language"] == "scala-not-really"
+      && output.custom_job.glue_version == "7.0"
+      && output.custom_job.security_configuration == "acme-lake"
+    )
+    error_message = "A new shared argument, a Glue version bump or a security configuration in the lake reaches the custom job; custom_job.arguments override shared ones."
   }
 }
 

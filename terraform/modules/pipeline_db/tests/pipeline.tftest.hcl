@@ -68,8 +68,22 @@ variables {
     silver_job_name             = "acme-silver"
     glue_role_arn               = "arn:aws:iam::123456789012:role/acme-silver-glue"
     silver_glue_zip             = "s3://lake/artifacts/glue/silver_glue.zip"
-    spark_conf                  = "spark.sql.extensions=x"
     glue_security_configuration = null
+    common_arguments = {
+      "--extra-py-files"                   = "s3://lake/artifacts/glue/silver_glue.zip"
+      "--datalake-formats"                 = "iceberg"
+      "--conf"                             = "spark.sql.extensions=x"
+      "--warehouse"                        = "s3://lake/silver"
+      "--enable-continuous-cloudwatch-log" = "true"
+      "--job-language"                     = "python"
+    }
+    glue_job_defaults = {
+      glue_version      = "6.0"
+      worker_type       = "G.1X"
+      number_of_workers = 2
+      command           = "glueetl"
+      python_version    = "3"
+    }
   }
 
   silver = {

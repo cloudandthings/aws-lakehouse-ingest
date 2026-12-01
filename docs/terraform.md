@@ -30,12 +30,14 @@ Nothing is configured by hand in AWS or Airflow, apart from the handful of one-o
 an environment root (e.g. terraform/examples/walkthrough/)
 │
 ├── lake_platform          once per environment: what every source shares
+│     └── _internal/glue_job                     building block: one Glue job from the lake's defaults
 │
 ├── pipeline_api   ┐       once per source: everything for that source
 ├── pipeline_db    ┘
 │     ├── bronze_source_api / bronze_source_db   the Lambda side (function, IAM, loops, alarms)
 │     │     └── bronze_function                  internal: shared by the two above
-│     ├── pipeline_dags                          internal: silver configs, DAG YAML, Airflow policy
+│     ├── pipeline_dags                          internal: silver configs, custom Glue job, DAG YAML, Airflow policy
+│     │     └── _internal/glue_job               the custom silver job, built like the shared one
 │     └── pipeline_config_dir                    internal: reads config_dir
 ```
 
@@ -57,6 +59,15 @@ accounts that already have a bucket. **IAM roles are off by default**: every `cr
 is `false`, so each role is brought in (`existing_*_role_arn`, owned by the IAM repo along
 with its policies) unless you set `create_*_role = true`, as the walkthrough does to apply on
 its own. [deployment.md](deployment.md#who-owns-which-policy) lists the grants per role.
+
+A source takes the platform as `lake = module.platform`. Besides the bucket roots and role
+ARNs, that `lake` object carries what every Glue job shares: `glue_job_defaults` (Glue 6.0,
+G.1X × 2 workers, a Python 3 `glueetl` job) and `common_arguments` (`silver_glue.zip`,
+Iceberg, `--conf`, `--warehouse`, logging). The building block `_internal/glue_job` makes
+one job from them plus its caller's arguments, which override shared ones by key: the
+shared silver job adds `--bronze_root`, the maintenance job `--database`, and a pipeline's
+custom silver job `--bronze_root` and its `custom_job.arguments`. A Glue version bump or a
+new shared argument is made once, in `lake_platform`, and reaches all three.
 
 ### `pipeline_api` / `pipeline_db`: once per source
 
