@@ -11,7 +11,11 @@
 # Nothing in a source is shared with another source except the platform.
 
 module "shopfront" {
-  source = "../../modules/pipeline_api"
+  source = "../../modules/pipeline"
+
+  # api: a REST API source (the bronze_api function). The kind decides the config's shape
+  # (`resources`) and which of the `api` / `db` objects applies.
+  kind = "api"
 
   # Roles are off by default. Created here so the example applies on its own; production
   # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
@@ -25,11 +29,16 @@ module "shopfront" {
   # The folder with bronze.yaml, schedules.yaml and tables/<table>/{bronze,silver}.yaml.
   config_dir = "${path.module}/sources/shopfront"
 
-  lake      = module.platform
-  image_uri = "${module.platform.api_repository_url}:${var.api_image_tag}"
+  lake = module.platform
 
-  # Function settings have defaults (terraform/README.md); set what you need.
-  memory_mb     = 1536
+  # The function's settings have defaults (terraform/README.md); image_uri is the only one you
+  # must give. memory_mb defaults per kind (api 1536, db 1024).
+  function = {
+    image_uri = "${module.platform.api_repository_url}:${var.api_image_tag}"
+    memory_mb = 1536
+  }
+  # api-only settings, all defaulted; give the object only to change one:
+  #   api = { architecture = "x86_64" }   # default arm64: must match the image's platform
   alarm_actions = [aws_sns_topic.alarms.arn]
 
   dag_bucket = var.dag_bucket

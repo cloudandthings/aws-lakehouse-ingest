@@ -1,4 +1,4 @@
-# The sample API source as one pipeline (docs/orchestration/design.md O8): config/examples/api/vendor.json,
+# The sample API source as one pipeline (kind = "api", docs/orchestration/design.md O8): config/examples/api/vendor.json,
 # a mixed source with
 #
 #   orders_raw     incremental, sorted_ascending: every 15 min through the drain loop
@@ -34,7 +34,8 @@ resource "aws_sns_topic_subscription" "alarm_email" {
 }
 
 module "vendor" {
-  source = "../../modules/pipeline_api"
+  source = "../../modules/pipeline"
+  kind   = "api"
 
   # Roles are off by default. Created here so the example applies on its own; production
   # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
@@ -45,8 +46,8 @@ module "vendor" {
   config    = jsondecode(file("${path.module}/../../../config/examples/api/vendor.json"))
   lake      = module.platform
 
-  image_uri     = "${module.platform.api_repository_url}:${var.image_tag}"
-  architecture  = var.architecture
+  function      = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
+  api           = { architecture = var.architecture }
   alarm_actions = [aws_sns_topic.alarms.arn]
 
   silver = {
