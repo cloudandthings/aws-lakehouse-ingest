@@ -43,3 +43,9 @@ def test_terraform_variables_named_in_docs_exist():
     assert mentioned, "found no variables to check"
     missing = sorted(mentioned - declared)
     assert not missing, f"documented but not declared in any module: {missing}"
+
+
+def test_iam_roles_are_gated_by_a_create_input():
+    for f in (TF / "modules").rglob("*.tf"):
+        for m in re.finditer(r'resource "aws_iam_role" "\w+" \{\s*(count|for_each)\s*=\s*([^\n]+)', f.read_text()):
+            assert "create" in m.group(2) or "glue_roles" in m.group(2), f"{f}: ungated IAM role"
