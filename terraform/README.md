@@ -17,6 +17,7 @@ modules/
   bronze_function/     internal: what the two source modules share
   pipeline_dags/       internal: what the two pipeline modules share (silver configs, custom job, DAG YAML, policy)
   pipeline_config_dir/ internal: reads a pipeline's config_dir (below)
+  _internal/glue_job/  building block: one Glue job from the lake's glue_job_defaults and common_arguments
 examples/
   walkthrough/         start here: two sources (api shopfront, Postgres inventory) as config_dir folders,
                        commented step by step (docs/terraform.md explains the concepts)
@@ -32,7 +33,8 @@ they are built from and still work alone (bronze only, `orchestrator = "aws"`).
 
 `lake_platform` is instantiated once per environment and its outputs feed the sources
 (`bronze_root` is every source's `bucket_url`; `warehouse`, `database_name`, the job names
-and role ARNs are for silver). Each component is **created or brought in**: a
+and role ARNs are for silver; `glue_job_defaults` and `common_arguments` are what every Glue
+job built from the lake shares, through the `_internal/glue_job` building block). Each component is **created or brought in**: a
 `create_<x>` flag or an `existing_<x>_name`/`_arn`, exactly one of the two (both or neither
 fails `plan`), with the same outputs either way:
 
@@ -102,7 +104,7 @@ module "vendor" {
 | `config` | The bronze config (`config` or `config_dir`, or both). `bucket_url` is always `lake.bronze_root` (a value in the document is replaced) |
 | `lake` | `module.platform` (the `lake_platform` outputs) |
 | `silver` | `{ <table> = { config, custom } }`. `source_id`, `table` and `kind` are filled in (if given they must match). Each rendered config must stay under 100000 bytes of base64 (Glue's argument limit is 260 KB). Tables on the shared job need the platform's `create_silver_job = true` |
-| `custom_job` | `{ script, name, role_arn, arguments, max_retries }`: the pipeline's own Glue job (default name `silver-<source-id>`, Glue 6.0, the lake's Glue role) for tables with `custom = true`. The script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`; the job gets the shared job's arguments and `silver_glue.zip` (`--extra-py-files`). Relative `script` paths resolve against the directory Terraform runs in |
+| `custom_job` | `{ script, name, role_arn, arguments, max_retries }`: the pipeline's own Glue job (default name `silver-<source-id>`, the lake's `glue_job_defaults` and Glue role) for tables with `custom = true`. The script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`; the job gets the lake's `common_arguments` (`silver_glue.zip` as `--extra-py-files`), `--bronze_root`, then `arguments` (which override shared ones). Relative `script` paths resolve against the directory Terraform runs in |
 | `schedules` | `{ <group> = { mode, tables, schedule, timezone, loop, expression } }`, db also `page_size`. `mode` is `incremental` (only tables with a cursor / `incremental`) or `full`. `schedule` is the Airflow cron or preset (orchestrator `airflow`), `expression` the EventBridge one (orchestrator `aws`); `timezone` defaults to `UTC`. `loop = true` (incremental only): ingest through the drain loop. db `page_size` (mode `full`, one table, no loop, orchestrator `airflow`): a paged snapshot. A group may not be named `manual` |
 | `backfill_state_machine`, `snapshot_max_concurrency`, `backfill_max_concurrency` | db: the windowed-backfill state machine (below), and the pages / windows in flight at once (4 each), which bound the load on the database |
 | `orchestrator` | `airflow` (default): DAGs, no EventBridge schedules. `aws`: each group becomes an EventBridge schedule (ingestion only); no DAG is rendered |
