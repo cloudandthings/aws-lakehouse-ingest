@@ -258,6 +258,18 @@ run "parallel_function" {
   }
 
   assert {
+    condition = (
+      aws_sfn_state_machine.snapshot[0].name == "bronze-db-core-banking-parallel-snapshot"
+      && aws_sfn_state_machine.backfill[0].name == "bronze-db-core-banking-parallel-backfill"
+      && aws_cloudwatch_metric_alarm.snapshot_failed[0].alarm_name == "bronze-db-core-banking-parallel-snapshot-failed"
+      && aws_cloudwatch_metric_alarm.backfill_failed[0].alarm_name == "bronze-db-core-banking-parallel-backfill-failed"
+      && startswith(aws_cloudwatch_metric_alarm.backfill_failed[0].alarm_description, "A windowed backfill of core_banking_parallel failed.")
+      && startswith(aws_cloudwatch_metric_alarm.snapshot_failed[0].alarm_description, "A paged snapshot of core_banking_parallel failed.")
+    )
+    error_message = "The snapshot and backfill state machines and alarms are named after the parallel function and its pipeline."
+  }
+
+  assert {
     condition     = module.parallel[0].role_arn == module.function.role_arn && module.parallel[0].role_name == "bronze-db-core-banking-function"
     error_message = "The main and parallel functions share the one function role."
   }
