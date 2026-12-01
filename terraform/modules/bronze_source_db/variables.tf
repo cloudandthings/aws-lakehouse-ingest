@@ -61,7 +61,7 @@ variable "safety_margin_s" {
 }
 
 variable "reserved_concurrency" {
-  description = "Keep 1 for incremental functions. Null only for a paged-snapshot or parallel-backfill function whose config has its own pipeline_name (docs/deployment.md \"Orchestration\")."
+  description = "The main function's reserved concurrency. Keep 1 for incremental loads (two concurrent runs of one pipeline both read state and the last writer wins). The parallel function is always unreserved."
   type        = number
   default     = 1
   nullable    = true
@@ -140,12 +140,6 @@ variable "kms_key_arns" {
   default     = []
 }
 
-variable "drain_loop" {
-  description = "Create the drain-loop state machine when a table has a cursor. False for a function that never drains (the parallel function of paged snapshots and windowed backfills)."
-  type        = bool
-  default     = true
-}
-
 variable "max_loop_iterations" {
   description = "Split-loading loop cap."
   type        = number
@@ -153,14 +147,9 @@ variable "max_loop_iterations" {
 }
 
 variable "snapshot_state_machine" {
-  description = "Create the paged-snapshot state machine (plan -> Map over pages -> finalize; config/examples/stepfunctions/db_snapshot.asl.json). Only for a function whose config has its own pipeline_name and reserved_concurrency = null."
+  description = "Create the paged-snapshot state machine (plan -> Map over pages -> finalize; config/examples/stepfunctions/db_snapshot.asl.json) on the parallel function: <function_name>-parallel, unreserved, with its own pipeline_name <pipeline_name>_parallel."
   type        = bool
   default     = false
-
-  validation {
-    condition     = !var.snapshot_state_machine || var.reserved_concurrency == null || coalesce(var.reserved_concurrency, 0) >= var.snapshot_max_concurrency
-    error_message = "Snapshot pages run in parallel: set reserved_concurrency to null (or at least snapshot_max_concurrency), with a pipeline_name used by no incremental."
-  }
 }
 
 variable "snapshot_max_concurrency" {
@@ -170,14 +159,9 @@ variable "snapshot_max_concurrency" {
 }
 
 variable "backfill_state_machine" {
-  description = "Create the windowed-backfill state machine (plan -> Map over windows; config/examples/stepfunctions/db_backfill.asl.json). Only for a function whose config has its own pipeline_name and reserved_concurrency = null."
+  description = "Create the windowed-backfill state machine (plan -> Map over windows; config/examples/stepfunctions/db_backfill.asl.json) on the parallel function (see snapshot_state_machine)."
   type        = bool
   default     = false
-
-  validation {
-    condition     = !var.backfill_state_machine || var.reserved_concurrency == null || coalesce(var.reserved_concurrency, 0) >= var.backfill_max_concurrency
-    error_message = "Backfill windows run in parallel: set reserved_concurrency to null (or at least backfill_max_concurrency), with a pipeline_name used by no incremental."
-  }
 }
 
 variable "backfill_max_concurrency" {
@@ -189,7 +173,7 @@ variable "backfill_max_concurrency" {
 # --- Roles: created, or brought in ----------------------------------------------------
 
 variable "create_function_role" {
-  description = "Create the function role <function_name>-function with exactly the grants derived from the config. Default false (roles are owned by the IAM repo): pass existing_function_role_arn instead."
+  description = "Create the function role <function_name>-function, shared by the main and parallel functions, with exactly the grants derived from the config. Default false (roles are owned by the IAM repo): pass existing_function_role_arn instead."
   type        = bool
   default     = false
 }
@@ -201,9 +185,14 @@ variable "existing_function_role_arn" {
 }
 
 variable "create_state_machine_role" {
-  description = "Create the role <function_name>-states for this source's state machines when one exists. Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
+  description = "Create the role <function_name>-states, shared by this source's state machines (drain loop, paged snapshot, windowed backfill), when one exists. Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
   type        = bool
   default     = false
+
+  validation {
+    condition     = var.create_state_machine_role != (var.existing_state_machine_role_arn != null)
+    error_message = "Set exactly one of create_state_machine_role = true or existing_state_machine_role_arn."
+  }
 }
 
 variable "existing_state_machine_role_arn" {

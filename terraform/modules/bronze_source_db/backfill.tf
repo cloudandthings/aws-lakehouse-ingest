@@ -4,15 +4,15 @@
 #
 # Start an execution with {"source_id": "<source_id>", "table": "<table>", "windows": N} and
 # optionally "partition_date": "YYYY-MM-DD" (the run date; default: the UTC date the execution started).
-# It runs under the source's state machine role (bronze_function: created, or brought in).
+# It runs on the parallel function, under the source's states role (created, or brought in).
 
 resource "aws_sfn_state_machine" "backfill" {
   count = var.backfill_state_machine ? 1 : 0
 
   name     = "${local.function_name}-backfill"
-  role_arn = module.function.state_machine_role_arn
+  role_arn = local.state_machine_role_arn
   definition = templatefile("${path.module}/templates/db_backfill.asl.json.tftpl", {
-    function_arn    = module.function.function_arn
+    function_arn    = module.parallel[0].function_arn
     max_concurrency = var.backfill_max_concurrency
   })
   tags = var.tags
