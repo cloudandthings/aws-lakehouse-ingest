@@ -31,19 +31,19 @@ override_resource {
 }
 
 override_resource {
-  target          = module.source.module.function.aws_sfn_state_machine.loop[0]
+  target          = module.source.module.drain_loop[0].aws_sfn_state_machine.this
   override_during = plan
   values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-loop" }
 }
 
 override_resource {
-  target          = module.parallel[0].module.function.aws_lambda_function.this
+  target          = module.source.module.parallel[0].aws_lambda_function.this
   override_during = plan
   values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel" }
 }
 
 override_resource {
-  target          = module.parallel[0].aws_sfn_state_machine.snapshot[0]
+  target          = module.source.aws_sfn_state_machine.snapshot[0]
   override_during = plan
   values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot" }
 }
@@ -221,7 +221,7 @@ run "manual_dag_starts_the_windowed_backfill" {
   }
 
   override_resource {
-    target          = module.parallel[0].aws_sfn_state_machine.backfill[0]
+    target          = module.source.aws_sfn_state_machine.backfill[0]
     override_during = plan
     values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill" }
   }
@@ -304,11 +304,6 @@ run "drain_loop_without_a_looping_group" {
       && yamldecode(output.dag_yaml).core_banking__incremental.tasks[1].function_name == output.function_arn
     )
     error_message = "Without loop the incremental group invokes the Lambda once, not the drain loop."
-  }
-
-  assert {
-    condition     = module.parallel[0].loop_state_machine_arn == null
-    error_message = "The parallel function never drains: no drain loop of its own."
   }
 }
 

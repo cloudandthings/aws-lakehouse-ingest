@@ -21,6 +21,9 @@ mock_provider "aws" {
   mock_resource "aws_sfn_state_machine" {
     defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:sm" }
   }
+  mock_resource "aws_security_group" {
+    defaults = { id = "sg-0123456789abcdef0" }
+  }
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-snapshot" }
   }
@@ -51,7 +54,7 @@ run "incremental" {
   }
 
   assert {
-    condition     = aws_vpc_security_group_egress_rule.db_cidr["10.0.0.10/32"].from_port == 1433
+    condition     = aws_vpc_security_group_egress_rule.db_cidr["main 10.0.0.10/32"].from_port == 1433
     error_message = "DB egress uses connection.port."
   }
 
@@ -64,13 +67,17 @@ run "incremental" {
     condition     = output.snapshot_state_machine_arn == null
     error_message = "No snapshot state machine unless asked."
   }
+
+  assert {
+    condition     = output.parallel_function_name == null && output.parallel_config_json == null && output.parallel_security_group_id == null
+    error_message = "No paged snapshot, no windowed backfill: no parallel function."
+  }
 }
 
 run "snapshot" {
   command = plan
 
   variables {
-    reserved_concurrency   = null
     snapshot_state_machine = true
   }
 
@@ -85,21 +92,10 @@ run "snapshot" {
   }
 }
 
-run "snapshot_needs_concurrency" {
-  command = plan
-
-  variables {
-    snapshot_state_machine = true
-  }
-
-  expect_failures = [var.snapshot_state_machine]
-}
-
 run "backfill" {
   command = plan
 
   variables {
-    reserved_concurrency   = null
     backfill_state_machine = true
   }
 
@@ -117,16 +113,6 @@ run "backfill" {
     condition     = aws_sfn_state_machine.backfill[0].role_arn == "arn:aws:iam::123456789012:role/created"
     error_message = "A backfill state machine gets a created state machine role."
   }
-}
-
-run "backfill_needs_concurrency" {
-  command = plan
-
-  variables {
-    backfill_state_machine = true
-  }
-
-  expect_failures = [var.backfill_state_machine]
 }
 
 run "no_backfill_unless_asked" {
@@ -167,21 +153,8 @@ run "snapshot_only_source_gets_no_drain_loop" {
   }
 
   assert {
-    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null
+    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null && length(aws_iam_role.states) == 0
     error_message = "A source with only snapshot tables gets neither the drain loop nor its role."
-  }
-}
-
-run "drain_loop_off" {
-  command = plan
-
-  variables {
-    drain_loop = false
-  }
-
-  assert {
-    condition     = output.loop_state_machine_arn == null
-    error_message = "drain_loop = false (the parallel function) creates no drain loop even with cursor tables."
   }
 }
 
@@ -193,7 +166,6 @@ run "existing_roles" {
     existing_function_role_arn      = "arn:aws:iam::123456789012:role/bronze-db-fn"
     create_state_machine_role       = false
     existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-db-states"
-    reserved_concurrency            = null
     snapshot_state_machine          = true
   }
 
@@ -206,18 +178,159 @@ run "existing_roles" {
     condition     = aws_sfn_state_machine.snapshot[0].role_arn == var.existing_state_machine_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
     error_message = "The snapshot state machine runs under the state machine role brought in."
   }
+
+  assert {
+    condition     = module.parallel[0].role_arn == var.existing_function_role_arn && module.drain_loop[0].role_arn == var.existing_state_machine_role_arn
+    error_message = "The parallel function and the drain loop run under the roles brought in."
+  }
+
+  assert {
+    condition     = length(aws_iam_role.states) + length(aws_iam_role_policy.states) == 0
+    error_message = "No states role is created and nothing is attached to the one brought in."
+  }
 }
 
 run "snapshot_creates_a_state_machine_role" {
   command = plan
 
   variables {
-    reserved_concurrency   = null
+    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    })
     snapshot_state_machine = true
   }
 
   assert {
     condition     = aws_sfn_state_machine.snapshot[0].role_arn == "arn:aws:iam::123456789012:role/created"
     error_message = "A snapshot state machine without a loop still gets a created role."
+  }
+}
+
+# --- The parallel function and the source's roles -----------------------------------------
+
+run "parallel_function" {
+  command = plan
+
+  variables {
+    snapshot_state_machine = true
+    backfill_state_machine = true
+  }
+
+  override_resource {
+    target          = module.function.aws_lambda_function.this
+    override_during = plan
+    values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking" }
+  }
+
+  override_resource {
+    target          = module.parallel[0].aws_lambda_function.this
+    override_during = plan
+    values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel" }
+  }
+
+  override_resource {
+    target          = module.function.aws_iam_role.function[0]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:role/bronze-db-core-banking-function", name = "bronze-db-core-banking-function" }
+  }
+
+  override_resource {
+    target          = aws_iam_role.states[0]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::123456789012:role/bronze-db-core-banking-states" }
+  }
+
+  assert {
+    condition = (
+      output.parallel_function_name == "bronze-db-core-banking-parallel"
+      && jsondecode(output.parallel_config_json).pipeline_name == "core_banking_parallel"
+      && jsondecode(output.parallel_config_json).dataset_name == "core_banking"
+    )
+    error_message = "Paged snapshots and windowed backfills run on <function_name>-parallel under their own pipeline_name, same dataset."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_sfn_state_machine.snapshot[0].definition).States.Plan.Parameters.FunctionName == "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel"
+      && jsondecode(aws_sfn_state_machine.backfill[0].definition).States.Plan.Parameters.FunctionName == "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel"
+    )
+    error_message = "The snapshot and backfill state machines invoke the parallel function."
+  }
+
+  assert {
+    condition = (
+      aws_sfn_state_machine.snapshot[0].name == "bronze-db-core-banking-parallel-snapshot"
+      && aws_sfn_state_machine.backfill[0].name == "bronze-db-core-banking-parallel-backfill"
+      && aws_cloudwatch_metric_alarm.snapshot_failed[0].alarm_name == "bronze-db-core-banking-parallel-snapshot-failed"
+      && aws_cloudwatch_metric_alarm.backfill_failed[0].alarm_name == "bronze-db-core-banking-parallel-backfill-failed"
+      && startswith(aws_cloudwatch_metric_alarm.backfill_failed[0].alarm_description, "A windowed backfill of core_banking_parallel failed.")
+      && startswith(aws_cloudwatch_metric_alarm.snapshot_failed[0].alarm_description, "A paged snapshot of core_banking_parallel failed.")
+    )
+    error_message = "The snapshot and backfill state machines and alarms are named after the parallel function and its pipeline."
+  }
+
+  assert {
+    condition     = module.parallel[0].role_arn == module.function.role_arn && module.parallel[0].role_name == "bronze-db-core-banking-function"
+    error_message = "The main and parallel functions share the one function role."
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_role.states) == 1
+      && aws_iam_role.states[0].name == "bronze-db-core-banking-states"
+      && aws_sfn_state_machine.snapshot[0].role_arn == aws_iam_role.states[0].arn
+      && aws_sfn_state_machine.backfill[0].role_arn == aws_iam_role.states[0].arn
+      && module.drain_loop[0].role_arn == aws_iam_role.states[0].arn
+    )
+    error_message = "One states role, shared by the drain loop, the snapshot and the backfill state machines."
+  }
+
+  assert {
+    condition = one(data.aws_iam_policy_document.invoke_function.statement).resources == toset([
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking",
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking:*",
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel",
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel:*",
+    ])
+    error_message = "The states role may invoke both functions, and only them."
+  }
+
+  assert {
+    condition     = aws_security_group.function["parallel"].name_prefix == "bronze-db-core-banking-parallel-" && output.parallel_security_group_id != null
+    error_message = "The parallel function has its own security group."
+  }
+
+  assert {
+    condition = (
+      length(aws_cloudwatch_metric_alarm.emf) == 12
+      && aws_cloudwatch_metric_alarm.emf["parallel.transactions.PreflightFailed"].dimensions == tomap({ pipeline = "core_banking_parallel", table = "transactions" })
+      && aws_cloudwatch_metric_alarm.emf["parallel.transactions.PreflightFailed"].alarm_name == "bronze-db-core-banking-parallel-transactions-preflightfailed"
+    )
+    error_message = "Each function alarms on its own pipeline's EMF metrics."
+  }
+}
+
+run "states_role_without_a_drain_loop" {
+  command = plan
+
+  variables {
+    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    })
+    backfill_state_machine = true
+  }
+
+  override_resource {
+    target          = module.parallel[0].aws_lambda_function.this
+    override_during = plan
+    values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel" }
+  }
+
+  assert {
+    condition = one(data.aws_iam_policy_document.invoke_function.statement).resources == toset([
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel",
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel:*",
+    ])
+    error_message = "Without a drain loop the states role invokes only the parallel function."
   }
 }

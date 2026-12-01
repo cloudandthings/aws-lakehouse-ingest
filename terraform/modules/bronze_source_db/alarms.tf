@@ -8,20 +8,21 @@ locals {
     BackendChanged   = "The resolved backend differs from the last successful run. Fix: land under a new name, or set backend back."
   }
 
+  # Per function: the parallel function emits under its own pipeline_name.
   table_alarms = {
-    for pair in setproduct(local.tables, keys(local.emf_alarms)) :
-    "${pair[0]}.${pair[1]}" => { table = pair[0], metric = pair[1] }
+    for t in setproduct(keys(local.functions), local.tables, keys(local.emf_alarms)) :
+    "${t[0]}.${t[1]}.${t[2]}" => { function = local.functions[t[0]], table = t[1], metric = t[2] }
   }
 }
 
 resource "aws_cloudwatch_metric_alarm" "emf" {
   for_each = local.table_alarms
 
-  alarm_name          = "${local.function_name}-${replace(each.value.table, "_", "-")}-${lower(each.value.metric)}"
-  alarm_description   = "${local.pipeline_name}.${each.value.table}: ${local.emf_alarms[each.value.metric]}"
+  alarm_name          = "${each.value.function.name}-${replace(each.value.table, "_", "-")}-${lower(each.value.metric)}"
+  alarm_description   = "${each.value.function.pipeline_name}.${each.value.table}: ${local.emf_alarms[each.value.metric]}"
   namespace           = "bronze_db"
   metric_name         = each.value.metric
-  dimensions          = { pipeline = local.pipeline_name, table = each.value.table }
+  dimensions          = { pipeline = each.value.function.pipeline_name, table = each.value.table }
   statistic           = "Sum"
   period              = 300
   evaluation_periods  = 1

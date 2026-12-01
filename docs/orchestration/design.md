@@ -112,8 +112,8 @@ A state machine wraps **ingestion only**, and only for the three shapes that nee
 than one invocation, so they can run without Airflow:
 
 1. **Drain loop** (split loading): invoke until `is_empty`, capped by `max_loop_iterations`.
-   Built in `bronze_function/loop.tf`, for every source with at least one incremental
-   table (O7).
+   Built in the `_internal/drain_loop` building block, for every source with at least one
+   incremental table (O7).
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
    (`config/examples/stepfunctions/db_snapshot.asl.json`).
 3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now

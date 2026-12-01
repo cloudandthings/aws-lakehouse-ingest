@@ -14,23 +14,18 @@ output "role_name" {
 }
 
 output "role_arn" {
-  description = "Function execution role ARN, created or brought in."
+  description = "Function execution role ARN, created or brought in. A created role's ARN is known only once its policies are attached, so a second function passed it as existing_function_role_arn is created after them."
   value       = local.function_role_arn
-}
 
-output "state_machine_role_arn" {
-  description = "Role of the source's state machines, created or brought in (null when the module creates it and no state machine needs it)."
-  value       = local.state_machine_role_arn
+  depends_on = [
+    aws_iam_role_policy.function,
+    aws_iam_role_policy_attachment.vpc,
+  ]
 }
 
 output "log_group_name" {
   description = "Function log group."
   value       = aws_cloudwatch_log_group.this.name
-}
-
-output "loop_state_machine_arn" {
-  description = "Split-loading state machine ARN (null without drain_loop)."
-  value       = try(aws_sfn_state_machine.loop[0].arn, null)
 }
 
 output "config_json" {

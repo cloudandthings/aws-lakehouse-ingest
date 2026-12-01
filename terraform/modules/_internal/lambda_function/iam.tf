@@ -1,5 +1,5 @@
-# Function role, when the module creates it (an existing role gets nothing attached). The S3 grants are scoped to the prefixes the wrapper derives from the
-# config; confirm the minimal action set on the first real-S3 run (docs/open-items.md item 1:
+# Function role, when the module creates it (an existing role gets nothing attached). The S3
+# grants are scoped to the prefixes the caller derives from the config; confirm the minimal action set on the first real-S3 run (docs/open-items.md item 1:
 # s3fs and dlt's filesystem destination have only run against file:// so far).
 
 locals {
@@ -13,6 +13,13 @@ locals {
   secret_arns = [
     for id in var.secret_ids :
     startswith(id, "arn:") ? id : "arn:${local.partition}:secretsmanager:${local.region}:${local.account_id}:secret:${id}-??????"
+  ]
+
+  # Other functions running under the created role (bronze_db's parallel function) write their
+  # own log groups.
+  shared_log_group_arns = [
+    for name in var.shared_role_function_names :
+    "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/${name}:*"
   ]
 }
 
@@ -38,7 +45,7 @@ data "aws_iam_policy_document" "function" {
   statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = ["${aws_cloudwatch_log_group.this.arn}:*"]
+    resources = concat(["${aws_cloudwatch_log_group.this.arn}:*"], local.shared_log_group_arns)
   }
 
   dynamic "statement" {

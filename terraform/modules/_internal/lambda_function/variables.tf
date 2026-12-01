@@ -1,8 +1,9 @@
-# Internal module: what bronze_source_api and bronze_source_db share. Use those wrappers;
-# they derive the S3 grants from the source config and set the package-specific defaults.
+# Building block: one container-image Lambda function with its log group, error alarm and
+# event invoke config, and its role when create_function_role is true. The callers (the bronze
+# components) derive the S3 grants and secrets from the source config and set the defaults.
 
 variable "function_name" {
-  description = "Lambda function name; also names the role, log group and state machine."
+  description = "Lambda function name; also names the created role, the log group and the error alarm."
   type        = string
 }
 
@@ -124,38 +125,10 @@ variable "kms_key_arns" {
   type        = list(string)
 }
 
-variable "drain_loop" {
-  description = "Create the split-loading (drain-loop) state machine, which re-invokes an incremental run while is_empty is false. True for a source with at least one incremental table; Airflow starts it for groups with loop = true."
-  type        = bool
-  default     = false
-}
-
-variable "create_state_machine_role" {
-  description = "Create the role <function_name>-states for this source's state machines (drain loop, db snapshot), allowed to invoke the function. Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead."
-  type        = bool
-  default     = false
-
-  validation {
-    condition     = var.create_state_machine_role != (var.existing_state_machine_role_arn != null)
-    error_message = "Set exactly one of create_state_machine_role = true or existing_state_machine_role_arn."
-  }
-}
-
-variable "existing_state_machine_role_arn" {
-  description = "Existing Step Functions role for this source's state machines (with create_state_machine_role = false). Nothing is attached to it."
-  type        = string
-  default     = null
-}
-
-variable "state_machine_role_needed" {
-  description = "The caller creates a state machine of its own (db snapshot) that runs under the state machine role."
-  type        = bool
-  default     = false
-}
-
-variable "max_loop_iterations" {
-  description = "Split-loading loop cap. Reaching it fails the execution (MaxIterationsReached), which alarms."
-  type        = number
+variable "shared_role_function_names" {
+  description = "Other functions that run under the role this module creates (passed its role_arn as existing_function_role_arn): the role may also write their log groups. Ignored without create_function_role."
+  type        = list(string)
+  default     = []
 }
 
 variable "alarm_actions" {

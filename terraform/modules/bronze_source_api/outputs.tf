@@ -20,12 +20,12 @@ output "role_arn" {
 
 output "state_machine_role_arn" {
   description = "Role of the source's state machines, created or brought in (null when created and no state machine exists)."
-  value       = module.function.state_machine_role_arn
+  value       = local.state_machine_role_arn
 }
 
 output "loop_state_machine_arn" {
   description = "Drain-loop state machine ARN (null without an incremental resource)."
-  value       = module.function.loop_state_machine_arn
+  value       = one(module.drain_loop[*].state_machine_arn)
 }
 
 output "config_json" {

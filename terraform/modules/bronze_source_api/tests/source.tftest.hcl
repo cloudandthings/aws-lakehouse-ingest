@@ -18,6 +18,12 @@ mock_provider "aws" {
   mock_resource "aws_sfn_state_machine" {
     defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:sm" }
   }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/created" }
+  }
 }
 
 variables {
@@ -77,6 +83,24 @@ run "incremental_source_gets_the_drain_loop" {
     condition     = output.loop_state_machine_arn != null
     error_message = "A source with an incremental resource gets the drain loop, with no schedule asking for it."
   }
+
+  assert {
+    condition     = length(aws_iam_role.states) == 1 && aws_iam_role.states[0].name == "bronze-api-vendor-orders-states"
+    error_message = "The source owns one created states role, <function_name>-states."
+  }
+
+  assert {
+    condition     = module.drain_loop[0].role_arn == aws_iam_role.states[0].arn && output.state_machine_role_arn == aws_iam_role.states[0].arn
+    error_message = "The drain loop runs under the source's states role."
+  }
+
+  assert {
+    condition = one(data.aws_iam_policy_document.invoke_function.statement).resources == toset([
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders",
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders:*",
+    ])
+    error_message = "The states role may invoke the source's function, and only it."
+  }
 }
 
 run "snapshot_only_source_gets_no_drain_loop" {
@@ -88,7 +112,7 @@ run "snapshot_only_source_gets_no_drain_loop" {
   }
 
   assert {
-    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null
+    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null && length(aws_iam_role.states) == 0
     error_message = "A source with only snapshot resources gets neither the drain loop nor its role."
   }
 }
@@ -107,4 +131,19 @@ run "existing_roles" {
     condition     = output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
     error_message = "The function and its drain loop run under the roles brought in."
   }
+
+  assert {
+    condition     = module.drain_loop[0].role_arn == var.existing_state_machine_role_arn && length(aws_iam_role.states) + length(aws_iam_role_policy.states) == 0
+    error_message = "No states role is created and nothing is attached to the one brought in."
+  }
+}
+
+run "state_machine_role_create_xor_existing" {
+  command = plan
+
+  variables {
+    create_state_machine_role = false
+  }
+
+  expect_failures = [var.create_state_machine_role]
 }

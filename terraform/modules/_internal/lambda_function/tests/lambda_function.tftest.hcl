@@ -1,4 +1,5 @@
-# Offline: mocked AWS provider, plan only.
+# Offline: mocked AWS provider, plan only. One container-image function, its log group, error
+# alarm and invoke config, and (when asked) its role.
 
 mock_provider "aws" {
   override_during = plan
@@ -18,15 +19,17 @@ mock_provider "aws" {
   mock_resource "aws_lambda_function" {
     defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:fn" }
   }
-  mock_resource "aws_sfn_state_machine" {
-    defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:fn-loop" }
+  mock_resource "aws_cloudwatch_log_group" {
+    defaults = { arn = "arn:aws:logs:eu-west-1:123456789012:log-group:/aws/lambda/fn" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/fn-function", name = "fn-function" }
   }
 }
 
 variables {
   # Roles are off by default; these tests exercise the created-role path.
-  create_function_role      = true
-  create_state_machine_role = true
+  create_function_role = true
 
   function_name        = "fn"
   config               = { pipeline_name = "orders" }
@@ -42,8 +45,6 @@ variables {
   s3_data_urls         = ["s3://bronze/bronze/vendor", "s3://bronze/bronze/_quarantine/orders/"]
   secret_ids           = ["ingest/vendor", "arn:aws:secretsmanager:eu-west-1:123456789012:secret:other-AbCdEf"]
   kms_key_arns         = []
-  max_loop_iterations  = 10
-  drain_loop           = true
   alarm_actions        = []
   tags                 = {}
 }
@@ -72,8 +73,13 @@ run "function" {
   }
 
   assert {
-    condition     = toset([for a in aws_cloudwatch_metric_alarm.loop_failed : a.metric_name]) == toset(["ExecutionsFailed", "ExecutionsTimedOut"])
-    error_message = "The drain loop alarms on failure."
+    condition     = aws_cloudwatch_metric_alarm.errors.alarm_name == "fn-errors" && aws_cloudwatch_metric_alarm.errors.metric_name == "Errors"
+    error_message = "The function alarms on errors."
+  }
+
+  assert {
+    condition     = output.role_arn == "arn:aws:iam::123456789012:role/fn-function" && output.role_name == "fn-function" && aws_iam_role.function[0].name == "fn-function"
+    error_message = "The created role is <function_name>-function."
   }
 
   assert {
@@ -95,54 +101,18 @@ run "function" {
     ])
     error_message = "Secret names become ARNs with the random suffix wildcard; ARNs pass through."
   }
-
-  assert {
-    condition     = length(aws_sfn_state_machine.loop) == 1
-    error_message = "drain_loop creates the split-loading state machine."
-  }
-
-  assert {
-    condition     = jsondecode(aws_sfn_state_machine.loop[0].definition).States.Drained.Choices[0] == { Variable = "$.result.is_empty", BooleanEquals = true, Next = "Done" }
-    error_message = "The loop stops when a run lands nothing."
-  }
-
-  assert {
-    condition = jsondecode(aws_sfn_state_machine.loop[0].definition).States.RunDate == {
-      Type       = "Pass"
-      Parameters = { "partition_date.$" = "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)" }
-      ResultPath = "$.default"
-      Next       = "Init"
-    }
-    error_message = "The loop's run date defaults to the UTC date the execution started."
-  }
-
-  assert {
-    condition = (
-      jsondecode(aws_sfn_state_machine.loop[0].definition).StartAt == "RunDate"
-      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Init.Parameters["event.$"] == "States.JsonMerge($.default, $.event, false)"
-      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Again.Parameters["event.$"] == "$.event"
-      && jsondecode(aws_sfn_state_machine.loop[0].definition).States.Run.Parameters["Payload.$"] == "$.event"
-    )
-    error_message = "Every invocation gets the same partition_date: the event's own, else the default merged in once at the start."
-  }
 }
 
-run "no_vpc_no_loop" {
+run "unreserved" {
   command = plan
 
   variables {
     reserved_concurrency = null
-    drain_loop           = false
   }
 
   assert {
     condition     = aws_lambda_function.this.reserved_concurrent_executions == -1
     error_message = "Null reserved concurrency leaves the function unreserved."
-  }
-
-  assert {
-    condition     = length(aws_sfn_state_machine.loop) + length(aws_iam_role.states) + length(aws_cloudwatch_metric_alarm.loop_failed) == 0
-    error_message = "No drain loop: no state machine, no states role, no loop alarms."
   }
 }
 
@@ -173,43 +143,56 @@ run "existing_roles" {
   command = plan
 
   variables {
-    create_function_role            = false
-    existing_function_role_arn      = "arn:aws:iam::123456789012:role/platform/bronze-fn"
-    create_state_machine_role       = false
-    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-states"
-    vpc_config                      = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
+    create_function_role       = false
+    existing_function_role_arn = "arn:aws:iam::123456789012:role/platform/bronze-fn"
+    vpc_config                 = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
   }
 
   assert {
     condition = (
-      length(aws_iam_role.function) + length(aws_iam_role.states) == 0
-      && length(aws_iam_role_policy.function) + length(aws_iam_role_policy.states) + length(aws_iam_role_policy_attachment.vpc) == 0
+      length(aws_iam_role.function) == 0
+      && length(aws_iam_role_policy.function) + length(aws_iam_role_policy_attachment.vpc) == 0
     )
-    error_message = "Existing roles: no role is created and nothing is attached to the ones brought in."
+    error_message = "Existing role: no role is created and nothing is attached to the one brought in."
   }
 
   assert {
-    condition     = aws_lambda_function.this.role == var.existing_function_role_arn && aws_sfn_state_machine.loop[0].role_arn == var.existing_state_machine_role_arn
-    error_message = "The function and the drain loop run under the roles brought in."
+    condition     = aws_lambda_function.this.role == var.existing_function_role_arn
+    error_message = "The function runs under the role brought in."
   }
 
   assert {
-    condition     = output.role_name == "bronze-fn" && output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
+    condition     = output.role_name == "bronze-fn" && output.role_arn == var.existing_function_role_arn
     error_message = "Role outputs are the same shape either way."
   }
 }
 
-run "state_machine_role_for_the_caller" {
+run "vpc_function_with_created_role" {
   command = plan
 
   variables {
-    drain_loop                = false
-    state_machine_role_needed = true
+    vpc_config = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
   }
 
   assert {
-    condition     = length(aws_iam_role.states) == 1 && length(aws_sfn_state_machine.loop) == 0
-    error_message = "A caller's own state machine (db snapshot) gets the created role without a loop."
+    condition     = length(aws_iam_role_policy_attachment.vpc) == 1 && aws_lambda_function.this.vpc_config[0].subnet_ids == toset(["subnet-1"])
+    error_message = "A VPC function's created role gets the VPC access policy."
+  }
+}
+
+run "role_shared_with_other_functions" {
+  command = plan
+
+  variables {
+    shared_role_function_names = ["fn-parallel"]
+  }
+
+  assert {
+    condition = one([for s in data.aws_iam_policy_document.function.statement : s.resources if s.sid == "Logs"]) == toset([
+      "arn:aws:logs:eu-west-1:123456789012:log-group:/aws/lambda/fn:*",
+      "arn:aws:logs:eu-west-1:123456789012:log-group:/aws/lambda/fn-parallel:*",
+    ])
+    error_message = "The created role writes the function's log group and each sharing function's, no more."
   }
 }
 
@@ -221,14 +204,4 @@ run "function_role_create_xor_existing" {
   }
 
   expect_failures = [var.create_function_role]
-}
-
-run "state_machine_role_create_xor_existing" {
-  command = plan
-
-  variables {
-    create_state_machine_role = false
-  }
-
-  expect_failures = [var.create_state_machine_role]
 }

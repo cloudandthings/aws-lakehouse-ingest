@@ -285,7 +285,8 @@ An existing state machine role (one per source, for the drain loop and the db sn
 backfill state machines) must trust `states.amazonaws.com` and allow `lambda:InvokeFunction`
 on the function's ARN and `<arn>:*`.
 
-`pipeline_db` gives existing roles to both of its functions: the function role's log
+A db source's main and parallel functions share one function role, and all its state
+machines one state machine role (created or brought in): the function role's log
 permissions and the state machine role's `lambda:InvokeFunction` must then also cover the
 parallel function, `<function_name>-parallel`.
 

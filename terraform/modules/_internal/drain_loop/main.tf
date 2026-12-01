@@ -1,9 +1,13 @@
+data "aws_partition" "current" {}
+
 # The split-loading loop (drain loop). An incremental run that stops at its time budget
 # returns is_empty=false; the state machine re-invokes until a run lands nothing
 # (docs/api/runs.md, docs/db/modes.md "Time budget and re-invocation"). The loop fixes the
 # run date once, so a drain that crosses midnight lands in one year/month/day folder.
 
 locals {
+  partition = data.aws_partition.current.partition
+
   # Transient Lambda service errors only. A handler error (BrokenPageError, ConfigError,
   # PreflightError...) fails the execution: retrying it would not change the outcome, and the
   # next scheduled run retries anyway because a failed run holds the cursor.
@@ -44,7 +48,7 @@ locals {
         Type     = "Task"
         Resource = "arn:${local.partition}:states:::lambda:invoke"
         Parameters = {
-          FunctionName = aws_lambda_function.this.arn
+          FunctionName = var.function_arn
           "Payload.$"  = "$.event"
         }
         ResultSelector = {
@@ -79,46 +83,28 @@ locals {
   }
 }
 
-# --- State machine role and the split-loading state machine ------------------------
-
-data "aws_iam_policy_document" "states_assume" {
-  statement {
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["states.amazonaws.com"]
-    }
-  }
-}
-
-resource "aws_iam_role" "states" {
-  count = local.create_states_role ? 1 : 0
-
-  name               = "${var.function_name}-states"
-  assume_role_policy = data.aws_iam_policy_document.states_assume.json
-  tags               = var.tags
-}
-
-data "aws_iam_policy_document" "invoke_function" {
-  statement {
-    actions   = ["lambda:InvokeFunction"]
-    resources = [aws_lambda_function.this.arn, "${aws_lambda_function.this.arn}:*"]
-  }
-}
-
-resource "aws_iam_role_policy" "states" {
-  count = local.create_states_role ? 1 : 0
-
-  name   = "invoke-function"
-  role   = aws_iam_role.states[0].id
-  policy = data.aws_iam_policy_document.invoke_function.json
-}
-
-resource "aws_sfn_state_machine" "loop" {
-  count = local.loop_enabled ? 1 : 0
-
+resource "aws_sfn_state_machine" "this" {
   name       = "${var.function_name}-loop"
-  role_arn   = local.state_machine_role_arn
+  role_arn   = var.role_arn
   definition = jsonencode(local.loop_definition)
   tags       = var.tags
+}
+
+resource "aws_cloudwatch_metric_alarm" "failed" {
+  for_each = toset(["ExecutionsFailed", "ExecutionsTimedOut"])
+
+  alarm_name          = "${var.function_name}-loop-${lower(each.key)}"
+  alarm_description   = "The split-loading loop of ${var.function_name}: ${each.key}."
+  namespace           = "AWS/States"
+  metric_name         = each.key
+  dimensions          = { StateMachineArn = aws_sfn_state_machine.this.arn }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = var.alarm_actions
+  ok_actions          = var.alarm_actions
+  tags                = var.tags
 }

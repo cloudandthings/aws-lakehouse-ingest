@@ -1,6 +1,9 @@
-# One API source = one config document + one function (docs/deployment.md).
+# One API source = one config document + one function (docs/deployment.md), its drain loop
+# when a resource is incremental, and the source's states role when the module creates it.
 
 locals {
+  function_name = coalesce(var.function_name, "bronze-api-${replace(var.source_id, "_", "-")}")
+
   bucket_url     = trimsuffix(var.config.bucket_url, "/")
   quarantine_url = trimsuffix(coalesce(try(var.config.quarantine_url, null), var.config.bucket_url), "/")
   pipeline_name  = var.config.pipeline_name
@@ -30,9 +33,9 @@ locals {
 }
 
 module "function" {
-  source = "../bronze_function"
+  source = "../_internal/lambda_function"
 
-  function_name = coalesce(var.function_name, "bronze-api-${replace(var.source_id, "_", "-")}")
+  function_name = local.function_name
   config        = var.config
 
   image_uri            = var.image_uri
@@ -49,12 +52,20 @@ module "function" {
   secret_ids   = local.secret_ids
   kms_key_arns = var.kms_key_arns
 
-  create_function_role            = var.create_function_role
-  existing_function_role_arn      = var.existing_function_role_arn
-  create_state_machine_role       = var.create_state_machine_role
-  existing_state_machine_role_arn = var.existing_state_machine_role_arn
+  create_function_role       = var.create_function_role
+  existing_function_role_arn = var.existing_function_role_arn
 
-  drain_loop          = local.drain_loop
+  alarm_actions = var.alarm_actions
+  tags          = var.tags
+}
+
+module "drain_loop" {
+  source = "../_internal/drain_loop"
+  count  = local.drain_loop ? 1 : 0
+
+  function_name       = module.function.function_name
+  function_arn        = module.function.function_arn
+  role_arn            = local.state_machine_role_arn
   max_loop_iterations = var.max_loop_iterations
   alarm_actions       = var.alarm_actions
   tags                = var.tags

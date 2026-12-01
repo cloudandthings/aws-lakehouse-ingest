@@ -34,8 +34,9 @@ an environment root (e.g. terraform/examples/walkthrough/)
 │
 ├── pipeline_api   ┐       once per source: everything for that source
 ├── pipeline_db    ┘
-│     ├── bronze_source_api / bronze_source_db   the Lambda side (function, IAM, loops, alarms)
-│     │     └── bronze_function                  internal: shared by the two above
+│     ├── bronze_source_api / bronze_source_db   the Lambda side (functions, IAM, loops, alarms)
+│     │     ├── _internal/lambda_function        building block: one Lambda function, its logs, alarm, optional role
+│     │     └── _internal/drain_loop             building block: one function's drain-loop state machine
 │     ├── pipeline_dags                          internal: silver configs, custom Glue job, DAG YAML, Airflow policy
 │     │     └── _internal/glue_job               the custom silver job, built like the shared one
 │     └── pipeline_config_dir                    internal: reads config_dir
@@ -77,14 +78,17 @@ One block is one source. On apply it creates:
   shared image, with its config in `CONFIG_JSON`. Reserved concurrency is 1, so two runs of
   one source never overlap.
 - **An IAM role** (only with `create_function_role = true`; otherwise yours is passed in) derived from the config: S3 on `bronze/<source_id>/` only, and Secrets
-  Manager on exactly the secrets the config references.
+  Manager on exactly the secrets the config references. With
+  `create_state_machine_role = true`, one Step Functions role for all the source's state
+  machines, allowed to invoke its functions.
 - **A drain-loop state machine**, if the source has an incremental table. It re-invokes the
   Lambda until an incremental run has caught up (one run is capped at 15 minutes). A DAG
   starts it only for a schedule group with `loop: true`.
 - **Alarms**: Lambda errors and state machine failures; for an API source, broken pages too.
 - **db only:**
   - The function runs in your VPC, with its own security group.
-  - Optionally a **parallel function**, for paged snapshots and parallel backfill windows.
+  - Optionally a **parallel function**, for paged snapshots and parallel backfill windows,
+    under the same function role.
 - **Silver configs and DAGs**, rendered and written to the DAG bucket. The output
   `airflow_policy_json` is the IAM policy the Airflow role needs for this source's resources.
 
