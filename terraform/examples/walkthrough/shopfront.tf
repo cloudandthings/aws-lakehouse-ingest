@@ -3,9 +3,10 @@
 # One module block = one source = (on apply):
 #   - a Lambda function bronze-api-shopfront running the bronze_api image, its config in the
 #     CONFIG_JSON environment variable (rendered from bronze.yaml + tables/*/bronze.yaml)
-#   - its IAM role (S3 on bronze/shopfront/, Secrets Manager on the secret bronze.yaml names)
+#   - the function's IAM role (S3 on bronze/shopfront/, Secrets Manager on the secret
+#     bronze.yaml names)
 #   - the drain-loop state machine (because orders is incremental; the incremental DAG starts
-#     it because its group has loop: true) and alarms
+#     it because its group has loop: true), its IAM role (invoke the function) and alarms
 #   - one silver config per tables/*/silver.yaml, run by the platform's shared Glue job
 #   - the DAG file dags/shopfront.yaml in dag_bucket (from schedules.yaml)
 # Nothing in a source is shared with another source except the platform.
@@ -32,10 +33,11 @@ module "shopfront" {
   lake = module.platform
 
   # The function's settings have defaults (terraform/README.md); image_uri is the only one you
-  # must give. memory_mb defaults per kind (api 1536, db 1024).
+  # must give. memory_mb defaults per kind (api 1536, db 1024); raised here as an example of
+  # an override, for an API whose largest page needs more (docs/deployment.md "Memory sizing").
   function = {
     image_uri = "${module.platform.api_repository_url}:${var.api_image_tag}"
-    memory_mb = 1536
+    memory_mb = 2048
   }
   # api-only settings, all defaulted; give the object only to change one:
   #   api = { architecture = "x86_64" }   # default arm64: must match the image's platform
