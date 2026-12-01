@@ -74,30 +74,30 @@ run "create_all" {
   }
 
   assert {
-    condition = (
-      aws_glue_job.silver[0].name == "test-silver" &&
-      aws_glue_job.silver[0].glue_version == "6.0" &&
-      aws_glue_job.silver[0].role_arn == output.glue_role_arn &&
-      aws_glue_job.silver[0].command[0].name == "glueetl" &&
-      aws_glue_job.silver[0].command[0].script_location == "s3://test-lake/artifacts/glue/silver_job.py" &&
-      aws_glue_job.silver[0].execution_property[0].max_concurrent_runs == 20 &&
-      output.silver_job_name == "test-silver"
-    )
-    error_message = "The shared silver job: Glue 6.0, the silver role, the packaged entry script, parallel runs."
+    condition = output.glue_job_defaults == {
+      glue_version      = "6.0"
+      worker_type       = "G.1X"
+      number_of_workers = 2
+      command           = "glueetl"
+      python_version    = "3"
+    }
+    error_message = "Glue job defaults for every job: Glue 6.0, G.1X x 2, a Python 3 glueetl job."
   }
 
   assert {
-    condition = (
-      aws_glue_job.silver[0].default_arguments["--extra-py-files"] == "s3://test-lake/artifacts/glue/silver_glue.zip" &&
-      aws_glue_job.silver[0].default_arguments["--datalake-formats"] == "iceberg" &&
-      aws_glue_job.silver[0].default_arguments["--bronze_root"] == "s3://test-lake/bronze" &&
-      aws_glue_job.silver[0].default_arguments["--warehouse"] == "s3://test-lake/silver"
-    )
-    error_message = "The silver job gets the zip, Iceberg and the lake roots as default arguments."
+    condition = output.common_arguments == {
+      "--extra-py-files"                   = "s3://test-lake/artifacts/glue/silver_glue.zip"
+      "--datalake-formats"                 = "iceberg"
+      "--conf"                             = output.spark_conf
+      "--warehouse"                        = "s3://test-lake/silver"
+      "--enable-continuous-cloudwatch-log" = "true"
+      "--job-language"                     = "python"
+    }
+    error_message = "The arguments every silver-reading job shares: the zip, Iceberg, the warehouse, logging."
   }
 
   assert {
-    condition = aws_glue_job.silver[0].default_arguments["--conf"] == join(" --conf ", [
+    condition = output.spark_conf == join(" --conf ", [
       "spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions",
       "spark.sql.catalog.glue_catalog=org.apache.iceberg.spark.SparkCatalog",
       "spark.sql.catalog.glue_catalog.type=glue",
@@ -109,17 +109,68 @@ run "create_all" {
 
   assert {
     condition = (
-      aws_glue_job.maintenance[0].name == "test-iceberg-maintenance" &&
-      aws_glue_job.maintenance[0].glue_version == "6.0" &&
-      aws_glue_job.maintenance[0].role_arn == output.maintenance_role_arn &&
-      aws_glue_job.maintenance[0].command[0].script_location == "s3://test-lake/artifacts/glue/maintenance_job.py" &&
-      aws_glue_job.maintenance[0].default_arguments["--database"] == "silver" &&
-      aws_glue_job.maintenance[0].default_arguments["--warehouse"] == "s3://test-lake/silver" &&
-      aws_glue_job.maintenance[0].default_arguments["--extra-py-files"] == "s3://test-lake/artifacts/glue/silver_glue.zip" &&
-      aws_glue_job.maintenance[0].default_arguments["--conf"] == aws_glue_job.silver[0].default_arguments["--conf"] &&
+      module.silver_job[0].name == "test-silver" &&
+      module.silver_job[0].role_arn == "arn:aws:iam::123456789012:role/test-silver-glue" &&
+      module.silver_job[0].glue_version == "6.0" &&
+      module.silver_job[0].worker_type == "G.1X" &&
+      module.silver_job[0].number_of_workers == 2 &&
+      module.silver_job[0].timeout == 60 &&
+      module.silver_job[0].max_retries == 0 &&
+      module.silver_job[0].max_concurrent_runs == 20 &&
+      module.silver_job[0].command == {
+        name            = "glueetl"
+        python_version  = "3"
+        script_location = "s3://test-lake/artifacts/glue/silver_job.py"
+      } &&
+      output.silver_job_name == "test-silver"
+    )
+    error_message = "The shared silver job: Glue 6.0, G.1X x 2, 60 minutes, no retries, the silver role, the packaged entry script, parallel runs."
+  }
+
+  assert {
+    condition = module.silver_job[0].default_arguments == tomap({
+      "--extra-py-files"                   = "s3://test-lake/artifacts/glue/silver_glue.zip"
+      "--datalake-formats"                 = "iceberg"
+      "--conf"                             = output.spark_conf
+      "--warehouse"                        = "s3://test-lake/silver"
+      "--enable-continuous-cloudwatch-log" = "true"
+      "--job-language"                     = "python"
+      "--bronze_root"                      = "s3://test-lake/bronze"
+    })
+    error_message = "The silver job gets the shared arguments plus --bronze_root."
+  }
+
+  assert {
+    condition = (
+      module.maintenance_job[0].name == "test-iceberg-maintenance" &&
+      module.maintenance_job[0].role_arn == output.maintenance_role_arn &&
+      module.maintenance_job[0].glue_version == "6.0" &&
+      module.maintenance_job[0].worker_type == "G.1X" &&
+      module.maintenance_job[0].number_of_workers == 2 &&
+      module.maintenance_job[0].timeout == 240 &&
+      module.maintenance_job[0].max_retries == 0 &&
+      module.maintenance_job[0].max_concurrent_runs == 2 &&
+      module.maintenance_job[0].command == {
+        name            = "glueetl"
+        python_version  = "3"
+        script_location = "s3://test-lake/artifacts/glue/maintenance_job.py"
+      } &&
       output.maintenance_job_name == "test-iceberg-maintenance"
     )
-    error_message = "The maintenance job: Glue 6.0, the maintenance role, --database silver."
+    error_message = "The maintenance job: Glue 6.0, G.1X x 2, 240 minutes, no retries, the maintenance role, two runs (silver, gold)."
+  }
+
+  assert {
+    condition = module.maintenance_job[0].default_arguments == tomap({
+      "--extra-py-files"                   = "s3://test-lake/artifacts/glue/silver_glue.zip"
+      "--datalake-formats"                 = "iceberg"
+      "--conf"                             = output.spark_conf
+      "--warehouse"                        = "s3://test-lake/silver"
+      "--enable-continuous-cloudwatch-log" = "true"
+      "--job-language"                     = "python"
+      "--database"                         = "silver"
+    })
+    error_message = "The maintenance job gets the shared arguments plus --database silver."
   }
 
   assert {
@@ -132,7 +183,7 @@ run "create_all" {
   }
 
   assert {
-    condition     = length(aws_glue_security_configuration.lake) == 0 && aws_glue_job.silver[0].security_configuration == null
+    condition     = length(aws_glue_security_configuration.lake) == 0 && module.silver_job[0].security_configuration == null
     error_message = "No security configuration without kms_key_arn."
   }
 
@@ -263,7 +314,7 @@ run "bring_all" {
     condition = (
       output.silver_job_name == run.create_all.silver_job_name &&
       output.maintenance_job_name == run.create_all.maintenance_job_name &&
-      aws_glue_job.silver[0].role_arn == output.glue_role_arn
+      module.silver_job[0].role_arn == output.glue_role_arn
     )
     error_message = "The jobs are created either way, on the brought-in role."
   }
@@ -413,8 +464,8 @@ run "kms_key" {
       aws_glue_security_configuration.lake[0].name == "test-lake" &&
       one(aws_glue_security_configuration.lake[0].encryption_configuration[0].s3_encryption).s3_encryption_mode == "SSE-KMS" &&
       one(aws_glue_security_configuration.lake[0].encryption_configuration[0].s3_encryption).kms_key_arn == "arn:aws:kms:eu-west-1:123456789012:key/k" &&
-      aws_glue_job.silver[0].security_configuration == "test-lake" &&
-      aws_glue_job.maintenance[0].security_configuration == "test-lake"
+      module.silver_job[0].security_configuration == "test-lake" &&
+      module.maintenance_job[0].security_configuration == "test-lake"
     )
     error_message = "With kms_key_arn, both jobs run under a security configuration that uses the key."
   }
@@ -462,7 +513,7 @@ run "jobs_off" {
 
   assert {
     condition = (
-      length(aws_glue_job.silver) == 0 && length(aws_glue_job.maintenance) == 0 && length(aws_s3_object.artifact) == 0 &&
+      length(module.silver_job) == 0 && length(module.maintenance_job) == 0 && length(aws_s3_object.artifact) == 0 &&
       output.silver_job_name == null && output.maintenance_job_name == null
     )
     error_message = "Turned-off jobs create nothing and upload nothing."
@@ -482,7 +533,7 @@ run "maintenance_job_only" {
   }
 
   assert {
-    condition     = length(aws_glue_job.silver) == 0 && length(aws_glue_job.maintenance) == 1 && keys(aws_s3_object.artifact) == ["maintenance_job.py", "silver_glue.zip"]
+    condition     = length(module.silver_job) == 0 && length(module.maintenance_job) == 1 && keys(aws_s3_object.artifact) == ["maintenance_job.py", "silver_glue.zip"]
     error_message = "Only the artifacts of the jobs that are on are uploaded."
   }
 }
@@ -557,7 +608,7 @@ run "maintenance_dag_off" {
   }
 
   assert {
-    condition     = output.maintenance_dag_yaml == null && output.maintenance_airflow_policy_json == null && length(aws_glue_job.maintenance) == 1
+    condition     = output.maintenance_dag_yaml == null && output.maintenance_airflow_policy_json == null && length(module.maintenance_job) == 1
     error_message = "The DAG can be turned off on its own; the job stays."
   }
 }
