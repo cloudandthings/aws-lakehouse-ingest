@@ -330,14 +330,6 @@ run "custom_table_needs_custom_job" {
   expect_failures = [terraform_data.inputs]
 }
 
-run "aws_orchestrator_needs_expressions" {
-  command = plan
-  variables {
-    orchestrator = "aws"
-  }
-  expect_failures = [terraform_data.inputs]
-}
-
 # --- The Airflow role's policy (O10) ----------------------------------------------------
 
 run "airflow_policy" {
@@ -429,37 +421,76 @@ run "custom_job" {
   }
 }
 
-# --- orchestrator = aws (O7): EventBridge ingestion only ---------------------------------
+# --- The drain loop and the ingest operator (O7) ------------------------------------------
 
-run "aws_orchestrator" {
+run "drain_loop_without_a_looping_group" {
   command = plan
 
   variables {
-    orchestrator = "aws"
     schedules = {
-      incremental = { mode = "incremental", tables = ["orders_raw"], expression = "rate(15 minutes)", loop = true }
-      snapshot    = { mode = "full", tables = ["countries_raw"], expression = "cron(0 2 * * ? *)" }
+      incremental = { mode = "incremental", tables = ["orders_raw"], schedule = "@hourly" }
+      snapshot    = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" }
     }
   }
 
   assert {
-    condition     = toset(keys(output.schedule_arns)) == toset(["incremental", "snapshot"])
-    error_message = "With orchestrator = aws each group is an EventBridge schedule."
+    condition     = output.loop_state_machine_arn != null
+    error_message = "A source with an incremental resource gets the drain loop though no group loops."
   }
 
   assert {
-    condition     = output.dag_yaml == null && output.dag_s3_uri == null && output.airflow_policy_json == null
-    error_message = "With orchestrator = aws there is no DAG (and nothing for Airflow to be allowed)."
+    condition = (
+      yamldecode(output.dag_yaml).vendor__incremental.tasks[1].operator == "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
+      && yamldecode(output.dag_yaml).vendor__incremental.tasks[1].function_name == output.function_arn
+    )
+    error_message = "Without loop the incremental group invokes the Lambda once, not the drain loop."
+  }
+
+  assert {
+    condition     = [for s in jsondecode(output.airflow_policy_json).Statement : s.Sid] == ["InvokeIngestion", "RunSilver"]
+    error_message = "Airflow is allowed only what its DAGs start: no Step Functions grant when no group loops."
   }
 }
 
-run "airflow_orchestrator_creates_no_schedules" {
+run "snapshot_only_source_has_no_drain_loop" {
   command = plan
 
-  assert {
-    condition     = length(output.schedule_arns) == 0
-    error_message = "With orchestrator = airflow no EventBridge schedule exists."
+  variables {
+    config    = jsondecode(file("../../../config/examples/api/vendor_countries.json"))
+    silver    = {}
+    schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" } }
   }
+
+  assert {
+    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null
+    error_message = "A source with only snapshot resources gets neither the drain loop nor its role."
+  }
+}
+
+run "loop_needs_sorted_resources" {
+  command = plan
+
+  variables {
+    config = merge(jsondecode(file("../../../config/examples/api/vendor.json")), {
+      resources = [
+        for r in jsondecode(file("../../../config/examples/api/vendor.json")).resources : merge(r, {
+          for k in ["incremental"] : k => merge(r.incremental, { sorted_ascending = false }) if r.name == "orders_raw"
+        })
+      ]
+    })
+  }
+
+  expect_failures = [terraform_data.inputs]
+}
+
+run "expression_is_rejected" {
+  command = plan
+
+  variables {
+    schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *", expression = "rate(1 day)" } }
+  }
+
+  expect_failures = [terraform_data.inputs]
 }
 
 # --- config_dir: the same pipeline from one folder per table ------------------------------

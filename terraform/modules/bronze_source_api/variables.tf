@@ -1,5 +1,5 @@
 variable "source_id" {
-  description = "Source id: names the function and is carried by the default scheduled event."
+  description = "Source id: names the function."
   type        = string
 
   validation {
@@ -97,35 +97,6 @@ variable "kms_key_arns" {
   default     = []
 }
 
-variable "schedules" {
-  description = "EventBridge Scheduler schedules: { name = { expression, event (JSON string; default {\"source_id\": ...}), loop, timezone, enabled } }. loop=true needs every resource the event runs (its tables, else all) sorted_ascending (split loading)."
-  type = map(object({
-    expression = string
-    event      = optional(string)
-    loop       = optional(bool, false)
-    timezone   = optional(string, "UTC")
-    enabled    = optional(bool, true)
-  }))
-  default = {}
-
-  validation {
-    # Split loading applies when every resource of the run is sorted: the event's tables, else all.
-    condition = alltrue([
-      for s in values(var.schedules) : !s.loop || alltrue([
-        for r in try(var.config.resources, []) : try(r.incremental.sorted_ascending, false)
-        if try(contains(jsondecode(s.event).tables, r.name), true)
-      ])
-    ])
-    error_message = "loop=true needs every resource the event runs (its tables, else all) to be incremental with sorted_ascending=true: split loading is off otherwise, and one run must finish inside the timeout."
-  }
-}
-
-variable "orchestrator" {
-  description = "Who triggers runs: aws (schedules become EventBridge Scheduler schedules) or airflow (no schedules are created; a looping schedule still creates the drain-loop state machine, which Airflow starts)."
-  type        = string
-  default     = "aws"
-}
-
 variable "max_loop_iterations" {
   description = "Split-loading loop cap."
   type        = number
@@ -147,7 +118,7 @@ variable "existing_function_role_arn" {
 }
 
 variable "create_state_machine_role" {
-  description = "Create the role <function_name>-states for this source's state machines when one exists. False: set existing_state_machine_role_arn."
+  description = "Create the role <function_name>-states for this source's drain loop when one exists (an incremental resource). False: set existing_state_machine_role_arn."
   type        = bool
   default     = true
 }

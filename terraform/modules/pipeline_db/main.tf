@@ -72,17 +72,9 @@ module "source" {
   create_state_machine_role       = var.create_state_machine_role
   existing_state_machine_role_arn = var.existing_state_machine_role_arn
 
-  # With airflow no schedule is created; a looping group still gets the drain-loop state machine.
-  # Paged groups run on the parallel function's state machine instead.
-  orchestrator = var.orchestrator
-  schedules = {
-    for g, s in local.valid_schedules : g => {
-      expression = coalesce(s.expression, "rate(1 day)")
-      event      = local.events[g]
-      loop       = s.loop
-      timezone   = s.timezone
-    } if s.page_size == null
-  }
+  # The drain loop exists for any cursor table; a group's loop only picks the DAG's ingest
+  # operator below (docs/orchestration/design.md O7). Paged groups run on the parallel
+  # function's state machine instead.
   max_loop_iterations = var.max_loop_iterations
 
   alarm_actions = var.alarm_actions
@@ -126,7 +118,7 @@ module "parallel" {
   snapshot_max_concurrency = var.snapshot_max_concurrency
   backfill_state_machine   = var.backfill_state_machine
   backfill_max_concurrency = var.backfill_max_concurrency
-  orchestrator             = var.orchestrator
+  drain_loop               = false
 
   alarm_actions = var.alarm_actions
   tags          = var.tags
@@ -167,7 +159,6 @@ module "dags" {
   }
 
   lambda_timeout_s = var.timeout_s
-  orchestrator     = var.orchestrator
   dag_bucket       = var.dag_bucket
   dag_prefix       = var.dag_prefix
   airflow          = var.airflow

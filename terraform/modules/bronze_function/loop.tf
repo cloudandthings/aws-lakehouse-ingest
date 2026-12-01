@@ -1,4 +1,4 @@
-# Schedules, and the split-loading loop. An incremental run that stops at its time budget
+# The split-loading loop (drain loop). An incremental run that stops at its time budget
 # returns is_empty=false; the state machine re-invokes until a run lands nothing
 # (docs/api/runs.md, docs/db/modes.md "Time budget and re-invocation"). The loop fixes the
 # run date once, so a drain that crosses midnight lands in one year/month/day folder.
@@ -15,8 +15,8 @@ locals {
       BackoffRate     = 2
     },
     {
-      # Reserved concurrency 1: an overlapping run (another schedule, a manual backfill on
-      # the same function) is throttled. Wait for it rather than fail.
+      # Reserved concurrency 1: an overlapping run (another DAG, a manual backfill on the
+      # same function) is throttled. Wait for it rather than fail.
       ErrorEquals     = ["Lambda.TooManyRequestsException"]
       IntervalSeconds = 30
       MaxAttempts     = 10
@@ -73,7 +73,7 @@ locals {
       MaxIterationsReached = {
         Type  = "Fail"
         Error = "MaxIterationsReached"
-        Cause = "Still landing rows after ${var.max_loop_iterations} runs: raise max_loop_iterations, schedule more often, or check for an API that never drains."
+        Cause = "Still landing rows after ${var.max_loop_iterations} runs: raise max_loop_iterations, schedule the group more often, or check for an API that never drains."
       }
     }
   }
@@ -121,72 +121,4 @@ resource "aws_sfn_state_machine" "loop" {
   role_arn   = local.state_machine_role_arn
   definition = jsonencode(local.loop_definition)
   tags       = var.tags
-}
-
-# --- Schedules (orchestrator = aws only) ----------------------------------------------
-
-data "aws_iam_policy_document" "scheduler_assume" {
-  statement {
-    actions = ["sts:AssumeRole"]
-    principals {
-      type        = "Service"
-      identifiers = ["scheduler.amazonaws.com"]
-    }
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [local.account_id]
-    }
-  }
-}
-
-resource "aws_iam_role" "scheduler" {
-  count = length(local.scheduled) > 0 ? 1 : 0
-
-  name               = "${var.function_name}-scheduler"
-  assume_role_policy = data.aws_iam_policy_document.scheduler_assume.json
-  tags               = var.tags
-}
-
-data "aws_iam_policy_document" "scheduler" {
-  source_policy_documents = [data.aws_iam_policy_document.invoke_function.json]
-
-  dynamic "statement" {
-    for_each = local.loop_enabled ? [1] : []
-    content {
-      actions   = ["states:StartExecution"]
-      resources = [aws_sfn_state_machine.loop[0].arn]
-    }
-  }
-}
-
-resource "aws_iam_role_policy" "scheduler" {
-  count = length(local.scheduled) > 0 ? 1 : 0
-
-  name   = "start-runs"
-  role   = aws_iam_role.scheduler[0].id
-  policy = data.aws_iam_policy_document.scheduler.json
-}
-
-resource "aws_scheduler_schedule" "this" {
-  for_each = local.scheduled
-
-  name                         = "${var.function_name}-${each.key}"
-  schedule_expression          = each.value.expression
-  schedule_expression_timezone = each.value.timezone
-  state                        = each.value.enabled ? "ENABLED" : "DISABLED"
-
-  flexible_time_window {
-    mode = "OFF"
-  }
-
-  target {
-    arn      = each.value.loop ? aws_sfn_state_machine.loop[0].arn : aws_lambda_function.this.arn
-    role_arn = aws_iam_role.scheduler[0].arn
-    input    = each.value.loop ? jsonencode({ event = jsondecode(each.value.event) }) : each.value.event
-
-    retry_policy {
-      maximum_retry_attempts = 0
-    }
-  }
 }

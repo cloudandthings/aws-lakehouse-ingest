@@ -59,28 +59,9 @@ variable "custom_job" {
 }
 
 variable "schedules" {
-  description = "One scheduled DAG <source_id>__<name> per group: { <name> = { mode (incremental | full), tables, schedule (Airflow cron or preset), timezone (default UTC), loop (default false), page_size, expression (EventBridge, orchestrator = aws only) } }; with config_dir, each group's attributes are merged over schedules.yaml's. loop = true ingests through the drain-loop state machine; page_size (mode full, one table) through the paged-snapshot state machine. Validated in inputs.tf."
-  type = map(object({
-    mode       = optional(string)
-    tables     = optional(list(string))
-    schedule   = optional(string)
-    timezone   = optional(string)
-    loop       = optional(bool)
-    page_size  = optional(number)
-    expression = optional(string)
-  }))
-  default = {}
-}
-
-variable "orchestrator" {
-  description = "airflow (default): DAGs, no EventBridge schedules. aws: EventBridge schedules from each group's expression, ingestion only, no DAGs (docs/orchestration/design.md O7)."
-  type        = string
-  default     = "airflow"
-
-  validation {
-    condition     = contains(["airflow", "aws"], var.orchestrator)
-    error_message = "orchestrator must be airflow or aws."
-  }
+  description = "One scheduled DAG <source_id>__<name> per group: { <name> = { mode (incremental | full), tables, schedule (Airflow cron or preset), timezone (default UTC), loop (default false), page_size } }; with config_dir, each group's attributes are merged over schedules.yaml's. loop = true ingests through the drain-loop state machine, else one Lambda invocation; page_size (mode full, one table) through the paged-snapshot state machine. Typed any so an unknown attribute fails rather than being dropped; validated in inputs.tf."
+  type        = any
+  default     = {}
 }
 
 variable "dag_bucket" {

@@ -1,5 +1,5 @@
 variable "source_id" {
-  description = "Source id: names the function and is carried by the default scheduled event."
+  description = "Source id: names the function."
   type        = string
 
   validation {
@@ -140,22 +140,10 @@ variable "kms_key_arns" {
   default     = []
 }
 
-variable "schedules" {
-  description = "EventBridge Scheduler schedules: { name = { expression, event (JSON string; default {\"source_id\": ...}), loop, timezone, enabled } }. loop=true re-invokes an incremental run while is_empty is false."
-  type = map(object({
-    expression = string
-    event      = optional(string)
-    loop       = optional(bool, false)
-    timezone   = optional(string, "UTC")
-    enabled    = optional(bool, true)
-  }))
-  default = {}
-}
-
-variable "orchestrator" {
-  description = "Who triggers runs: aws (schedules become EventBridge Scheduler schedules) or airflow (no schedules are created; a looping schedule still creates the drain-loop state machine, which Airflow starts)."
-  type        = string
-  default     = "aws"
+variable "drain_loop" {
+  description = "Create the drain-loop state machine when a table has a cursor. False for a function that never drains (the parallel function of paged snapshots and windowed backfills)."
+  type        = bool
+  default     = true
 }
 
 variable "max_loop_iterations" {

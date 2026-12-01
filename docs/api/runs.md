@@ -48,7 +48,8 @@ Sample events: `config/examples/api/events.json`.
 If every resource in the run is `sorted_ascending`, an incremental run stops extracting
 when the time budget runs out (the Lambda's remaining time minus `SAFETY_MARGIN_S`,
 default 120, but at least 60 s; or `max_time_s` if smaller). It stops between pages, and
-the cursor advances to what landed. The orchestrator re-invokes while `is_empty` is false
+the cursor advances to what landed. The drain-loop state machine re-invokes while
+`is_empty` is false; the Airflow DAG of a schedule group with `loop = true` starts it
 ([../deployment.md](../deployment.md#orchestration)). For unsorted APIs there is no
 limit: a run must finish inside the Lambda timeout, because stopping early would skip
 older records on later pages.

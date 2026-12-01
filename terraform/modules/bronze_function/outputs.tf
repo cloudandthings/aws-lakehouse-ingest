@@ -29,16 +29,11 @@ output "log_group_name" {
 }
 
 output "loop_state_machine_arn" {
-  description = "Split-loading state machine ARN (null when no schedule loops)."
+  description = "Split-loading state machine ARN (null without drain_loop)."
   value       = try(aws_sfn_state_machine.loop[0].arn, null)
 }
 
 output "config_json" {
   description = "The rendered config, as passed in CONFIG_JSON."
   value       = local.config_json
-}
-
-output "schedule_arns" {
-  description = "EventBridge Scheduler schedule ARN per schedule name (empty with orchestrator = airflow)."
-  value       = { for k, s in aws_scheduler_schedule.this : k => s.arn }
 }

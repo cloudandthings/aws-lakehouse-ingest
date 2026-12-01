@@ -144,22 +144,40 @@ run "needs_a_route_to_the_db" {
   expect_failures = [var.db_security_group_id]
 }
 
-run "airflow_plans_no_schedules" {
+run "incremental_source_gets_the_drain_loop" {
   command = plan
-
-  variables {
-    orchestrator = "airflow"
-    schedules    = { incremental = { expression = "rate(30 minutes)", event = jsonencode({ source_id = "core_banking", tables = ["transactions"] }), loop = true } }
-  }
-
-  assert {
-    condition     = length(output.schedule_arns) == 0
-    error_message = "With orchestrator = airflow, no EventBridge schedules."
-  }
 
   assert {
     condition     = output.loop_state_machine_arn != null
-    error_message = "The drain loop state machine stays for Airflow to start."
+    error_message = "A source with a cursor table gets the drain loop, with no schedule asking for it."
+  }
+}
+
+run "snapshot_only_source_gets_no_drain_loop" {
+  command = plan
+
+  variables {
+    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    })
+  }
+
+  assert {
+    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null
+    error_message = "A source with only snapshot tables gets neither the drain loop nor its role."
+  }
+}
+
+run "drain_loop_off" {
+  command = plan
+
+  variables {
+    drain_loop = false
+  }
+
+  assert {
+    condition     = output.loop_state_machine_arn == null
+    error_message = "drain_loop = false (the parallel function) creates no drain loop even with cursor tables."
   }
 }
 
@@ -173,8 +191,6 @@ run "existing_roles" {
     existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-db-states"
     reserved_concurrency            = null
     snapshot_state_machine          = true
-    orchestrator                    = "airflow"
-    schedules                       = { incremental = { expression = "rate(30 minutes)", event = "{\"source_id\":\"core_banking\",\"tables\":[\"transactions\"]}", loop = true } }
   }
 
   assert {

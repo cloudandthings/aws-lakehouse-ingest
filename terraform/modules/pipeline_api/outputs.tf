@@ -19,13 +19,8 @@ output "state_machine_role_arn" {
 }
 
 output "loop_state_machine_arn" {
-  description = "Drain-loop state machine ARN (null when no group loops)."
+  description = "Drain-loop state machine ARN (null without an incremental resource)."
   value       = module.source.loop_state_machine_arn
-}
-
-output "schedule_arns" {
-  description = "EventBridge Scheduler schedule ARN per group (orchestrator = aws only)."
-  value       = module.source.schedule_arns
 }
 
 output "config_json" {
@@ -49,7 +44,7 @@ output "silver_jobs" {
 }
 
 output "dag_yaml" {
-  description = "The rendered dag-factory YAML (null with orchestrator = aws)."
+  description = "The rendered dag-factory YAML (null when there is no DAG: no group and no incremental resource)."
   value       = module.dags.dag_yaml
 }
 

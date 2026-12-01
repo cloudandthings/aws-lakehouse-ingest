@@ -4,7 +4,8 @@
 #   - a Lambda function bronze-api-shopfront running the bronze_api image, its config in the
 #     CONFIG_JSON environment variable (rendered from bronze.yaml + tables/*/bronze.yaml)
 #   - its IAM role (S3 on bronze/shopfront/, Secrets Manager on the secret bronze.yaml names)
-#   - the drain-loop state machine (because a schedule group has loop: true) and alarms
+#   - the drain-loop state machine (because orders is incremental; the incremental DAG starts
+#     it because its group has loop: true) and alarms
 #   - one silver config per tables/*/silver.yaml, run by the platform's shared Glue job
 #   - the DAG file dags/shopfront.yaml in dag_bucket (from schedules.yaml)
 # Nothing in a source is shared with another source except the platform.

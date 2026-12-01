@@ -66,63 +66,26 @@ run "quarantine_url_override" {
   }
 }
 
-run "loop_needs_sorted_resources" {
+run "incremental_source_gets_the_drain_loop" {
+  command = plan
+
+  assert {
+    condition     = output.loop_state_machine_arn != null
+    error_message = "A source with an incremental resource gets the drain loop, with no schedule asking for it."
+  }
+}
+
+run "snapshot_only_source_gets_no_drain_loop" {
   command = plan
 
   variables {
     config    = jsondecode(file("../../../config/examples/api/vendor_countries.json"))
     source_id = "vendor_countries"
-    schedules = { incremental = { expression = "rate(15 minutes)", loop = true } }
-  }
-
-  expect_failures = [var.schedules]
-}
-
-run "loop_checks_only_the_tables_it_runs" {
-  command = plan
-
-  variables {
-    config    = jsondecode(file("../../../config/examples/api/vendor.json"))
-    source_id = "vendor"
-    schedules = {
-      incremental = { expression = "rate(15 minutes)", loop = true, event = jsonencode({ source_id = "vendor", tables = ["orders_raw"] }) }
-    }
   }
 
   assert {
-    condition     = output.loop_state_machine_arn != null
-    error_message = "A loop over sorted resources only (event tables) is allowed in a mixed source."
-  }
-}
-
-run "loop_over_a_mixed_source_needs_tables" {
-  command = plan
-
-  variables {
-    config    = jsondecode(file("../../../config/examples/api/vendor.json"))
-    source_id = "vendor"
-    schedules = { incremental = { expression = "rate(15 minutes)", loop = true } }
-  }
-
-  expect_failures = [var.schedules]
-}
-
-run "airflow_plans_no_schedules" {
-  command = plan
-
-  variables {
-    orchestrator = "airflow"
-    schedules    = { incremental = { expression = "rate(15 minutes)", loop = true } }
-  }
-
-  assert {
-    condition     = length(output.schedule_arns) == 0
-    error_message = "With orchestrator = airflow, no EventBridge schedules."
-  }
-
-  assert {
-    condition     = output.loop_state_machine_arn != null
-    error_message = "The drain loop state machine stays for Airflow to start."
+    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null
+    error_message = "A source with only snapshot resources gets neither the drain loop nor its role."
   }
 }
 
@@ -134,8 +97,6 @@ run "existing_roles" {
     existing_function_role_arn      = "arn:aws:iam::123456789012:role/bronze-api-fn"
     create_state_machine_role       = false
     existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/bronze-api-states"
-    orchestrator                    = "airflow"
-    schedules                       = { incremental = { expression = "rate(15 minutes)", loop = true } }
   }
 
   assert {

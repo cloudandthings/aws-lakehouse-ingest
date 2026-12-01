@@ -19,18 +19,13 @@ output "state_machine_role_arn" {
 }
 
 output "loop_state_machine_arn" {
-  description = "Drain-loop state machine ARN (null when no group loops)."
+  description = "Drain-loop state machine ARN (null without a cursor table)."
   value       = module.source.loop_state_machine_arn
 }
 
 output "security_group_id" {
   description = "The function's security group (and the parallel function's: parallel_security_group_id): allow it in the database's ingress."
   value       = module.source.security_group_id
-}
-
-output "schedule_arns" {
-  description = "EventBridge Scheduler schedule ARN per group (orchestrator = aws only)."
-  value       = module.source.schedule_arns
 }
 
 output "parallel_function_name" {
@@ -79,7 +74,7 @@ output "silver_jobs" {
 }
 
 output "dag_yaml" {
-  description = "The rendered dag-factory YAML (null with orchestrator = aws)."
+  description = "The rendered dag-factory YAML (null when there is no DAG: no group and no cursor table)."
   value       = module.dags.dag_yaml
 }
 
