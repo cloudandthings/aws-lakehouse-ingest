@@ -288,14 +288,14 @@ is by table so that adding or reviewing a table touches one folder.
   `depends_on` on the inner modules was tried and rejected: it defers their
   `aws_iam_policy_document` data sources to apply, so the plan loses the Airflow policy.
 - **Strict folder.** Any file other than the four names, `*.md` and dotfiles fails `plan`
-  (`pipeline_config_dir`), so a misspelt `silver.yml` cannot quietly drop a table's silver.
+  (`_internal/config_dir`), so a misspelt `silver.yml` cannot quietly drop a table's silver.
 - **YAML, read by `yamldecode`.** YAML allows comments and JSON is valid YAML, so a silver
   `.json` can be copied in unchanged. An empty file is `{}`. A comment-only file is a
   `yamldecode` error; that is accepted because no real table entry is empty.
 
 Tested by `tests/fixtures/vendor` (api) and `tests/fixtures/core_banking` (db), which are the
 sample configs split by table and must render the same `config_json`, `silver_configs` and DAG
-YAML as the variables (except table order). Layout errors are tested in `pipeline_config_dir`.
+YAML as the variables (except table order). Layout errors are tested in `_internal/config_dir`.
 
 ## Build order
 

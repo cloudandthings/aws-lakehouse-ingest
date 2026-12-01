@@ -37,9 +37,10 @@ an environment root (e.g. terraform/examples/walkthrough/)
 │     ├── bronze_source_api / bronze_source_db   the Lambda side (functions, IAM, loops, alarms)
 │     │     ├── _internal/lambda_function        building block: one Lambda function, its logs, alarm, optional role
 │     │     └── _internal/drain_loop             building block: one function's drain-loop state machine
-│     ├── pipeline_dags                          internal: silver configs, custom Glue job, DAG YAML, Airflow policy
+│     ├── _internal/silver                       component: silver configs, the custom Glue job, table -> job name
 │     │     └── _internal/glue_job               the custom silver job, built like the shared one
-│     └── pipeline_config_dir                    internal: reads config_dir
+│     ├── _internal/dags                         component: DAG YAML, Airflow policy (from ARNs and job names)
+│     └── _internal/config_dir                   building block: reads config_dir
 ```
 
 You only ever write `lake_platform` and `pipeline_api` / `pipeline_db` blocks. The rest are
