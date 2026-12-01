@@ -17,7 +17,7 @@ from jsonschema import Draft202012Validator
 
 schemas = {
     kind: Draft202012Validator(json.loads(Path(f"config/schemas/{name}.config.schema.json").read_text()))
-    for kind, name in (("api", "api_bronze"), ("db", "db_bronze"), ("silver", "silver"))
+    for kind, name in (("api", "bronze_api"), ("db", "bronze_db"), ("silver", "silver"))
 }
 failed = False
 for name in sys.argv[1:]:

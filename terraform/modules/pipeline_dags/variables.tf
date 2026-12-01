@@ -1,4 +1,4 @@
-# Internal: what api_pipeline and db_pipeline share. The callers validate every input; this
+# Internal: what pipeline_api and pipeline_db share. The callers validate every input; this
 # module only renders (silver configs, the custom silver job, DAG YAML, the Airflow policy).
 
 variable "source_id" {

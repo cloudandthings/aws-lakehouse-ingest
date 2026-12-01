@@ -8,7 +8,7 @@ never hold credentials:
     {"secret_id": "ingest/core_banking", "key": "password"}   one key of a JSON SecretString
 
 The lookup and its Secrets Manager cache are `bronze.common.secrets`, shared with
-`api_bronze` (D1). Values are cached for the container's lifetime; rotation is
+`bronze_api` (D1). Values are cached for the container's lifetime; rotation is
 picked up on the next cold start, or call `clear_cache()`.
 """
 

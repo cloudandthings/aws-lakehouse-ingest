@@ -1,4 +1,4 @@
-# Database events, modes and chunking (`db_bronze`)
+# Database events, modes and chunking (`bronze_db`)
 
 How a run is selected and what it reads. Config keys are in
 [configuration.md](configuration.md); where each mode's files land, and when they

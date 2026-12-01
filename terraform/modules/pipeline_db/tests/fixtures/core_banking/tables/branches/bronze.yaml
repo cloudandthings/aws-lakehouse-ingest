@@ -1,0 +1,4 @@
+schema: dbo
+table: Branches
+primary_key: [BranchCode]
+backend: pyarrow

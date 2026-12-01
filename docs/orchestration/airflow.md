@@ -1,6 +1,6 @@
 # Airflow: the scaffolding and the generated DAGs
 
-The `api_pipeline` and `db_pipeline` Terraform modules render each pipeline's DAGs as
+The `pipeline_api` and `pipeline_db` Terraform modules render each pipeline's DAGs as
 dag-factory 1.1.0 YAML ([terraform/README.md](../../terraform/README.md#the-dags-dag-factory-110));
 the files in `deploy/airflow/` turn that YAML into DAGs. Why it is built this way:
 [design.md](design.md) (O4, O5, O8, O10).
@@ -99,7 +99,7 @@ collides with a pipeline DAG.
 ## Checking before apply
 
 `mise run tf:configs` renders every Terraform example's outputs (a plan against the mocked AWS
-provider), validates each bronze config with `api_bronze` / `db_bronze` `config.py` and each silver
+provider), validates each bronze config with `bronze_api` / `bronze_db` `config.py` and each silver
 config with `silver.config`, and loads every DAG YAML with this scaffolding into an Airflow
 `DagBag`. It fails on an invalid config, a `DagBag` import error, or a DAG the YAML declares that
 dag-factory did not build. It installs the `airflow` uv group and is part of `mise run tf`.

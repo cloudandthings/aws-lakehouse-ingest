@@ -1,4 +1,4 @@
-"""db_bronze integration: keyset chunking and the time budget on real engines (docs/db/design.md Chunking)."""
+"""bronze_db integration: keyset chunking and the time budget on real engines (docs/db/design.md Chunking)."""
 
 from __future__ import annotations
 

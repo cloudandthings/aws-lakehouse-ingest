@@ -1,20 +1,20 @@
 output "api_repository_url" {
-  description = "ECR repository URL for the api_bronze image."
+  description = "ECR repository URL for the bronze_api image."
   value       = local.repository_url["api"]
 }
 
 output "api_repository_arn" {
-  description = "ECR repository ARN for the api_bronze image."
+  description = "ECR repository ARN for the bronze_api image."
   value       = local.repository_arn["api"]
 }
 
 output "db_repository_url" {
-  description = "ECR repository URL for the db_bronze image."
+  description = "ECR repository URL for the bronze_db image."
   value       = local.repository_url["db"]
 }
 
 output "db_repository_arn" {
-  description = "ECR repository ARN for the db_bronze image."
+  description = "ECR repository ARN for the bronze_db image."
   value       = local.repository_arn["db"]
 }
 

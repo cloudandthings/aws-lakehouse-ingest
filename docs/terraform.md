@@ -1,0 +1,195 @@
+# How the Terraform fits together
+
+A short orientation to `terraform/`: what each module is for, what one source turns into,
+and how a change gets from a file to a running pipeline. For every input and output, see
+[terraform/README.md](../terraform/README.md). For the reasons behind the design, see
+[orchestration/design.md](orchestration/design.md). For a worked example to open file by
+file, see [terraform/examples/walkthrough/](../terraform/examples/walkthrough/README.md).
+
+## The one idea
+
+**Terraform is the source of truth for every pipeline.** You describe a source once: its
+bronze config, a silver config per table, and when the tables run. Terraform then:
+
+1. creates the AWS resources (Lambda, IAM, state machines, Glue jobs, alarms), and
+2. **renders the documents the runtimes read**:
+
+| Document | Rendered from | Delivered as | Read by |
+|---|---|---|---|
+| Bronze config | `bronze.yaml` + `tables/*/bronze.yaml` (or `config`) | The Lambda's `CONFIG_JSON` env var | `bronze_api` / `bronze_db` `config.py` |
+| Silver config, one per table | `tables/<t>/silver.yaml` (or `silver`) | Base64 in the DAG, passed as the Glue `--pipeline_config` argument | `silver_glue` |
+| DAGs | `schedules.yaml` (or `schedules`) | `dags/<source_id>.yaml` in your DAG bucket | dag-factory in Airflow |
+
+Nothing is configured by hand in AWS or Airflow, apart from the handful of one-off steps in
+[After apply](#after-apply-outside-terraform). To change a pipeline, edit a file and run
+`terraform apply`.
+
+## The modules, in layers
+
+```
+an environment root (e.g. terraform/examples/walkthrough/)
+│
+├── lake_platform          once per environment: what every source shares
+│
+├── pipeline_api   ┐       once per source: everything for that source
+├── pipeline_db    ┘
+│     ├── bronze_source_api / bronze_source_db   the Lambda side (function, IAM, loops, alarms)
+│     │     └── bronze_function                  internal: shared by the two above
+│     ├── pipeline_dags                          internal: silver configs, DAG YAML, Airflow policy
+│     └── pipeline_config_dir                    internal: reads config_dir
+```
+
+You only ever write `lake_platform` and `pipeline_api` / `pipeline_db` blocks. The rest are
+building blocks.
+
+### `lake_platform`: once per environment
+
+| Creates | Used for |
+|---|---|
+| Lake bucket with `bronze/`, `silver/`, `artifacts/` prefixes (plus lifecycle rules) | Bronze Parquet, the Iceberg warehouse, Glue code |
+| Two ECR repositories (api image, db image) | The Lambda container images |
+| Glue database `silver`, a Glue role | The silver Iceberg tables |
+| Shared silver Glue job, Iceberg maintenance Glue job | Run every table's silver config; weekly compaction and snapshot expiry |
+| The weekly `iceberg_maintenance` DAG | Runs the maintenance job |
+
+Each component can be **created** (`create_x`) or **brought in** (`existing_x_name`), for
+accounts that already have a bucket or a role.
+
+### `pipeline_api` / `pipeline_db`: once per source
+
+One block is one source. On apply it creates:
+
+- **A Lambda function** (`bronze-api-<source_id>` / `bronze-db-<source_id>`) running the
+  shared image, with its config in `CONFIG_JSON`. Reserved concurrency is 1, so two runs of
+  one source never overlap.
+- **An IAM role** derived from the config: S3 on `bronze/<source_id>/` only, and Secrets
+  Manager on exactly the secrets the config references.
+- **A drain-loop state machine**, if a schedule group has `loop: true`. It re-invokes the
+  Lambda until an incremental run has caught up (one run is capped at 15 minutes).
+- **Alarms**: Lambda errors and state machine failures; for an API source, broken pages too.
+- **db only:**
+  - The function runs in your VPC, with its own security group.
+  - Optionally a **parallel function**, for paged snapshots and parallel backfill windows.
+- **Silver configs and DAGs**, rendered and written to the DAG bucket. The output
+  `airflow_policy_json` is the IAM policy the Airflow role needs for this source's resources.
+
+## Why a module per source, not per table
+
+A source's tables share one function, one dlt state (`pipeline_name`), one drain loop, one
+DAG file, one manual DAG and one Airflow pool. So the **module** stays per source.
+
+The **files** are organised per table: with `config_dir`, each table is a folder:
+
+```
+sources/shopfront/
+  bronze.yaml                   bronze config without the table list
+  schedules.yaml                schedule groups (optional)
+  tables/orders/bronze.yaml     one table (the folder name is the table name)
+  tables/orders/silver.yaml     its silver config (optional: no file, no silver)
+```
+
+The module reassembles these into the documents above. Variables in the module block
+(`config`, `silver`, `schedules`) are merged over the folder. Use them for what differs
+between environments, such as a slower schedule in dev. Details:
+[terraform/README.md](../terraform/README.md#one-folder-per-table-config_dir).
+
+## Names come from `source_id`
+
+Pick `source_id` once (`^[a-z][a-z0-9_]*$`, no `__`). Everything else is named from it:
+
+| Thing | Name |
+|---|---|
+| Bronze path | `s3://<lake>/bronze/<source_id>/<table>/year=/month=/day=/mode=/` |
+| Silver table | `silver.<source_id>__<table>` |
+| DAGs | `<source_id>__<group>` per schedule group, plus `<source_id>__manual` |
+| DAG file | `dags/<source_id>.yaml` |
+| Airflow pool | `silver__<source_id>` (1 slot: a source's silver jobs run one at a time) |
+| Lambda | `bronze-api-<source_id>` / `bronze-db-<source_id>` (underscores become dashes) |
+
+**Never change `pipeline_name`, `dataset_name` (= `source_id`) or the bucket of a running
+source.** dlt keys its cursor state on them, so a change silently restarts the source from
+`initial_value`.
+
+## What a DAG does
+
+Each schedule group becomes one DAG, on its cron:
+
+1. **`ingest_needed`** skips ingestion for a past `run_date`, so a re-run of an old date only
+   re-runs silver.
+2. **`ingest`** invokes the Lambda. For a group with `loop: true`, it starts the drain-loop
+   state machine and waits for it.
+3. **`silver__<table>`** runs one Glue job per table, reading that run's bronze partition.
+   Each publishes an Airflow Asset that downstream (gold) DAGs can trigger on.
+
+The `__manual` DAG takes parameters (`mode`, window, tables, `run_date`) for backfills,
+ad-hoc full reloads and re-runs.
+
+With `orchestrator = "aws"` there are no DAGs. Each group becomes an EventBridge schedule
+that runs ingestion only, with no silver. That mode exists for bronze-only use.
+
+## Environments and state
+
+One **root folder** with its own state and `terraform.tfvars` is one environment. The
+`sources/` folders hold no per-environment values: keep environment differences in
+variables, in secrets (for example a database host), or in a variable merged over the folder.
+
+## Deploying
+
+The first apply has two phases, because a Lambda needs its image in ECR and ECR is created by
+the platform:
+
+1. `terraform apply -target=module.platform`
+2. Build and push the images (`mise run docker:build`, `--db` for the db image).
+3. `terraform apply` with the image tags.
+
+The full commands are in the [walkthrough](../terraform/examples/walkthrough/README.md#step-5-deploy-for-real-two-phase).
+Images are immutable-tagged, so every build needs a new tag. Later changes are just
+`terraform apply`.
+
+### After apply: outside Terraform
+
+- Create the secrets the configs reference.
+- Allow each db function's security group in its database's ingress.
+- In Airflow:
+  - Deploy `deploy/airflow/` once ([orchestration/airflow.md](orchestration/airflow.md)).
+  - Create each output `pools` entry with 1 slot.
+  - Attach each `airflow_policy_json` to the Airflow role.
+- Run a new database source once with `{"mode": "validate"}`.
+
+## Day-to-day changes
+
+| Change | What to do |
+|---|---|
+| Add a table | Add a folder `tables/<name>/` with `bronze.yaml` (and `silver.yaml`); name it in a `schedules.yaml` group; apply |
+| Change when something runs | Edit `schedules.yaml` (or override one group attribute in the module block); apply |
+| Change silver columns | Edit `silver.yaml`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
+| Add a source | Add a `sources/<id>/` folder and a module block; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
+| Reset a source's cursor | Use a new `pipeline_name` ([deployment.md](deployment.md#operations)); never delete bronze objects |
+| New code version | Build and push an image with a new tag; apply with that tag |
+
+## Checking without AWS
+
+None of these need AWS credentials:
+
+```sh
+mise run tf            # everything below
+mise run tf:test       # plans every module and example against a mocked AWS provider, with assertions
+mise run tf:configs    # renders each example, validates configs with the real config.py,
+                       # and loads the DAG YAML into a local Airflow DagBag
+mise run tf:lint       # tflint
+```
+
+A typo in a YAML file, a schedule naming a table that doesn't exist, or a silver config
+`config.py` would reject all fail here, before any `apply`.
+
+## Where to read more
+
+| Question | Document |
+|---|---|
+| Every module input and output | [terraform/README.md](../terraform/README.md) |
+| What the bronze config keys mean | [api/configuration.md](api/configuration.md), [db/configuration.md](db/configuration.md) |
+| What the silver config keys mean | [silver/configuration.md](silver/configuration.md) |
+| Function sizing, alarms, operations | [deployment.md](deployment.md) |
+| Airflow side: params, re-runs, pools | [orchestration/airflow.md](orchestration/airflow.md) |
+| Why it is designed this way | [orchestration/design.md](orchestration/design.md) (O1 to O14) |
+| What has not been proven on real AWS yet | [open-items.md](open-items.md) |

@@ -1,0 +1,5 @@
+# A snapshot resource: no `incremental` block, so every run reads the whole list (mode=full).
+path: catalog/products
+paginator: {type: single_page}   # overrides the client's paginator: one response, no next link
+records_path: items
+id_path: sku

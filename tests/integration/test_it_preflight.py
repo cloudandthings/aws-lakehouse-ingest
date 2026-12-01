@@ -1,4 +1,4 @@
-"""db_bronze integration: the preflight, `validate` and the error types on real engines (docs/db/preflight.md,
+"""bronze_db integration: the preflight, `validate` and the error types on real engines (docs/db/preflight.md,
 docs/db/errors.md).
 
 What Lambda reports is the `errorType` (the raised class name) and its message,

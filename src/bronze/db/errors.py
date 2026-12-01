@@ -1,6 +1,6 @@
-"""db_bronze error types (docs/db/errors.md).
+"""bronze_db error types (docs/db/errors.md).
 
-Every one derives from `DbBronzeError`, so the handler can unwrap it from dlt's
+Every one derives from `BronzeDbError`, so the handler can unwrap it from dlt's
 `PipelineStepFailed` and report its class name as the Lambda `errorType`.
 Types added later are unwrapped too, as long as they derive from the base.
 """
@@ -8,14 +8,14 @@ Types added later are unwrapped too, as long as they derive from the base.
 from __future__ import annotations
 
 
-class DbBronzeError(Exception):
-    """Base of every db_bronze failure the handler surfaces by type."""
+class BronzeDbError(Exception):
+    """Base of every bronze_db failure the handler surfaces by type."""
 
     metric: str | None = None  # EMF metric the handler emits when this error ends a run
     table: str | None = None
 
 
-class PreflightError(DbBronzeError):
+class PreflightError(BronzeDbError):
     """Reflection checks failed at the start of a run, before anything was extracted.
 
     Built from `findings` (table name -> what is wrong with it), or from one message.
@@ -42,7 +42,7 @@ class PreflightError(DbBronzeError):
         super().__init__("\n".join(lines))
 
 
-class ConnectorXFailed(DbBronzeError):
+class ConnectorXFailed(BronzeDbError):
     metric = "ConnectorXFailed"
 
     def __init__(self, table: str, reason: str) -> None:
@@ -55,7 +55,7 @@ class ConnectorXFailed(DbBronzeError):
         )
 
 
-class BackendChanged(DbBronzeError):
+class BackendChanged(BronzeDbError):
     metric = "BackendChanged"
 
     def __init__(self, table: str, previous: str, current: str) -> None:

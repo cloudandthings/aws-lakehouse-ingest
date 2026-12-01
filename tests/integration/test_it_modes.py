@@ -1,4 +1,4 @@
-"""db_bronze integration: the run modes, cursors and table options of the SQLite suite, on real engines.
+"""bronze_db integration: the run modes, cursors and table options of the SQLite suite, on real engines.
 
 Every test runs on each engine and on both backends (docs/db/modes.md; docs/db/design.md Cursor handling).
 """

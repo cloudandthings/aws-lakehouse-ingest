@@ -1,4 +1,4 @@
-# Internal module: what api_bronze_source and db_bronze_source share. Use those wrappers;
+# Internal module: what bronze_source_api and bronze_source_db share. Use those wrappers;
 # they derive the S3 grants from the source config and set the package-specific defaults.
 
 variable "function_name" {

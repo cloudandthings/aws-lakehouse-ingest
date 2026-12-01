@@ -1,0 +1,19 @@
+# STEP 2b — one API resource (endpoint). The folder name IS the resource name ("orders"), so
+# don't write `name:` here. It becomes:
+#   bronze:  s3://<lake>/bronze/shopfront/orders/year=/month=/day=/mode=/...parquet
+#   silver:  silver.shopfront__orders   (only if silver.yaml is beside this file)
+
+path: orders               # GET <base_url>orders
+params: {page_size: 250}   # static query parameters
+records_path: data         # where the list of records is in the response body
+id_path: id                # each record's id, kept beside its verbatim JSON
+
+# An incremental cursor makes this an incremental resource: each run asks only for records
+# changed since the last run. Without this block the resource is a snapshot (mode=full only).
+incremental:
+  cursor_path: updated_at              # field in each record holding its change time
+  initial_value: "2024-01-01T00:00:00Z" # where the very first run starts
+  start_param: updated_since           # query parameter the API filters on
+  end_param: updated_before
+  param_format: iso8601_z
+  sorted_ascending: true               # the API returns oldest first: allows split loading (and loop)

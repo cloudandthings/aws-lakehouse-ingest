@@ -1,4 +1,4 @@
-# Kerberos for db_bronze
+# Kerberos for bronze_db
 
 Status: **not implemented, not tested** ([design.md](design.md#decisions) D11). This guide records the research so a project that
 needs Kerberos can start from it. Everything below is desk research from driver documentation and package

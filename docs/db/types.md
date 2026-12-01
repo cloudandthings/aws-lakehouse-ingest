@@ -1,9 +1,9 @@
-# Landed types (`db_bronze`)
+# Landed types (`bronze_db`)
 
 What each source type becomes in bronze Parquet, per backend and engine. The rules
 silver relies on (source names kept, naive timestamps stay naive, types never change
 within one `name`, the backend is part of the type) are in
-[../bronze-contract.md](../bronze-contract.md#database-rows-db_bronze). Which columns
+[../bronze-contract.md](../bronze-contract.md#database-rows-bronze_db). Which columns
 the preflight refuses on ConnectorX is in [preflight.md](preflight.md).
 
 ## Conversions on the `pyarrow` backend

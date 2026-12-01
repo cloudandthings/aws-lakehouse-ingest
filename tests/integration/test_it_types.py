@@ -1,4 +1,4 @@
-"""db_bronze integration: the landed Arrow type of every column type, per engine and backend.
+"""bronze_db integration: the landed Arrow type of every column type, per engine and backend.
 
 The tables below are the record docs/db/types.md quotes. A change in
 any landed type changes the bronze contract, so it fails here first.

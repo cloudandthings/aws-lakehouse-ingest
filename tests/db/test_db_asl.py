@@ -1,4 +1,4 @@
-"""db_bronze: the example Step Function (config/examples/stepfunctions/db_snapshot.asl.json) drives
+"""bronze_db: the example Step Function (config/examples/stepfunctions/db_snapshot.asl.json) drives
 the real handler end to end.
 
 A small interpreter runs the ASL against the handler with a SQLite source:

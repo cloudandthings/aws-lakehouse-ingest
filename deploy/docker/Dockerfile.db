@@ -1,4 +1,4 @@
-# Lambda container image for db_bronze (docs/db/design.md Packaging). One x86_64 image carries
+# Lambda container image for bronze_db (docs/db/design.md Packaging). One x86_64 image carries
 # every driver (D9); each Lambda function differs only by its event/config, and least
 # privilege is enforced per function through IAM, not by the image.
 #
@@ -51,7 +51,7 @@ RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r /tmp/requ
       --target "${LAMBDA_TASK_ROOT}" \
  && rm /tmp/requirements-db.lock
 
-# bronze.common: the code api_bronze and db_bronze share (docs/db/design.md D1)
+# bronze.common: the code bronze_api and bronze_db share (docs/db/design.md D1)
 # Only bronze/db from the bronze package: the other source type stays out of this image.
 COPY src/bronze/__init__.py "${LAMBDA_TASK_ROOT}/bronze/__init__.py"
 COPY src/bronze/common "${LAMBDA_TASK_ROOT}/bronze/common"

@@ -1,6 +1,6 @@
 # Terraform
 
-Reusable modules and runnable examples that deploy api_bronze and db_bronze as the
+Reusable modules and runnable examples that deploy bronze_api and bronze_db as the
 operator docs describe them ([docs/deployment.md](../docs/deployment.md)). They have
 been planned against a mocked AWS provider only; like the rest of the project, they have
 **not been applied to a real account yet** ([docs/open-items.md](../docs/open-items.md) item 1).
@@ -10,19 +10,22 @@ modules/
   lake_platform/       once per environment: lake bucket (bronze/, silver/, artifacts/), ECR repositories,
                        Glue database silver, Glue role(s), shared silver and iceberg_maintenance jobs,
                        weekly maintenance DAG
-  api_pipeline/        one API pipeline: the source, its silver configs and its Airflow DAGs
-  db_pipeline/         one database pipeline: the same, + a parallel function for paged snapshots/backfills
-  api_bronze_source/   building block: API function (config in CONFIG_JSON) + schedules + alarms
-  db_bronze_source/    building block: same, in a VPC, + optional paged-snapshot/backfill state machines
+  pipeline_api/        one API pipeline: the source, its silver configs and its Airflow DAGs
+  pipeline_db/         one database pipeline: the same, + a parallel function for paged snapshots/backfills
+  bronze_source_api/   building block: API function (config in CONFIG_JSON) + schedules + alarms
+  bronze_source_db/    building block: same, in a VPC, + optional paged-snapshot/backfill state machines
   bronze_function/     internal: what the two source modules share
   pipeline_dags/       internal: what the two pipeline modules share (silver configs, custom job, DAG YAML, policy)
+  pipeline_config_dir/ internal: reads a pipeline's config_dir (below)
 examples/
-  api_pipeline/        vendor: orders_raw (incremental, drain loop), countries_raw (daily full), silver for both
-  db_pipeline/         core_banking: transactions (incremental loop + weekly paged snapshot), branches (daily full),
+  walkthrough/         start here: two sources (api shopfront, Postgres inventory) as config_dir folders,
+                       commented step by step (docs/terraform.md explains the concepts)
+  pipeline_api/        vendor: orders_raw (incremental, drain loop), countries_raw (daily full), silver for both
+  pipeline_db/         core_banking: transactions (incremental loop + weekly paged snapshot), branches (daily full),
                        silver for both, windowed backfill state machine
 ```
 
-Author a pipeline with `api_pipeline` or `db_pipeline`; the `*_bronze_source` modules are what
+Author a pipeline with `pipeline_api` or `pipeline_db`; the `*_bronze_source` modules are what
 they are built from and still work alone (bronze only, `orchestrator = "aws"`).
 
 ## The lake platform
@@ -65,7 +68,7 @@ gets nothing attached; what it must allow is in
 
 The examples turn the jobs on: `glue_artifacts_dir` points at `mise run silver:package` output.
 
-## Pipelines: `api_pipeline` and `db_pipeline`
+## Pipelines: `pipeline_api` and `pipeline_db`
 
 A pipeline is one module block ([docs/orchestration/design.md](../docs/orchestration/design.md)
 O1, O8). Terraform renders every runtime document from it: the bronze config (`CONFIG_JSON`),
@@ -73,7 +76,7 @@ each table's silver config and the DAG YAML.
 
 ```hcl
 module "vendor" {
-  source = "../../modules/api_pipeline"
+  source = "../../modules/pipeline_api"
 
   source_id = "vendor"                               # ^[a-z][a-z0-9_]*$, no "__"
   config    = jsondecode(file("vendor.json"))        # the bronze config
@@ -95,7 +98,8 @@ module "vendor" {
 | Input | Meaning |
 |---|---|
 | `source_id` | The bronze `dataset_name` (left out or equal), DAG ids `<source_id>__<group>`, silver tables `silver.<source_id>__<table>`. `^[a-z][a-z0-9_]*$` with no `__`, like every table and group name (O2) |
-| `config` | The bronze config. `bucket_url` is always `lake.bronze_root` (a value in the document is replaced) |
+| `config_dir` | A folder per source with a folder per table ([below](#one-folder-per-table-config_dir)); `config`, `silver` and `schedules` merge over it |
+| `config` | The bronze config (`config` or `config_dir`, or both). `bucket_url` is always `lake.bronze_root` (a value in the document is replaced) |
 | `lake` | `module.platform` (the `lake_platform` outputs) |
 | `silver` | `{ <table> = { config, custom } }`. `source_id`, `table` and `kind` are filled in (if given they must match). Each rendered config must stay under 100000 bytes of base64 (Glue's argument limit is 260 KB). Tables on the shared job need the platform's `create_silver_job = true` |
 | `custom_job` | `{ script, name, role_arn, arguments, max_retries }`: the pipeline's own Glue job (default name `silver-<source-id>`, Glue 6.0, the lake's Glue role) for tables with `custom = true`. The script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`; the job gets the shared job's arguments and `silver_glue.zip` (`--extra-py-files`). Relative `script` paths resolve against the directory Terraform runs in |
@@ -106,7 +110,7 @@ module "vendor" {
 | `airflow` | `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable` (`lake_airflow.ingest_needed`), db `ingest_route_callable` (`lake_airflow.ingest_route`), `pool` (`silver__<source_id>`), `ingest_timeout_min` (720: how long a state machine ingest is waited for), `aws_conn_id` |
 
 The function settings (`image_uri`, memory, timeout, roles, alarms, db networking...) are the
-source modules' and pass through. `db_pipeline` adds a **parallel function**
+source modules' and pass through. `pipeline_db` adds a **parallel function**
 `<function_name>-parallel` (config `pipeline_name` `<pipeline_name>_parallel`, same dataset,
 no reserved concurrency) when a group has `page_size` (its paged-snapshot state machine) or
 `backfill_state_machine = true` (the windowed-backfill state machine, started by the manual DAG
@@ -115,13 +119,62 @@ machine on the first, because its runs are parallel: they need their own `pipeli
 config is the function's `CONFIG_JSON`) and no reserved concurrency, while the incremental
 function keeps a reserved concurrency of 1.
 
+### One folder per table: `config_dir`
+
+Instead of the documents in HCL, a pipeline can read them from a folder
+([docs/orchestration/design.md](../docs/orchestration/design.md) O14). The module is still
+one per source: the tables of a source share a function, its dlt state, its schedule groups,
+its DAG file and its pool.
+
+```
+sources/vendor/
+  bronze.yaml                    the bronze config without resources (db: tables)
+  schedules.yaml                 optional: the schedule groups, as `schedules`
+  tables/
+    orders_raw/
+      bronze.yaml                one resource (db: one table entry); its name is the folder
+      silver.yaml                optional: the table's silver config
+    countries_raw/
+      bronze.yaml
+```
+
+```hcl
+module "vendor" {
+  source = "../../modules/pipeline_api"
+
+  source_id  = "vendor"
+  config_dir = "${path.module}/sources/vendor"
+  lake       = module.platform
+  image_uri  = "${module.platform.api_repository_url}:${var.image_tag}"
+
+  # Optional, per environment: merged over the folder by key.
+  schedules = { incremental = { schedule = "@hourly" } }  # one attribute of one group
+  silver    = { countries_raw = { custom = true } }       # without repeating its config
+  config    = { client = { base_url = "https://dev.vendor.example/v2/" } }  # a whole top-level key
+}
+```
+
+- **Files.** YAML, so JSON works too (`silver.yaml` can be a copy of a silver `.json`). An
+  empty file is an empty map. Table folders match `^[a-z0-9_]+$`; anything else in the
+  folder except `*.md` and dotfiles fails `plan`, so a misspelt `silver.yml` cannot be
+  skipped silently. The table list is sorted by name; a `name` in a table's `bronze.yaml`
+  must equal its folder. `bronze.yaml` may not hold the table list.
+- **Merging.** `config` replaces `bronze.yaml`'s top-level keys whole (it may not hold the
+  table list); `silver` and `schedules` merge per table / group, attribute by attribute. So
+  an environment can change one schedule without restating the group.
+- **Validation.** Every rule on `config`, `silver` and `schedules` (the table above) applies to
+  the merged result, as preconditions on `terraform_data.inputs` (a `.tftest.hcl` names that
+  in `expect_failures`). Terraform checks shape only: `config.py` judges the rendered
+  `config_json` and `silver_configs` outputs, as with `config` (`tf:configs` does it for the
+  examples).
+
 ### The DAGs (dag-factory 1.1.0)
 
 `dag_yaml` holds one DAG per group and, for a source with incremental tables,
 `<source_id>__manual`. Every DAG has a `run_date` param; every templated field uses
 `params.run_date or dag_run.run_after.strftime('%Y-%m-%d')` (the UTC date of the run when unset).
 Every DAG has `catchup: false` and `max_active_runs: 1` and is tagged `<source_id>` and
-`api_bronze` / `db_bronze`, plus `airflow.tags`. A group's DAG runs on its `schedule` in its
+`bronze_api` / `bronze_db`, plus `airflow.tags`. A group's DAG runs on its `schedule` in its
 `timezone`; the manual DAG has no schedule.
 
 1. `ingest_needed`: a `ShortCircuitOperator` calling `ingest_needed_callable(run_date, force_ingest)`
@@ -206,7 +259,7 @@ machine, and on api sources a `BrokenPageError` log-metric alarm (names in
 [docs/deployment.md](../docs/deployment.md#alarms)). db functions are x86_64 in a VPC; their subnets need a
 path to S3 and Secrets Manager (VPC endpoints or NAT).
 
-**Names**: the function is `api-bronze-<source_id>` or `db-bronze-<source_id>` (underscores
+**Names**: the function is `bronze-api-<source_id>` or `bronze-db-<source_id>` (underscores
 as dashes) unless `function_name` is set. The rest is named from it: the roles
 `<function_name>-function`, `-states` and `-scheduler`, the state machines
 `<function_name>-loop`, `-snapshot` and `-backfill`, the schedules `<function_name>-<name>`.
@@ -251,7 +304,7 @@ every window lands under that one date. Same rules as snapshots: a function with
 A function cannot be created before its image exists in ECR, so the first apply is two-phase:
 
 ```sh
-cd terraform/examples/api_pipeline
+cd terraform/examples/pipeline_api
 cp terraform.tfvars.example terraform.tfvars        # edit; uncomment the backend in versions.tf
 mise run silver:package                             # build/silver: glue_artifacts_dir
 terraform init

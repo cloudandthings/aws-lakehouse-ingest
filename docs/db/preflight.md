@@ -1,4 +1,4 @@
-# Preflight and `validate` (`db_bronze`)
+# Preflight and `validate` (`bronze_db`)
 
 Every run (and `mode: validate`, which stops there) reflects each table about to run and
 fails **before anything is extracted** with `PreflightError`, listing every offending

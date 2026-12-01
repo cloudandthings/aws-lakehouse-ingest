@@ -1,0 +1,28 @@
+# STEP 3b — the database source "inventory", from sources/inventory/.
+#
+# Same shape as shopfront.tf, with what a database adds:
+#   - the function (bronze-db-inventory, x86_64) runs INSIDE your VPC, with its own security
+#     group allowing egress to the database on connection.port (5432) and HTTPS for AWS APIs
+#   - you must allow that security group in the database's ingress (output
+#     function_security_group_ids)
+
+module "inventory" {
+  source = "../../modules/pipeline_db"
+
+  source_id  = "inventory"
+  config_dir = "${path.module}/sources/inventory"
+
+  lake      = module.platform
+  image_uri = "${module.platform.db_repository_url}:${var.db_image_tag}"
+
+  vpc_id         = var.vpc_id
+  subnet_ids     = var.subnet_ids
+  db_cidr_blocks = var.inventory_db_cidr_blocks
+
+  alarm_actions = [aws_sns_topic.alarms.arn]
+  dag_bucket    = var.dag_bucket
+
+  # Optional extras for big tables (each adds a second "parallel" function):
+  #   backfill_state_machine = true   # the manual DAG can then backfill in parallel windows
+  # and a schedules.yaml group with page_size adds a paged-snapshot state machine.
+}

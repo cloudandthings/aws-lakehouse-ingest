@@ -1,4 +1,4 @@
-"""Code `api_bronze` and `db_bronze` share (docs/db/design.md D1).
+"""Code `bronze_api` and `bronze_db` share (docs/db/design.md D1).
 
 Only what is the same in both and touches no dlt internals: strict config
 building, the bronze path layout (also read by silver_glue), secret lookup,

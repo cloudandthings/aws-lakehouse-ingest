@@ -1,0 +1,4 @@
+path: reference/countries
+paginator: {type: single_page}
+records_path: $
+id_path: code

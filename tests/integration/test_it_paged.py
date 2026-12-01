@@ -1,4 +1,4 @@
-"""db_bronze integration: paged snapshots and planned backfills (`plan`, pages, `finalize`) on real engines.
+"""bronze_db integration: paged snapshots and planned backfills (`plan`, pages, `finalize`) on real engines.
 
 docs/db/design.md D8 and docs/db/modes.md. Paged and parallel runs use a pipeline name of
 their own, as in the SQLite suite.

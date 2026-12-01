@@ -204,7 +204,7 @@ the two within seconds; accepted and documented.
 | `--partition_date` | `YYYY-MM-DD`, the pipeline run date |
 | `--bronze_root`, `--warehouse` | From `lake_platform` outputs |
 
-A Terraform `validation` on the `silver` variable of `api_pipeline` and `db_pipeline` keeps
+A Terraform `validation` on the `silver` variable of `pipeline_api` and `pipeline_db` keeps
 each rendered config well under the 260 KB argument limit (at most 100,000 bytes of base64).
 A mise task (`silver:args <config>`) prints the arguments for a manual
 run. Worker type, count and timeout go into the run as `run_job_kwargs`, not arguments.

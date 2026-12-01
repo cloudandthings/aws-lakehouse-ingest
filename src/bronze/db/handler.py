@@ -1,4 +1,4 @@
-"""AWS Lambda entry point for db_bronze. Thin on purpose: all logic is in `pipeline.run_pipeline`.
+"""AWS Lambda entry point for bronze_db. Thin on purpose: all logic is in `pipeline.run_pipeline`.
 
 Event:
     {"source_id": "core_banking"}           incremental (default)
@@ -59,11 +59,11 @@ from bronze.common.handler import find_in_chain, lambda_budget, load_config
 
 from . import metrics
 from .config import ConfigError, RunRequest, SourceConfig
-from .errors import DbBronzeError
+from .errors import BronzeDbError
 from .pipeline import run_pipeline
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), force=True)
-log = logging.getLogger("db_bronze")
+log = logging.getLogger("bronze_db")
 
 if lib_dir := os.environ.get("ORACLE_CLIENT_LIB_DIR"):
     # Thick mode is process-wide and must precede any Oracle connection: do it during Lambda init
@@ -80,7 +80,7 @@ def handler(event: dict, context) -> dict:
         result = run_pipeline(cfg, req, max_time_s=budget)
     except Exception as e:
         # dlt wraps errors raised in a resource in PipelineStepFailed; surface ours as the Lambda errorType
-        known = find_in_chain(e, DbBronzeError)
+        known = find_in_chain(e, BronzeDbError)
         if known is None:
             raise
         _report(cfg, known)
@@ -98,7 +98,7 @@ def handler(event: dict, context) -> dict:
     return result
 
 
-def _report(cfg: SourceConfig, error: DbBronzeError) -> None:
+def _report(cfg: SourceConfig, error: BronzeDbError) -> None:
     log.error("run failed %s", json.dumps({"error": type(error).__name__, "message": str(error)}))
     if error.metric:
         metrics.emit(cfg.pipeline_name, error.table or "", **{error.metric: 1})

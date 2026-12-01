@@ -1,4 +1,4 @@
-"""db_bronze: a broken config or an unimplemented auth fails the invocation before anything lands."""
+"""bronze_db: a broken config or an unimplemented auth fails the invocation before anything lands."""
 
 from __future__ import annotations
 

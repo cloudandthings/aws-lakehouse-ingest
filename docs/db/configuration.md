@@ -1,4 +1,4 @@
-# Database config reference (`db_bronze`)
+# Database config reference (`bronze_db`)
 
 One config document = one database connection = one dlt pipeline = one Lambda function.
 Unknown keys are rejected, and every static rule fails with `ConfigError` and a message
@@ -6,7 +6,7 @@ that says how to fix it. The config is read from the environment variable `CONFI
 (what the Terraform modules set; it wins), else inline in the event as `config`, else from
 `${CONFIG_URI}/${source_id}.json` (any fsspec URL; see [../deployment.md](../deployment.md#environment)).
 Example: `config/examples/db/core_banking.json`.
-JSON Schema: `config/schemas/db_bronze.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
+JSON Schema: `config/schemas/bronze_db.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
 
 ```json
 {
@@ -68,7 +68,7 @@ JSON Schema: `config/schemas/db_bronze.config.schema.json` (see [../testing.md](
 | `auth` | `{"type": "password"}` (default). `{"type": "kerberos", "principal", "keytab", "krb5_conf"}` parses but fails at run start with `NotImplementedError`; see [kerberos.md](kerberos.md). `principal`, `keytab` (a secret reference) and `krb5_conf` are only valid with `kerberos`. |
 | `driver_options` | Object of strings, numbers or secret references, passed to the traditional driver (e.g. ODBC keywords for SQL Server). Db2 passes on only `CurrentSchema`, `Security` and `SSL...` keywords and drops others silently; set a short schema per table with `schema` instead of `CurrentSchema`. On SQL Server the traditional driver gets `driver=ODBC Driver 18 for SQL Server` unless `driver_options` sets `driver`. ConnectorX gets only the options it has an equivalent for: on SQL Server `Encrypt` (on unless set otherwise, as with ODBC Driver 18) and `TrustServerCertificate`, on Postgres `sslmode` and `options`; any other is left out, with a warning in the log. |
 | `isolation_level` | `READ UNCOMMITTED`, `READ COMMITTED`, `REPEATABLE READ`, `SERIALIZABLE`, `SNAPSHOT` or `AUTOCOMMIT`. Applied to the traditional backend. ConnectorX applies it only on Postgres (the four standard levels) and SQL Server (five levels, not on a `partition` read); elsewhere the combination fails validation. Each engine takes only the levels its SQLAlchemy dialect knows; any other fails validation. SQL Server: all six. Postgres and MySQL: the four standard levels and `AUTOCOMMIT`. Oracle: `READ COMMITTED`, `SERIALIZABLE`, `AUTOCOMMIT`. SQLite: `READ UNCOMMITTED`, `SERIALIZABLE`, `AUTOCOMMIT`. Db2: the four standard levels. |
-| `naive_timezone` | IANA zone name, default `UTC`. See [../bronze-contract.md](../bronze-contract.md#database-rows-db_bronze). |
+| `naive_timezone` | IANA zone name, default `UTC`. See [../bronze-contract.md](../bronze-contract.md#database-rows-bronze_db). |
 
 ## `defaults`
 

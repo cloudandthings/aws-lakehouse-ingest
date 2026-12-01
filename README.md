@@ -19,8 +19,8 @@ triggers on the silver Assets.
 
 ```mermaid
 flowchart LR
-    api[REST APIs] --> apib["api_bronze<br/>Lambda + dlt"]
-    db[Databases] --> dbb["db_bronze<br/>Lambda + dlt"]
+    api[REST APIs] --> apib["bronze_api<br/>Lambda + dlt"]
+    db[Databases] --> dbb["bronze_db<br/>Lambda + dlt"]
     apib --> s3[("S3 bronze<br/>Parquet, append-only<br/>year=/month=/day=/mode=")]
     dbb --> s3
     s3 -->|"2. silver: one Glue run per table"| sg["silver_glue<br/>Glue, Spark, config-driven"]
@@ -55,13 +55,13 @@ are explained in **[docs/data-engineering-concepts.md](docs/data-engineering-con
 ## What a source looks like
 
 A pipeline is one module block. This is the sample API source from
-[terraform/examples/api_pipeline](terraform/examples/api_pipeline/main.tf), trimmed: an
+[terraform/examples/pipeline_api](terraform/examples/pipeline_api/main.tf), trimmed: an
 incremental endpoint drained every 15 minutes, a reference endpoint reloaded daily, and
 a silver table for each.
 
 ```hcl
 module "vendor" {
-  source = "../../modules/api_pipeline"
+  source = "../../modules/pipeline_api"
 
   source_id = "vendor"
   config    = jsondecode(file("config/examples/api/vendor.json"))   # bronze: client, auth, endpoints, cursors
@@ -82,8 +82,8 @@ module "vendor" {
 }
 ```
 
-A database source is the same with `db_pipeline` (see
-[terraform/examples/db_pipeline](terraform/examples/db_pipeline/main.tf)). Supported
+A database source is the same with `pipeline_db` (see
+[terraform/examples/pipeline_db](terraform/examples/pipeline_db/main.tf)). Supported
 engines: SQL Server, PostgreSQL, MySQL, Oracle and Db2 for LUW (SQLite in tests), read
 through ConnectorX or the engine's own driver.
 
@@ -96,7 +96,7 @@ Built and tested locally; **not yet run in a real AWS account**.
 | `src/bronze/api` (library + Lambda handler) | Tested against an in-process fake API, local filesystem as the bucket |
 | `src/bronze/db` (library + Lambda handler) | Tested end to end on SQLite on both backends; integration suite passed on Postgres, MySQL, SQL Server, Oracle and Db2 in docker-compose, in-process and through the image (exceptions in [open items](docs/open-items.md)) |
 | `deploy/docker/Dockerfile.api`, `deploy/docker/Dockerfile.db` | Built and smoke-tested through the Lambda Runtime Interface Emulator (`scripts/smoke_image.py`, `scripts/smoke_db_image.py`) |
-| `src/silver`: api and db readers, `scd2` (history), `scd1` and `append` into Iceberg v2, deletes, quarantine, schema evolution, maintenance job | Tested locally with pyspark 4.1.1 and a local Iceberg 1.11.0 Hadoop catalog, on bronze written by the `api_bronze` and `db_bronze` handlers |
+| `src/silver`: api and db readers, `scd2` (history), `scd1` and `append` into Iceberg v2, deletes, quarantine, schema evolution, maintenance job | Tested locally with pyspark 4.1.1 and a local Iceberg 1.11.0 Hadoop catalog, on bronze written by the `bronze_api` and `bronze_db` handlers |
 | `terraform/` (lake platform, source and pipeline modules) and `deploy/airflow/` (DAG loader, `ingest_needed`) | Planned against a mocked AWS provider and loaded into a local Airflow `DagBag` only; never applied to a real account or run in Airflow |
 | Kerberos database auth | **Placeholder**: parses, fails at run start ([docs/db/kerberos.md](docs/db/kerberos.md)) |
 | Real S3, real Lambda, Glue 6.0 in af-south-1, Iceberg MERGE on Glue, memory on real data | **Not yet validated**: see [open items](docs/open-items.md) (spikes SP1 and SP2) |
@@ -127,7 +127,7 @@ The most used documents:
 src/                Python code, one package per lakehouse layer
   bronze/           dlt-based Lambdas that land sources in bronze
     common/         shared by api and db: strict config building, secrets, handler helpers, bronze layout (no dlt)
-    api/            REST API sources (api_bronze)
+    api/            REST API sources (bronze_api)
       split.py        verbatim record splitter (the core trick)
       envelope.py     record rows + broken-response policy + quarantine
       config.py       config / run-request dataclasses, strict validation
@@ -135,7 +135,7 @@ src/                Python code, one package per lakehouse layer
       source.py       dlt resources per endpoint and run mode
       pipeline.py     run_pipeline(config, request): the portable core
       handler.py      Lambda entry point (thin wrapper)
-    db/             relational database sources (db_bronze)
+    db/             relational database sources (bronze_db)
       config.py       config / event dataclasses, strict validation
       dialects.py     the per-engine table (drivers, ConnectorX support, quirks)
       urls.py, query.py   connection URLs; SQLAlchemy Core statements (window, keyset, offset, count)
@@ -174,7 +174,7 @@ mise run setup                  # both packages, db drivers, pytest, ruff (--sil
 mise run check                  # lint + tests (Spark and Airflow tests skip unless installed; integration is opt-in)
 mise run test:spark             # installs pyspark, fetches the Iceberg jar, runs the Spark tests
 mise run test:airflow           # deploy/airflow/ scaffolding tests (installs Airflow 3 and dag-factory)
-mise run test:integration       # db_bronze against docker-compose engines (see docs/testing.md)
+mise run test:integration       # bronze_db against docker-compose engines (see docs/testing.md)
 mise run config:validate config/examples/*/*.json   # config files against config/schemas/
 
 mise run silver:package         # build/silver/silver_glue.zip + job scripts for Glue

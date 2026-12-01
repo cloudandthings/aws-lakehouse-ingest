@@ -1,4 +1,4 @@
-# API run modes and events (`api_bronze`)
+# API run modes and events (`bronze_api`)
 
 The Lambda event selects the run mode and, unless the function has `CONFIG_JSON`, the
 config. Config keys are in
@@ -68,7 +68,7 @@ The handler returns:
 run also has no `load_ids`). `time_limited` is true when split loading applied to the
 run, whether or not the budget ran out. The handler logs a `run start` line (pipeline,
 mode, `partition_date`, window) and a `run done` line (the result) as JSON, from logger
-`api_bronze`.
+`bronze_api`.
 
 Failures raise, so the invocation is marked failed and the Lambda `Errors` metric fires.
 A broken page surfaces as `errorType: "BrokenPageError"` with the quarantine path in the

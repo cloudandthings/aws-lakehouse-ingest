@@ -10,8 +10,8 @@ The silver job itself is designed in [../silver/design.md](../silver/design.md).
 
 ## Requirement
 
-Put **Terraform-managed, generated Airflow orchestration** over ingestion (api_bronze,
-db_bronze) and the bronze-to-silver Glue jobs, so that adding a source is one Terraform
+Put **Terraform-managed, generated Airflow orchestration** over ingestion (bronze_api,
+bronze_db) and the bronze-to-silver Glue jobs, so that adding a source is one Terraform
 block. Two constraints shape everything below:
 
 - **Operational logic stays on AWS.** Any ingestion that takes more than one Lambda
@@ -35,8 +35,8 @@ block. Two constraints shape everything below:
 
 ### O1. Terraform is the source of truth
 
-A pipeline is authored once, as a Terraform module block (`api_pipeline` or
-`db_pipeline`, O8). Terraform renders every runtime document from it: the bronze config,
+A pipeline is authored once, as a Terraform module block (`pipeline_api` or
+`pipeline_db`, O8). Terraform renders every runtime document from it: the bronze config,
 each table's silver config, and the DAG YAML. Each runtime still validates its own strict
 JSON (`config.py` stays authoritative).
 
@@ -48,7 +48,8 @@ JSON (`config.py` stays authoritative).
   ([silver S9](../silver/design.md#s9-job-arguments)).
 - **Validation before apply:** the modules output every rendered document; `mise run
   tf:configs` validates them with the Python validators and loads the YAML into a
-  `DagBag`. Light Terraform `validation` blocks catch typos at plan time.
+  `DagBag`. Light Terraform checks catch typos at plan time (on `terraform_data.inputs`,
+  O14).
 
 ### O2. Names
 
@@ -115,7 +116,7 @@ than one invocation, so they can run without Airflow:
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
    (`config/examples/stepfunctions/db_snapshot.asl.json`).
 3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now
-   built (`db_bronze_source/backfill.tf`, `config/examples/stepfunctions/db_backfill.asl.json`).
+   built (`bronze_source_db/backfill.tf`, `config/examples/stepfunctions/db_backfill.asl.json`).
 
 Terraform creates a state machine only when the pipeline's config needs it. Single-
 invocation ingestion is invoked by Airflow directly. Silver and everything after it is
@@ -133,8 +134,8 @@ With `aws`, today's schedules stay (ingestion only, no silver).
 
 ### O8. DAGs
 
-Generated as **dag-factory 1.1.0 YAML** by two Terraform modules, `api_pipeline` and
-`db_pipeline` (the existing `*_bronze_source` modules become their internal building
+Generated as **dag-factory 1.1.0 YAML** by two Terraform modules, `pipeline_api` and
+`pipeline_db` (the existing `*_bronze_source` modules become their internal building
 blocks). For each source:
 
 - One **scheduled DAG per schedule group** (a mode, a schedule and its tables, declared in
@@ -236,6 +237,44 @@ The existing Lambda alarms stay. Each state machine gets a failure alarm, becaus
 machines run without Airflow too. Glue jobs get no CloudWatch alarms: they only run from
 Airflow, which owns failure notification.
 
+### O14. `config_dir`: files by source and table, modules by source
+
+The pipeline modules take their documents from HCL (`config`, `silver`, `schedules`) or from a
+**`config_dir`**: `bronze.yaml` (the bronze config without its table list), an optional
+`schedules.yaml`, and `tables/<table>/bronze.yaml` plus an optional `silver.yaml`. The layout
+is by table so that adding or reviewing a table touches one folder.
+
+- **The module stays one per source.** A per-table module was rejected: a source's tables
+  share one function (reserved concurrency 1 and the drain loop), one dlt state
+  (`pipeline_name`, `dataset_name`, `bucket_url`), schedule groups that span tables, one DAG
+  file, one `<src>__manual` DAG and one pool. Splitting a source into a pipeline per table would
+  give each its own `pipeline_name` but the same `source_id`, and the DAG ids, pool and DAG path
+  would collide.
+- **The table name is the folder.** A `name` in the file must match. Tables are sorted by name.
+  For bronze_api the order is only the order resources are extracted in. Silver is keyed by
+  table anyway.
+- **Variables merge over the folder.** `config` replaces top-level keys. `silver` and
+  `schedules` merge per table or group, attribute by attribute. This lets one folder serve
+  every environment, with an environment's differences (a schedule, a host, `custom`) in its
+  HCL. `config` may not carry the table list beside a `config_dir`: that would make the
+  folder's tables dead files.
+- **Checks move to preconditions.** A variable validation cannot read the merged value: it
+  must reference its own variable, and reading a local derived from that variable is a
+  cycle. So every rule is a precondition on one `terraform_data.inputs`, over a `checks` map.
+  Until all checks hold, `silver` and `schedules` reach the inner modules empty, and `config`
+  gets placeholder `pipeline_name` / `tables`, so a broken input fails in exactly one place.
+  `depends_on` on the inner modules was tried and rejected: it defers their
+  `aws_iam_policy_document` data sources to apply, so the plan loses the Airflow policy.
+- **Strict folder.** Any file other than the four names, `*.md` and dotfiles fails `plan`
+  (`pipeline_config_dir`), so a misspelt `silver.yml` cannot quietly drop a table's silver.
+- **YAML, read by `yamldecode`.** YAML allows comments and JSON is valid YAML, so a silver
+  `.json` can be copied in unchanged. An empty file is `{}`. A comment-only file is a
+  `yamldecode` error; that is accepted because no real table entry is empty.
+
+Tested by `tests/fixtures/vendor` (api) and `tests/fixtures/core_banking` (db), which are the
+sample configs split by table and must render the same `config_json`, `silver_configs` and DAG
+YAML as the variables (except table order). Layout errors are tested in `pipeline_config_dir`.
+
 ## Build order
 
 1. Python 3.13 across the repo
@@ -243,8 +282,8 @@ Airflow, which owns failure notification.
 3. `CONFIG_JSON` (O1)
 4. `silver_glue` ([silver design](../silver/design.md)), then SP1
 5. Maintenance job
-6. Terraform: `lake_platform`, the windowed-backfill state machine, `api_pipeline` /
-   `db_pipeline`
+6. Terraform: `lake_platform`, the windowed-backfill state machine, `pipeline_api` /
+   `pipeline_db`
 7. Airflow scaffolding, SP2
 
 ## Spikes

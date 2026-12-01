@@ -5,7 +5,7 @@
     {"secret_id": "id", "key": "k"}         one key of a JSON SecretString
 
 Each package decides where references may appear and what else a reference may
-carry (`api_bronze` adds `format`). AWS Secrets Manager values are cached for
+carry (`bronze_api` adds `format`). AWS Secrets Manager values are cached for
 the container's lifetime; rotation is picked up on the next cold start, or call
 `clear_cache()`.
 """

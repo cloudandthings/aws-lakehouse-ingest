@@ -1,4 +1,4 @@
-"""db_bronze cursor queries: compiled offline for every dialect, and windows executed on SQLite."""
+"""bronze_db cursor queries: compiled offline for every dialect, and windows executed on SQLite."""
 
 from __future__ import annotations
 

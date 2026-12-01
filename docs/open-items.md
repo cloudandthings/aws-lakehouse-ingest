@@ -54,7 +54,7 @@ pipeline module; Athena in af-south-1.
 **Steps.**
 
 1. `mise run silver:package` (builds `build/silver/`), then apply
-   [terraform/examples/api_pipeline](../terraform/examples/api_pipeline) (or `db_pipeline`) in
+   [terraform/examples/pipeline_api](../terraform/examples/pipeline_api) (or `pipeline_db`) in
    af-south-1 with `glue_artifacts_dir` pointing at `build/silver`. This creates the `silver`
    database, the Glue role and the shared silver job with `GlueVersion 6.0`.
    **If the job cannot be created with Glue 6.0**, stop: that is the result (see outcomes).
@@ -117,7 +117,7 @@ The Glue checks need SP1's environment.
 **Outcomes.** All pass: mark the SP2 facts in
 [orchestration/design.md](orchestration/design.md) *integration*. If the date renders wrong, fix
 `run_date_expr` in `terraform/modules/pipeline_dags/main.tf` and the expected strings in the
-`api_pipeline` / `db_pipeline` `.tftest.hcl` files, then `mise run tf`. If silver is skipped behind
+`pipeline_api` / `pipeline_db` `.tftest.hcl` files, then `mise run tf`. If silver is skipped behind
 the short-circuit, check that `ignore_downstream_trigger_rules = false` (set in
 `pipeline_dags/main.tf`) reached the `ShortCircuitOperator`; if it did, O5's trigger rule changes. If no Asset is
 emitted, `outlets` in `pipeline_dags/main.tf` is not reaching the operator through dag-factory.

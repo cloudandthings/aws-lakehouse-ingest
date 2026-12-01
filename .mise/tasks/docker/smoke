@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build an image, then invoke it through the Lambda Runtime Interface Emulator"
-#USAGE flag "--db" help="Smoke-test the db_bronze image (drivers, Instant Client, SQLite run on both backends)"
+#USAGE flag "--db" help="Smoke-test the bronze_db image (drivers, Instant Client, SQLite run on both backends)"
 #USAGE flag "-t --tag <tag>" help="Image tag (default bronze-api:test, or bronze-db:test with --db)" env="IMAGE_TAG"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"

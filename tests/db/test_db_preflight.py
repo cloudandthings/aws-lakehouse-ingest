@@ -1,4 +1,4 @@
-"""db_bronze: preflight rules against fake reflected metadata (docs/db/preflight.md)."""
+"""bronze_db: preflight rules against fake reflected metadata (docs/db/preflight.md)."""
 
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ def test_denied_types_are_findings_on_connectorx_only(dialect, col_type):
 
 
 def reflected_mssql(name: str) -> sa.types.TypeEngine:
-    """The type SQL Server reflection gives a column of `name`, with db_bronze's additions registered."""
+    """The type SQL Server reflection gives a column of `name`, with bronze_db's additions registered."""
     dialect = mssql.dialect()
     register_mssql_types(dialect)
     return dialect.ischema_names[name]()

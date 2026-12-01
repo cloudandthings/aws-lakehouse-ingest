@@ -1,4 +1,4 @@
-"""The db operator docs (`docs/db/`) document everything db_bronze accepts.
+"""The db operator docs (`docs/db/`) document everything bronze_db accepts.
 
 That is every config key, event key, mode, error type and metric.
 
@@ -18,7 +18,7 @@ from bronze.db import config, errors, preflight
 from bronze.db.config import EVENT_KEYS, MODES
 
 _DOCS = Path(__file__).resolve().parents[2] / "docs" / "db"
-# Only the db operator docs count: not the api docs (an api_bronze key of the same name cannot satisfy a
+# Only the db operator docs count: not the api docs (an bronze_api key of the same name cannot satisfy a
 # check), and not design.md or engines.md (research, not the spec).
 OPERATOR_DOCS = ("configuration.md", "modes.md", "preflight.md", "errors.md")
 DOCS = "\n".join((_DOCS / name).read_text() for name in OPERATOR_DOCS)
@@ -64,8 +64,8 @@ def test_every_enumerated_value_is_documented():
 
 
 def test_every_error_type_is_documented_with_a_fix():
-    ours = [c for c in vars(errors).values() if isinstance(c, type) and issubclass(c, errors.DbBronzeError)]
-    names = {c.__name__ for c in ours if c is not errors.DbBronzeError}
+    ours = [c for c in vars(errors).values() if isinstance(c, type) and issubclass(c, errors.BronzeDbError)]
+    names = {c.__name__ for c in ours if c is not errors.BronzeDbError}
     names |= {config.ConfigError.__name__}
     names |= {"NotImplementedError", "PipelineStepFailed"}
     assert not [n for n in sorted(names) if f"`{n}`" not in ERRORS]

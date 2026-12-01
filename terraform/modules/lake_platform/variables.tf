@@ -176,7 +176,7 @@ variable "kms_key_arn" {
 }
 
 variable "create_api_repository" {
-  description = "Create the ECR repository <name_prefix>-bronze-api for the api_bronze image (deploy/docker/Dockerfile.api). False: set existing_api_repository_name."
+  description = "Create the ECR repository <name_prefix>-bronze-api for the bronze_api image (deploy/docker/Dockerfile.api). False: set existing_api_repository_name."
   type        = bool
   default     = true
 
@@ -187,13 +187,13 @@ variable "create_api_repository" {
 }
 
 variable "existing_api_repository_name" {
-  description = "Existing ECR repository for the api_bronze image (with create_api_repository = false)."
+  description = "Existing ECR repository for the bronze_api image (with create_api_repository = false)."
   type        = string
   default     = null
 }
 
 variable "create_db_repository" {
-  description = "Create the ECR repository <name_prefix>-bronze-db for the db_bronze image (deploy/docker/Dockerfile.db). False: set existing_db_repository_name."
+  description = "Create the ECR repository <name_prefix>-bronze-db for the bronze_db image (deploy/docker/Dockerfile.db). False: set existing_db_repository_name."
   type        = bool
   default     = true
 
@@ -204,7 +204,7 @@ variable "create_db_repository" {
 }
 
 variable "existing_db_repository_name" {
-  description = "Existing ECR repository for the db_bronze image (with create_db_repository = false)."
+  description = "Existing ECR repository for the bronze_db image (with create_db_repository = false)."
   type        = string
   default     = null
 }

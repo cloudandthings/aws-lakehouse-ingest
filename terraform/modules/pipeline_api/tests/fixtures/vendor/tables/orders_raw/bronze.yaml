@@ -1,0 +1,11 @@
+path: orders
+params: {limit: 500}
+records_path: data
+id_path: orderId
+incremental:
+  cursor_path: updatedAt
+  initial_value: "2020-01-01T00:00:00Z"
+  start_param: updated_since
+  end_param: updated_before
+  param_format: iso8601_z
+  sorted_ascending: true
