@@ -271,7 +271,7 @@ def test_table_string_cleaning_applies_to_string_columns_only_and_a_column_overr
             {"name": "status", "path": "$.status", "type": "string"},
             {"name": "code", "path": "$.code", "type": "string", "null_if": []},  # no sentinels
             {"name": "note", "path": "$.note", "type": "string", "trim": False},  # no trim: " n/a " is not a sentinel
-            {"name": "qty", "path": "$.qty", "type": "int"},  # not a string: the table's null_if "n/a" does not apply, so the cast fails and it is rescued
+            {"name": "qty", "path": "$.qty", "type": "int"},  # not a string: untouched, so "n/a" fails the cast
             {"name": "updated_at", "path": "$.updatedAt", "type": "timestamp"},
         ],
     )

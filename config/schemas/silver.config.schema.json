@@ -73,6 +73,17 @@
       "default": 0.5,
       "description": "Minimum fraction of the table's live keys a full snapshot must hold (as distinct keys) before it may tombstone."
     },
+    "string_cleaning": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Cleaning (S12) for every column whose silver value is a string: api type string; db type string or untyped, when the bronze column is a string (the latter is only known when bronze is read). A column's own trim, case, null_if or map wins, key by key.",
+      "properties": {
+        "trim": {"$ref": "#/$defs/trim"},
+        "case": {"$ref": "#/$defs/case"},
+        "null_if": {"$ref": "#/$defs/null_if"},
+        "map": {"$ref": "#/$defs/map"}
+      }
+    },
     "glue": {"$ref": "#/$defs/glue"},
     "quarantine_retention_days": {
       "type": ["integer", "null"],

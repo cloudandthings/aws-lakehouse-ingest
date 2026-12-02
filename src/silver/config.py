@@ -186,7 +186,10 @@ class SilverConfig:
         string_typed = {
             c["name"]: _build(column_cls, {**string_cleaning, **c}, f"columns[{i}]")
             for i, c in enumerate(raw)
-            if kind == "db" and string_cleaning and _is_string_type(c.get("type")) is not False and isinstance(c.get("name"), str)
+            if kind == "db"
+            and string_cleaning
+            and _is_string_type(c.get("type")) is not False
+            and isinstance(c.get("name"), str)
         }
         cfg = _build(
             cls,

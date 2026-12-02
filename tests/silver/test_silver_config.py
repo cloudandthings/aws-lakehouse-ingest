@@ -221,9 +221,9 @@ def test_string_cleaning_is_applied_to_string_columns_and_a_column_overrides_key
 
 
 def test_string_cleaning_accepts_only_its_four_keys_and_validates_them():
-    with pytest.raises(ConfigError, match="string_cleaning.*expr"):
+    with pytest.raises(ConfigError, match=r"string_cleaning.*expr"):
         SilverConfig.from_dict(BASE | {"string_cleaning": {"expr": "upper(x)"}})
-    with pytest.raises(ConfigError, match="string_cleaning.case"):
+    with pytest.raises(ConfigError, match=r"string_cleaning\.case"):
         SilverConfig.from_dict(BASE | {"string_cleaning": {"case": "title"}})
     with pytest.raises(ConfigError, match="string_cleaning"):
         SilverConfig.from_dict(BASE | {"string_cleaning": ["trim"]})
