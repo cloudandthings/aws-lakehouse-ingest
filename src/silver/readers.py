@@ -223,24 +223,27 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
 def _read_db_column(c: DbColumn, types: dict[str, DataType]) -> ColumnRead:
     """A db column from its bronze `source`: try_cast to `type` when set, rescued (as text) when the cast fails.
 
-    With cleaning, the source must be a string column (the run fails naming the column and its bronze type
-    otherwise); its text is cleaned and then cast, and rescued when the cleaned text is not null and the cast
-    fails, holding the raw source value (S12).
+    With cleaning, the source text (the string form of a non-string column) is cleaned and then cast, and
+    rescued when the cleaned text is not null and the cast fails, holding the raw source value (S12).
+    `trim` and `case` need a string source (the run fails naming the column and its bronze type otherwise);
+    an untyped column with `null_if` or `map` is cast back to its bronze type.
     """
     raw = F.col(f"`{c.source}`")
     if c.cleans:
         bronze_type = types.get(c.source)
-        if not isinstance(bronze_type, StringType):
+        is_text = isinstance(bronze_type, StringType)
+        if (c.trim or c.case is not None) and not is_text:
             raise ValueError(
                 f"silver column {c.name!r} sets trim or case, which need a string column: "
                 f"bronze column {c.source!r} is {bronze_type.simpleString() if bronze_type else 'missing'}"
             )
-        cleaned = clean(c, raw)
-        if not c.type:
+        cleaned = clean(c, raw if is_text else raw.cast("string"))  # the text of a non-string column is its string form
+        target = c.type or (None if is_text or bronze_type is None else bronze_type.simpleString())
+        if not target:
             return ColumnRead(raw, cleaned.alias(c.name), None)
-        typed = cleaned.try_cast(c.type)
+        typed = cleaned.try_cast(target)
         failed = cleaned.isNotNull() & typed.isNull()
-        return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw)))
+        return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw.cast("string"))))
     if not c.type:
         return ColumnRead(raw, raw.alias(c.name), None)
     typed = raw.try_cast(c.type)

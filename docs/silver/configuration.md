@@ -9,7 +9,7 @@ History modes, columns and deletes are in [scd2.md](scd2.md).
 **Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
 modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
 (tombstones from `full` snapshots, `soft_delete`, the snapshot guard), and column
-[cleaning](#column-cleaning-trim-and-case) with `trim` and `case` on api and db columns.
+[cleaning](#column-cleaning-trim-case-null_if-and-map) with `trim`, `case`, `null_if` and `map` on api and db columns.
 
 ## Job arguments
 
@@ -58,9 +58,9 @@ The keys are the table in [silver/design.md S3](design.md#s3-the-config); unknow
 are rejected.
 
 - `source_id` and `table` match `^[a-z][a-z0-9_]*$` with no `__`.
-- api `columns`: `{name, path, type, trim?, case?}`; `path` starts with `$.`, `type` is a Spark
+- api `columns`: `{name, path, type, trim?, case?, null_if?, map?}`; `path` starts with `$.`, `type` is a Spark
   SQL type, `trim` is `true` or `false` and `case` is `lower` or `upper`.
-  db `columns`: `{name, source, type?}`. Column and `derived` names are lower case, start with
+  db `columns`: `{name, source, type?, trim?, case?, null_if?, map?}`. Column and `derived` names are lower case, start with
   a letter (a leading `_` is for metadata columns) and are unique.
 - `key` (at least one), `cursor` and `hash_exclude` name configured columns. `append` needs a `cursor`.
   `key` and `cursor` cannot name a `derived` column (rows are checked for a null key or cursor
@@ -76,7 +76,7 @@ are rejected.
 |---|---|
 | `source_id`, `table` | Bronze source and table; the silver table is `silver.<source_id>__<table>` |
 | `kind` | `api` or `db`: which bronze reader |
-| `columns` | Required. api: `[{name, path, type, trim?, case?}]`; db: `[{name, source, type?, trim?, case?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning-trim-and-case) keys `trim` and `case` (api and db) |
+| `columns` | Required. api: `[{name, path, type, trim?, case?, null_if?, map?}]`; db: `[{name, source, type?, trim?, case?, null_if?, map?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning-trim-case-null_if-and-map) keys `trim`, `case`, `null_if` and `map` (api and db) |
 | `key` | Silver column names forming the business key |
 | `cursor` | Column holding the source change time (`_valid_from` for `scd2`) |
 | `hash_exclude` | Columns left out of `_row_hash` (`scd2`) |
@@ -97,7 +97,7 @@ are rejected.
 stops appearing looks the same as one that did not change. Use `soft_delete` or a periodic
 `full` run ([scd2.md](scd2.md#deletes)).
 
-## Column cleaning: `trim` and `case`
+## Column cleaning: `trim`, `case`, `null_if` and `map`
 
 Cleaning changes one column's source value into its silver value
 ([glossary](../glossary.md)). An api or db column may set:
@@ -106,11 +106,19 @@ Cleaning changes one column's source value into its silver value
 |---|---|
 | `trim` | `true`: remove the BOM (`U+FEFF`), zero-width characters (`U+200B` to `U+200D`) and control characters other than tab, LF and CR; turn every Unicode space (NBSP, `U+3000`, line and paragraph separators...), tab, LF and CR into a space; collapse each run of spaces to one; trim both ends. Default `false`. Spark's own `trim` removes only the ASCII space; this one does all of the above |
 | `case` | `lower` or `upper`: the case of the text. Default: unchanged |
+| `null_if` | A list of strings, the **sentinels**: a value equal to one becomes null. Default: none |
+| `map` | An object `{from: to}` of exact replacements; targets are strings. An unmapped value passes through. Default: none |
 
-The steps run in a **fixed order**, whatever the order of the keys: `trim`, then `case`, then
-the cast to `type`. All of it happens while bronze is read, so the null key and cursor checks,
+The steps run in a **fixed order**, whatever the order of the keys: `trim`, `case`, `null_if`, `map`,
+then the cast to `type`. All of it happens while bronze is read, so the null key and cursor checks,
 deduplication, `_row_hash`, `derived` and `filter` see the cleaned value. A text that is empty
-after `trim` stays `""`; it is not null.
+after `trim` stays `""`; it is not null (list `""` in `null_if` to null it).
+
+`null_if` and `map` compare **exactly** (case-sensitive, no trimming of their own) against the
+text **after `trim` and `case`**, before the cast: with `case: lower`, write sentinels in lower
+case. `null_if` runs first, so a sentinel is never mapped. Mapping then casting standardises
+values: `map: {"Y": "true", "N": "false"}` on a `boolean` column turns `Y`/`N` into booleans.
+They work on any column, api or db, whatever its type.
 
 **db columns.** The source column's text is cleaned and then cast to `type` (if set), so
 `CHAR(n)` padding (`'JHB       '`) is removed by `trim: true`. `trim` and `case` need a bronze
@@ -118,6 +126,10 @@ after `trim` stays `""`; it is not null.
 bronze is read, with an error naming the silver column, its source column and the bronze type
 (`silver column 'amount' sets trim or case, which need a string column: bronze column
 'amountCents' is bigint`). The config cannot catch this because it does not know source types.
+On a db column that is not a string, the text that `null_if` and `map` compare against is the
+column's **string form** (`cast(source as string)`), so an integer sentinel is `"-1"` and a
+timestamp sentinel is `"9999-12-31 00:00:00"`. An untyped db column of a non-string bronze type
+with `null_if` or `map` is cast back to its bronze type after cleaning.
 A db column without cleaning keys reads exactly as before. A cleaned db column with a `type`
 is rescued when the cleaned text is not null and the cast fails; `_rescued_data` holds the raw
 source value.
@@ -125,7 +137,12 @@ source value.
 An api column with cleaning is extracted as **text** (`try_variant_get(payload, path, 'string')`),
 cleaned, then cast with `try_cast`; a column without cleaning is extracted directly as its
 `type`, exactly as before. If the cleaned value is not null and the cast fails, the column is
-null and `_rescued_data` holds the raw source value, as for an uncleaned column. For a JSON
+null and `_rescued_data` holds the raw source value, as for an uncleaned column.
+
+**Rescue rule for cleaned columns** (api and db). A cleaned column gets a `_rescued_data` entry
+only when its **cleaned value before the cast is not null and the cast fails**, and the entry
+holds the **raw source value** (before any cleaning; for an api column its JSON text, so a string is quoted). A sentinel nulled by `null_if` is never
+rescued. A table without cleaning keys keeps its rescue behaviour and `_row_hash`. For a JSON
 number cast to `double`, `float` or `decimal`, both extractions give the same value. They differ
 where Spark's variant cast is looser than its text cast; with cleaning, these values are null and
 rescued:

@@ -53,3 +53,49 @@ def test_cleaning_a_non_string_bronze_column_fails_the_run_naming_it(lake, key):
 
     with pytest.raises(Exception, match=r"amount.*amountCents.*(bigint|int64|long)"):
         lake.silver(silver_config(lake.source_id, columns=cols))
+
+
+def sentinel_columns(**ts) -> list[dict]:
+    return [
+        {"name": "id", "source": "TransactionId"},
+        {"name": "updated_at", "source": "UpdatedAt"},
+        {"name": "branch", "source": "Branch Code", "trim": True, "null_if": ["N/A"], "map": {"JHB": "Johannesburg"}},
+        {"name": "amount", "source": "amountCents", "null_if": ["-1"]},  # an integer column: matched as text
+        {"name": "seen", "source": "UpdatedAt", **ts},
+    ]
+
+
+def test_db_sentinels_match_the_string_form_of_integer_and_timestamp_columns(lake):  # noqa: F811
+    lake.db.insert(
+        (1, "2026-11-20 08:00:00", " n/a ", -1),
+        (2, "9999-12-31 00:00:00", "JHB", 5),
+        (3, "2026-11-20 08:00:02", "CPT", 6),
+    )
+    lake.land()
+
+    cols = sentinel_columns(null_if=["9999-12-31 00:00:00"])
+    lake.silver(silver_config(lake.source_id, columns=cols))
+
+    rows = {r["id"]: r for r in lake.spark.table(lake.name()).collect()}
+    assert rows[1]["amount"] is None and rows[2]["amount"] == 5  # integer stays an integer
+    assert rows[2]["seen"] is None and rows[1]["seen"] is not None
+    assert (rows[2]["branch"], rows[3]["branch"]) == ("Johannesburg", "CPT")  # mapped; unmapped passes through
+    assert rows[1]["branch"] == "n/a"  # trim, but case was not set, so "N/A" does not match
+    assert all(r["_rescued_data"] is None for r in rows.values())
+
+
+def test_db_cast_failure_after_cleaning_is_rescued_with_the_raw_value_and_a_sentinel_is_not(lake):  # noqa: F811
+    lake.db.insert(
+        (1, "2026-11-20 08:00:00", " N/A ", 1),
+        (2, "2026-11-20 08:00:01", " 12x ", 2),
+        (3, "2026-11-20 08:00:02", " 7 ", 3),
+    )
+    lake.land()
+    cols = columns(trim=True, null_if=["N/A"], type="int")
+
+    lake.silver(silver_config(lake.source_id, columns=cols))
+
+    rows = {r["id"]: r for r in lake.spark.table(lake.name()).collect()}
+    assert (rows[1]["branch"], rows[1]["_rescued_data"]) == (None, None)
+    assert (rows[2]["branch"], rows[2]["_rescued_data"]) == (None, '{"branch":" 12x "}')
+    assert (rows[3]["branch"], rows[3]["_rescued_data"]) == (7, None)
