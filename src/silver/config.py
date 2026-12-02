@@ -42,6 +42,7 @@ class ApiColumn:
     # cleaning (S12), on the value's text before the cast to `type`
     trim: bool = False
     case: str | None = None  # "lower" | "upper"
+    expr: str | None = None  # Spark SQL over the column's own name (its value after the earlier steps)
 
     @property
     def top_key(self) -> str:
@@ -50,7 +51,7 @@ class ApiColumn:
     @property
     def cleans(self) -> bool:
         """Whether any cleaning is set: such a column is extracted as text, cleaned, then cast."""
-        return self.trim or self.case is not None
+        return self.trim or self.case is not None or self.expr is not None
 
 
 @dataclass(frozen=True)
@@ -61,11 +62,12 @@ class DbColumn:
     # cleaning (S12), on the value's text before the cast; a non-string bronze column fails the run when read
     trim: bool = False
     case: str | None = None  # "lower" | "upper"
+    expr: str | None = None  # Spark SQL over the column's own name (its value after the earlier steps)
 
     @property
     def cleans(self) -> bool:
         """Whether any cleaning is set: such a column is read as text, cleaned, then cast."""
-        return self.trim or self.case is not None
+        return self.trim or self.case is not None or self.expr is not None
 
 
 @dataclass(frozen=True)
@@ -174,6 +176,9 @@ class SilverConfig:
                     _text(c.type, f"columns[{i}].type")
             _cleaning(c, f"columns[{i}]")
             names.append(c.name)
+        for i, c in enumerate(self.columns):
+            if c.expr is not None:
+                _expr_names_only_itself(c, self.columns, f"columns[{i}].expr")
         for i, d in enumerate(self.derived):
             _text(d.expr, f"derived[{i}].expr")
             if not isinstance(d.name, str) or not _COLUMN.match(d.name):
@@ -225,6 +230,33 @@ def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:
         raise ConfigError(f"{where}.trim must be true or false, got {c.trim!r}")
     if c.case is not None and c.case not in CASES:
         raise ConfigError(f"{where}.case must be one of {CASES}, got {c.case!r}")
+    if c.expr is not None:
+        _text(c.expr, f"{where}.expr")
+
+
+_QUOTED = re.compile(r"'(?:[^'\\]|\\.|'')*'|\"(?:[^\"\\]|\\.)*\"")  # string literals
+_IDENT = re.compile(r"`((?:[^`]|``)+)`|([A-Za-z_][A-Za-z0-9_]*)(\s*\()?")
+
+
+def _expr_names_only_itself(c: ApiColumn | DbColumn, columns: tuple, where: str) -> None:
+    """An `expr` may name only its own column (S12). Best effort: a name in a string literal is ignored, and an
+    identifier followed by `(` is a function. A bronze column that is not configured cannot be seen here."""
+    others: dict[str, str] = {}
+    for o in columns:
+        if o is c:
+            continue
+        for n in (o.name, getattr(o, "source", None)):
+            if n is not None and n.lower() != c.name.lower():
+                others[n.lower()] = n
+    for m in _IDENT.finditer(_QUOTED.sub("''", c.expr)):
+        word = m.group(1) or m.group(2)
+        if m.group(3) and not m.group(1):
+            continue
+        if word.replace("``", "`").lower() in others:
+            raise ConfigError(
+                f"{where} names the other column {others[word.replace('``', '`').lower()]!r}: an expr may name "
+                f"only its own column {c.name!r}. Cross-column work is `derived` or a custom job"
+            )
 
 
 def _names(value: Any, where: str, required: bool = False) -> tuple[str, ...]:

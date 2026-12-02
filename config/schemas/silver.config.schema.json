@@ -121,7 +121,8 @@
         "path": {"type": "string", "pattern": "^\\$\\.", "description": "JSON path into payload, e.g. $.detail.amount.value"},
         "type": {"$ref": "#/$defs/sparkType", "description": "Spark SQL type; a value failing the cast is null and goes to _rescued_data."},
         "trim": {"$ref": "#/$defs/trim"},
-        "case": {"$ref": "#/$defs/case"}
+        "case": {"$ref": "#/$defs/case"},
+        "expr": {"$ref": "#/$defs/columnExpr"}
       }
     },
     "trim": {
@@ -133,6 +134,12 @@
       "enum": ["lower", "upper", null],
       "description": "Cleaning (S12): lower or upper case the value's text, after trim and before the cast to type."
     },
+    "columnExpr": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Cleaning (S12): Spark SQL giving the column's pre-cast value. It names only its own column, which means the value after trim, case, null_if and map; naming another column is rejected (PYTHON_ONLY). Runs under ANSI mode: a bad cast inside it fails the run."
+    },
     "dbColumn": {
       "type": "object",
       "additionalProperties": false,
@@ -142,7 +149,8 @@
         "source": {"type": "string", "minLength": 1, "description": "The bronze (source) column name."},
         "type": {"oneOf": [{"$ref": "#/$defs/sparkType"}, {"type": "null"}], "description": "Optional Spark SQL cast."},
         "trim": {"$ref": "#/$defs/trim"},
-        "case": {"$ref": "#/$defs/case"}
+        "case": {"$ref": "#/$defs/case"},
+        "expr": {"$ref": "#/$defs/columnExpr"}
       }
     },
     "derived": {

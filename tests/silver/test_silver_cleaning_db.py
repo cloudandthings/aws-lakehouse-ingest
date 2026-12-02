@@ -53,3 +53,15 @@ def test_cleaning_a_non_string_bronze_column_fails_the_run_naming_it(lake, key):
 
     with pytest.raises(Exception, match=r"amount.*amountCents.*(bigint|int64|long)"):
         lake.silver(silver_config(lake.source_id, columns=cols))
+
+
+def test_expr_on_db_columns_runs_after_trim_and_on_the_text_of_non_string_columns(lake):  # noqa: F811
+    lake.db.insert((1, "2026-11-20 08:00:00", "  jhb  ", 1050), (2, "2026-11-20 08:00:01", "CPT", 7))
+    lake.land()
+    cols = columns(trim=True, expr="'br-' || branch")
+    cols[3] = {"name": "amount", "source": "amountCents", "type": "int", "expr": "amount - 50"}
+
+    lake.silver(silver_config(lake.source_id, columns=cols))
+
+    rows = {r["id"]: (r["branch"], r["amount"]) for r in lake.spark.table(lake.name()).collect()}
+    assert rows == {1: ("br-jhb", 1000), 2: ("br-CPT", -43)}  # -43: the text "7" minus 50, cast
