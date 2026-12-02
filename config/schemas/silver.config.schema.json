@@ -119,8 +119,19 @@
       "properties": {
         "name": {"$ref": "#/$defs/column"},
         "path": {"type": "string", "pattern": "^\\$\\.", "description": "JSON path into payload, e.g. $.detail.amount.value"},
-        "type": {"$ref": "#/$defs/sparkType", "description": "Spark SQL type; a value failing the cast is null and goes to _rescued_data."}
+        "type": {"$ref": "#/$defs/sparkType", "description": "Spark SQL type; a value failing the cast is null and goes to _rescued_data."},
+        "trim": {"$ref": "#/$defs/trim"},
+        "case": {"$ref": "#/$defs/case"}
       }
+    },
+    "trim": {
+      "type": "boolean",
+      "default": false,
+      "description": "Cleaning (S12): remove BOM, zero-width and control characters (not tab, LF, CR), turn every Unicode space into a space, collapse runs, trim both ends. Runs on the value's text, before the cast to type."
+    },
+    "case": {
+      "enum": ["lower", "upper", null],
+      "description": "Cleaning (S12): lower or upper case the value's text, after trim and before the cast to type."
     },
     "dbColumn": {
       "type": "object",

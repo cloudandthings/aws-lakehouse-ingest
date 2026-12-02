@@ -117,6 +117,7 @@ def test_schema_enums_match_code():
     assert _enum(SILVER, "properties", "kind") == silver_config.KINDS
     assert _enum(SILVER, "properties", "write_mode") == silver_config.WRITE_MODES
     assert _enum(SILVER, "properties", "history_partition") == silver_config.HISTORY_PARTITIONS
+    assert _enum(SILVER, "$defs", "case") == silver_config.CASES
     assert SILVER.schema["$defs"]["name"]["pattern"] == silver_config._NAME.pattern
     assert SILVER.schema["$defs"]["column"]["pattern"] == silver_config._COLUMN.pattern
     assert SILVER.schema["$defs"]["glue"]["properties"]["worker_type"]["pattern"] == silver_config._WORKER_TYPE.pattern
@@ -427,6 +428,15 @@ SILVER_CASES = [
     ("columns.0.name", "OrderId", False),
     ("columns.0.name", "_order_id", False),  # "_" is for metadata columns
     ("columns.1.name", "order_id", PYTHON_ONLY),  # duplicate
+    ("columns.1.trim", True, True),
+    ("columns.1.trim", False, True),
+    ("columns.1.trim", "yes", False),
+    ("columns.1.trim", None, False),
+    ("columns.1.case", "lower", True),
+    ("columns.1.case", "upper", True),
+    ("columns.1.case", "title", False),
+    ("columns.1.case", None, True),
+    ("columns.2.trim", True, True),  # a non-string column: cleaned as text, then cast
     ("key", [], False),
     ("key", DEL, False),
     ("key", ["order_id", "order_id"], False),
@@ -477,6 +487,7 @@ SILVER_DB_CASES = [
     ("columns.0.type", None, True),
     ("columns.0.path", "$.x", False),  # an api column key on a db config
     ("columns.0.source", "", False),
+    ("columns.0.trim", True, False),  # db cleaning is not built yet
     ("write_mode", "append", False),  # append needs a cursor
     ("cursor", "amount", True),
     ("soft_delete", "amount < 0", True),  # write_mode defaults to scd2

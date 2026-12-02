@@ -8,7 +8,8 @@ History modes, columns and deletes are in [scd2.md](scd2.md).
 
 **Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
 modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
-(tombstones from `full` snapshots, `soft_delete`, the snapshot guard).
+(tombstones from `full` snapshots, `soft_delete`, the snapshot guard), and column
+[cleaning](#column-cleaning-trim-and-case) with `trim` and `case` on api columns.
 
 ## Job arguments
 
@@ -57,7 +58,8 @@ The keys are the table in [silver/design.md S3](design.md#s3-the-config); unknow
 are rejected.
 
 - `source_id` and `table` match `^[a-z][a-z0-9_]*$` with no `__`.
-- api `columns`: `{name, path, type}`; `path` starts with `$.`, `type` is a Spark SQL type.
+- api `columns`: `{name, path, type, trim?, case?}`; `path` starts with `$.`, `type` is a Spark
+  SQL type, `trim` is `true` or `false` and `case` is `lower` or `upper`.
   db `columns`: `{name, source, type?}`. Column and `derived` names are lower case, start with
   a letter (a leading `_` is for metadata columns) and are unique.
 - `key` (at least one), `cursor` and `hash_exclude` name configured columns. `append` needs a `cursor`.
@@ -74,7 +76,7 @@ are rejected.
 |---|---|
 | `source_id`, `table` | Bronze source and table; the silver table is `silver.<source_id>__<table>` |
 | `kind` | `api` or `db`: which bronze reader |
-| `columns` | Required. api: `[{name, path, type}]`; db: `[{name, source, type?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source` |
+| `columns` | Required. api: `[{name, path, type, trim?, case?}]`; db: `[{name, source, type?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the api [cleaning](#column-cleaning-trim-and-case) keys `trim` and `case` |
 | `key` | Silver column names forming the business key |
 | `cursor` | Column holding the source change time (`_valid_from` for `scd2`) |
 | `hash_exclude` | Columns left out of `_row_hash` (`scd2`) |
@@ -94,6 +96,46 @@ are rejected.
 **Hard deletes are undetectable in `incremental` and `backfill` runs**: a record that simply
 stops appearing looks the same as one that did not change. Use `soft_delete` or a periodic
 `full` run ([scd2.md](scd2.md#deletes)).
+
+## Column cleaning: `trim` and `case`
+
+Cleaning changes one column's source value into its silver value
+([glossary](../glossary.md)). An api column may set:
+
+| Key | Meaning |
+|---|---|
+| `trim` | `true`: remove the BOM (`U+FEFF`), zero-width characters (`U+200B` to `U+200D`) and control characters other than tab, LF and CR; turn every Unicode space (NBSP, `U+3000`, line and paragraph separators...), tab, LF and CR into a space; collapse each run of spaces to one; trim both ends. Default `false`. Spark's own `trim` removes only the ASCII space; this one does all of the above |
+| `case` | `lower` or `upper`: the case of the text. Default: unchanged |
+
+The steps run in a **fixed order**, whatever the order of the keys: `trim`, then `case`, then
+the cast to `type`. All of it happens while bronze is read, so the null key and cursor checks,
+deduplication, `_row_hash`, `derived` and `filter` see the cleaned value. A text that is empty
+after `trim` stays `""`; it is not null.
+
+A column with cleaning is extracted as **text** (`try_variant_get(payload, path, 'string')`),
+cleaned, then cast with `try_cast`; a column without cleaning is extracted directly as its
+`type`, exactly as before. If the cleaned value is not null and the cast fails, the column is
+null and `_rescued_data` holds the raw source value, as for an uncleaned column. For a JSON
+number cast to `double`, `float` or `decimal`, both extractions give the same value. They differ
+where Spark's variant cast is looser than its text cast; with cleaning, these values are null and
+rescued:
+
+- a JSON number with a fraction or an exponent (`10.5`, `1e2`) cast to an integer type (the
+  direct extraction truncates it);
+- a JSON number cast to `boolean`, `timestamp` or `date`, and a JSON boolean cast to a number.
+
+Cleaning is meant for text. On a number, it only matters for the above.
+
+**Risks the developer owns.** Nothing guards or warns about these:
+
+1. **A rule change opens versions.** Changing cleaning changes the silver value and so
+   `_row_hash`: in `scd2`, every key seen again opens a version that reflects only the rule
+   change. For history without such versions, use a new `table` name and a backfill.
+2. **Cleaning a `key` or `cursor` differently splits entities.** `" abc"` and `"ABC"` under
+   `trim` and `case: upper` are one entity, but versions stored under the old form of a key stay
+   open until a `full` run tombstones them, and a cursor change can reorder a timeline.
+3. **`trim` collapses multi-line text.** It joins the lines of addresses and notes; leave it off
+   free-text columns.
 
 ## Expressions: `derived` and `filter`
 

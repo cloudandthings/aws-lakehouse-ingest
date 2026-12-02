@@ -18,6 +18,7 @@ from bronze.common.layout import partition_folder
 KINDS = ("api", "db")
 WRITE_MODES = ("scd2", "scd1", "append")
 HISTORY_PARTITIONS = ("years", "months")
+CASES = ("lower", "upper")  # column cleaning `case` (S12)
 MODES = ("incremental", "full", "backfill")
 # source_id and table: `<source_id>__<table>` must split unambiguously and be a Glue name (no "__" inside)
 _NAME = re.compile(r"^(?!.*__)[a-z][a-z0-9_]*$")
@@ -38,10 +39,18 @@ class ApiColumn:
     name: str  # silver column
     path: str  # JSON path into `payload`, e.g. "$.detail.amount.value"
     type: str  # Spark SQL type, e.g. "decimal(18,2)"
+    # cleaning (S12), on the value's text before the cast to `type`
+    trim: bool = False
+    case: str | None = None  # "lower" | "upper"
 
     @property
     def top_key(self) -> str:
         return self.path.removeprefix("$.").split(".")[0].split("[")[0]
+
+    @property
+    def cleans(self) -> bool:
+        """Whether any cleaning is set: such a column is extracted as text, cleaned, then cast."""
+        return self.trim or self.case is not None
 
 
 @dataclass(frozen=True)
@@ -151,6 +160,7 @@ class SilverConfig:
                 _text(c.type, f"columns[{i}].type")
                 if not isinstance(c.path, str) or not c.path.startswith("$."):
                     raise ConfigError(f'columns[{i}].path must be a JSON path starting with "$.": {c.path!r}')
+                _cleaning(c, f"columns[{i}]")
             else:
                 _text(c.source, f"columns[{i}].source")
                 if c.type is not None:
@@ -200,6 +210,13 @@ class SilverConfig:
         days = self.quarantine_retention_days
         if days is not None and (not _integer(days) or days < 1):
             raise ConfigError(f"quarantine_retention_days must be an integer >= 1, got {days!r}")
+
+
+def _cleaning(c: ApiColumn, where: str) -> None:
+    if not isinstance(c.trim, bool):
+        raise ConfigError(f"{where}.trim must be true or false, got {c.trim!r}")
+    if c.case is not None and c.case not in CASES:
+        raise ConfigError(f"{where}.case must be one of {CASES}, got {c.case!r}")
 
 
 def _names(value: Any, where: str, required: bool = False) -> tuple[str, ...]:
