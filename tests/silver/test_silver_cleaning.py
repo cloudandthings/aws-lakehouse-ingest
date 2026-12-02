@@ -192,5 +192,5 @@ def test_an_expr_that_raises_under_ansi_fails_the_run(lakes):
         {"name": "updated_at", "path": "$.updatedAt", "type": "timestamp"},
     ]
 
-    with pytest.raises(Exception, match="CAST_INVALID_INPUT|cannot be cast"):
+    with pytest.raises(Exception, match=r"CAST_INVALID_INPUT|cannot be cast"):
         lake.silver(silver_config(lake.source_id, columns=cols))

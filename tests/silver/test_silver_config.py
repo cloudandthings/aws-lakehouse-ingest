@@ -69,7 +69,8 @@ def test_bad_cleaning_keys_are_rejected(cleaning, message):
 def test_column_expr_is_read_on_api_and_db_columns():
     cfg = SilverConfig.from_dict(_api_column(expr="upper(id)"))
     assert (cfg.columns[0].expr, cfg.columns[1].expr) == ("upper(id)", None)
-    db = {"source_id": "s", "table": "t", "kind": "db", "key": ["a"], "columns": [{"name": "a", "source": "A", "expr": "a"}]}
+    column = {"name": "a", "source": "A", "expr": "a"}
+    db = {"source_id": "s", "table": "t", "kind": "db", "key": ["a"], "columns": [column]}
     assert SilverConfig.from_dict(db).columns[0].expr == "a"
 
 
