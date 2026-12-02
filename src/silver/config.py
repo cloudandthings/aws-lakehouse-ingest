@@ -130,6 +130,12 @@ class SilverConfig:
     snapshot_guard: float = 0.5
     glue: GlueSizing = field(default_factory=GlueSizing)
     quarantine_retention_days: int | None = None
+    string_cleaning: dict[str, Any] = field(default_factory=dict)  # table-level trim/case/null_if/map (S12)
+
+    def db_column(self, c: DbColumn, bronze_is_string: bool) -> DbColumn:
+        """A db column as read: an untyped or `string` one takes `string_cleaning` only when its bronze type is
+        string, which only the reader sees."""
+        return self._if_string.get(c.name, c) if bronze_is_string else c
 
     @property
     def silver_table(self) -> str:
@@ -172,6 +178,19 @@ class SilverConfig:
         if not isinstance(derived, list):
             raise ConfigError("derived: expected a list")
         glue = data.get("glue", {})
+        string_cleaning = _string_cleaning(data.get("string_cleaning", {}))
+        # table-level keys fill the keys a string column does not set; an untyped db column waits for the reader
+        raw = columns if all(isinstance(c, dict) for c in columns) else []
+        if kind == "api":
+            columns = [_with_table_cleaning(c, string_cleaning) for c in raw] or columns
+        string_typed = {
+            c["name"]: _build(column_cls, {**string_cleaning, **c}, f"columns[{i}]")
+            for i, c in enumerate(raw)
+            if kind == "db"
+            and string_cleaning
+            and _is_string_type(c.get("type")) is not False
+            and isinstance(c.get("name"), str)
+        }
         cfg = _build(
             cls,
             data,
@@ -182,8 +201,12 @@ class SilverConfig:
             key=_names(data.get("key"), "key", required=True),
             hash_exclude=_names(data.get("hash_exclude", []), "hash_exclude"),
             partition_by=_names(data.get("partition_by", []), "partition_by"),
+            string_cleaning=string_cleaning,
         )
+        object.__setattr__(cfg, "_if_string", string_typed)
         cfg._validate()
+        for c in string_typed.values():
+            _cleaning(c, f"columns[{c.name}]")
         return cfg
 
     def _validate(self) -> None:
@@ -252,6 +275,32 @@ class SilverConfig:
         days = self.quarantine_retention_days
         if days is not None and (not _integer(days) or days < 1):
             raise ConfigError(f"quarantine_retention_days must be an integer >= 1, got {days!r}")
+
+
+STRING_CLEANING_KEYS = ("trim", "case", "null_if", "map")
+
+
+def _string_cleaning(value: Any) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ConfigError(f"string_cleaning: expected an object, got {value!r}")
+    unknown = sorted(set(value) - set(STRING_CLEANING_KEYS))
+    if unknown:
+        raise ConfigError(f"string_cleaning: unknown keys {unknown}; allowed {sorted(STRING_CLEANING_KEYS)}")
+    _cleaning(_build(DbColumn, {"name": "x", "source": "x", **value}, "string_cleaning"), "string_cleaning")
+    return dict(value)
+
+
+def _with_table_cleaning(column: dict, string_cleaning: dict[str, Any]) -> dict:
+    """`column` with the table's `string_cleaning` for the keys it does not set, if its type is string.
+    A db column is left alone here (see `SilverConfig.db_column`)."""
+    return {**string_cleaning, **column} if _is_string_type(column.get("type")) else column
+
+
+def _is_string_type(type_: Any) -> bool | None:
+    """True for `string`, None for no type, False for any other."""
+    if type_ is None:
+        return None
+    return isinstance(type_, str) and type_.strip().lower() == "string"
 
 
 def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:

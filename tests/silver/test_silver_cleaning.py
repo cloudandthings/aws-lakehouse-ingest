@@ -255,3 +255,33 @@ def test_expr_sees_the_value_after_null_if_and_map(lakes):
 
     rows = lake.rows()
     assert [rows[k]["price"] for k in ("EV-1", "EV-2", "EV-3")] == ["10!", "was-null!", "5!"]
+
+
+def test_table_string_cleaning_applies_to_string_columns_only_and_a_column_overrides_key_by_key(lakes):
+    lake = lakes()
+    lake.land(
+        record(1, status="  Open ", code="  n/a ", note=" n/a ", qty="n/a"),
+        record(2, status=" CLOSED", code=" ok ", note=" ok ", qty="6"),
+    )
+    cfg = silver_config(
+        lake.source_id,
+        string_cleaning={"trim": True, "case": "lower", "null_if": ["n/a"]},
+        columns=[
+            {"name": "id", "path": "$.id", "type": "string", "case": None},  # table case "lower" is overridden
+            {"name": "status", "path": "$.status", "type": "string"},
+            {"name": "code", "path": "$.code", "type": "string", "null_if": []},  # no sentinels
+            {"name": "note", "path": "$.note", "type": "string", "trim": False},  # no trim: " n/a " is not a sentinel
+            {"name": "qty", "path": "$.qty", "type": "int"},  # not a string: untouched, so "n/a" fails the cast
+            {"name": "updated_at", "path": "$.updatedAt", "type": "timestamp"},
+        ],
+    )
+
+    lake.silver(cfg)
+
+    rows = lake.rows()
+    assert rows["EV-1"]["id"] == "EV-1"  # the id's own case: None beats the table's "lower"
+    assert (rows["EV-1"]["status"], rows["EV-2"]["status"]) == ("open", "closed")
+    assert (rows["EV-1"]["code"], rows["EV-2"]["code"]) == ("n/a", "ok")
+    assert (rows["EV-1"]["note"], rows["EV-2"]["note"]) == (" n/a ", " ok ")
+    assert rows["EV-2"]["qty"] == 6 and rows["EV-1"]["qty"] is None
+    assert rows["EV-1"]["_rescued_data"] is not None and rows["EV-2"]["_rescued_data"] is None

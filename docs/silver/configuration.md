@@ -80,6 +80,7 @@ are rejected.
 | `source_id`, `table` | Bronze source and table; the silver table is `silver.<source_id>__<table>` |
 | `kind` | `api` or `db`: which bronze reader |
 | `columns` | Required. api: `[{name, path, type, ...}]`; db: `[{name, source, type?, ...}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning) keys `trim`, `case`, `null_if`, `map`, `expr`, `format`, `source_timezone` and `ignore_stated_offset` (api and db) |
+| `string_cleaning` | Optional `{trim?, case?, null_if?, map?}`: [column cleaning](#table-level-string_cleaning) for every string column |
 | `key` | Silver column names forming the business key. Its column's cleaning applies first: `" abc"` and `"ABC"` under `trim` and `case: upper` are one entity, and a key that `null_if` nulls is [quarantined](#quarantine). **Changing a key column's cleaning on an existing table splits entities** and every key seen again opens a version ([risks](#column-cleaning)); use a new `table` name and a backfill instead |
 | `cursor` | Column holding the source change time (`_valid_from` for `scd2`, the newer-wins rule for `scd1`). It is read cleaned, so `format` and `source_timezone` on it apply. **Changing its cleaning on an existing table can reorder timelines** and rule changes open versions ([risks](#column-cleaning)); use a new `table` name and a backfill instead |
 | `hash_exclude` | Columns left out of `_row_hash` (`scd2`) |
@@ -115,6 +116,23 @@ Cleaning changes one column's source value into its silver value
 | `format` | `type` `date` or `timestamp` only: how the text is parsed. One Spark datetime pattern (`dd/MM/yyyy`, `dd/MM/yyyy HH:mm`), or `epoch_s` / `epoch_ms` (seconds or milliseconds since 1970-01-01 UTC). Default: Spark's own cast. See [dates and times](#dates-and-times-format-source_timezone-ignore_stated_offset) |
 | `source_timezone` | `type` `timestamp` only: an IANA time zone (`Africa/Johannesburg`, `Europe/London`). A value without an offset is wall-clock time in that zone and is stored in UTC; a value with an offset keeps it. Default: none (a value without an offset is UTC) |
 | `ignore_stated_offset` | With `source_timezone` only: `true` strips a stated `Z` or `±hh:mm` first, so every value is read as wall-clock time in `source_timezone`. For sources that label local time as UTC. Default `false` |
+
+### Table-level `string_cleaning`
+
+`string_cleaning` sets `trim`, `case`, `null_if` and `map` once for the table (any other key is
+rejected; the values follow the rules above). It applies to every column whose silver value is a
+string:
+
+- api: a column with `type: string`.
+- db: a column with `type: string` or no `type`, **whose bronze column is a string**. A db column
+  over an integer or timestamp bronze column is left alone, so a table setting never fails a run
+  the way a column's own `trim` does on a non-string column.
+
+A column of any other type is untouched. A column's own keys override the table's **key by key**:
+`"trim": false` turns trim off for that column, `"null_if": []` removes the sentinels, and
+`"case": null` keeps its case; keys the column does not set come from the table. `map` and
+`null_if` replace the table's whole value, they do not merge. `expr`, `format` and the time zone
+keys are column-only.
 
 The steps run in a **fixed order**, whatever the order of the keys: `trim`, `case`, `null_if`, `map`, then `expr`,
 then the cast to `type` (parsed with `format` when set), then `source_timezone`. All of it happens
