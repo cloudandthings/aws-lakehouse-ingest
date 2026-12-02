@@ -140,3 +140,46 @@ def test_an_api_number_cast_to_boolean_or_timestamp_is_rescued_when_read_as_text
     assert direct["10.005"]["flag"] is True and direct["10.005"]["at"] is not None  # epoch seconds
     assert (text["10.005"]["flag"], text["10.005"]["at"]) == (None, None)
     assert text["10.005"]["_rescued_data"] == '{"flag":"10.005","at":"10.005"}'
+
+
+def sentinel_config(lake, **ov):
+    return silver_config(
+        lake.source_id,
+        columns=[
+            {"name": "id", "path": "$.id", "type": "string"},
+            {"name": "status", "path": "$.status", "type": "string", "trim": True, "case": "lower",
+             "null_if": ["n/a", ""], "map": {"o": "open", "c": "closed"}},
+            {"name": "active", "path": "$.active", "type": "boolean", "map": {"Y": "true", "N": "false"}},
+            {"name": "qty", "path": "$.qty", "type": "int", "null_if": ["-1"]},
+            {"name": "updated_at", "path": "$.updatedAt", "type": "timestamp"},
+        ],
+        **ov,
+    )  # fmt: skip
+
+
+def test_sentinels_become_null_and_mapped_values_are_replaced_after_trim_and_case(lakes):
+    lake = lakes()
+    lake.land(
+        record(1, status=" N/A ", active="Y", qty=-1),
+        record(2, status="  ", active="N", qty=4),  # empty after trim: a sentinel
+        record(3, status="O", active="maybe", qty="-1"),  # mapped after case; "maybe" is unmapped
+        record(4, status="Pending", active=True, qty=None),  # unmapped passes through
+    )
+
+    lake.silver(sentinel_config(lake))
+
+    rows = lake.rows()
+    assert {k: r["status"] for k, r in rows.items()} == {"EV-1": None, "EV-2": None, "EV-3": "open", "EV-4": "pending"}
+    assert {k: r["active"] for k, r in rows.items()} == {"EV-1": True, "EV-2": False, "EV-3": None, "EV-4": True}
+    assert {k: r["qty"] for k, r in rows.items()} == {"EV-1": None, "EV-2": 4, "EV-3": None, "EV-4": None}
+
+
+def test_a_failed_cast_after_cleaning_is_rescued_raw_and_a_sentinel_is_not(lakes):
+    lake = lakes()
+    lake.land(record(1, status="x", active="maybe", qty=-1), record(2, status="x", active="Y", qty=" 3x "))
+
+    lake.silver(sentinel_config(lake))
+
+    rows = lake.rows()
+    assert json.loads(rows["EV-1"]["_rescued_data"]) == {"active": '"maybe"'}  # the raw JSON text; qty -1 is a sentinel
+    assert json.loads(rows["EV-2"]["_rescued_data"]) == {"qty": '" 3x "'}  # raw, not the cleaned text

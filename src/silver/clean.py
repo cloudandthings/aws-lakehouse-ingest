@@ -1,7 +1,7 @@
 """Column cleaning (docs/silver/design.md S12): one configured column's cleaning as one Spark `Column`.
 
-The steps run on the value's text in a fixed order: `trim`, then `case`. The reader casts the result to the
-column's `type`. config.py holds the keys and stays free of Spark; this module holds what they mean.
+The steps run on the value's text in a fixed order: `trim`, `case`, `null_if`, then `map`. The reader casts the
+result to the column's `type`. config.py holds the keys and stays free of Spark; this module holds what they mean.
 """
 
 from __future__ import annotations
@@ -30,4 +30,9 @@ def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
         text = F.lower(text)
     elif c.case == "upper":
         text = F.upper(text)
+    if c.null_if:
+        text = F.when(~text.isin(*c.null_if), text)  # a null text stays null; a sentinel matches no branch
+    if c.map:
+        pairs = [F.lit(x) for kv in c.map.items() for x in kv]
+        text = F.coalesce(F.create_map(*pairs)[text], text)  # unmapped (or null) passes through
     return text
