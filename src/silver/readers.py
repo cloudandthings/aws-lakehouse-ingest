@@ -12,7 +12,7 @@ from datetime import date
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from .config import SilverConfig
+from .config import ApiColumn, DbColumn, SilverConfig
 
 LOAD_ID_FROM_FILE = r"/([0-9]+\.[0-9]+)\.[^/]+\.parquet$"  # {load_id}.{file_id}.parquet
 # Metadata columns every reader adds; `_landed_at` orders re-landed copies and is not written by scd1/append
@@ -26,6 +26,33 @@ class Batch:
     rejects: DataFrame  # `reason` plus the bronze reference: rows that cannot reach silver
     # The key of every reject whose key could be read: present in a `full` snapshot, so never tombstoned
     rejected_keys: DataFrame
+
+
+@dataclass(frozen=True)
+class ColumnRead:
+    """One configured column as a reader extracts it: the step cleaning will sit inside (S12).
+
+    `raw` is the source value, `typed` the silver value (aliased to the column name), and `rescued` the
+    column's `_rescued_data` entry (`struct<k, v>`), null when there is none; None when the column can
+    never be rescued (a db column without `type`).
+    """
+
+    raw: Column
+    typed: Column
+    rescued: Column | None
+
+
+def _rescue_entry(name: str, value: Column) -> Column:
+    return F.struct(F.lit(name).alias("k"), value.alias("v"))
+
+
+def _rescued_data(reads: list[ColumnRead]) -> Column:
+    """`_rescued_data`: a JSON object of the columns whose value failed its cast, null when none did."""
+    entries = [r.rescued for r in reads if r.rescued is not None]
+    if not entries:
+        return F.lit(None).cast("string")
+    rescued = F.filter(F.array(*entries), lambda x: x.isNotNull())
+    return F.when(F.size(rescued) > 0, F.to_json(F.map_from_entries(rescued)))
 
 
 def _rejected_keys(cfg: SilverConfig, flagged: DataFrame) -> DataFrame:
@@ -92,23 +119,14 @@ def read_api(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str
     if bronze is None:
         return None
     df = bronze.withColumn("_v", F.try_parse_json("payload"))
-    typed = [F.try_variant_get("_v", c.path, c.type).alias(c.name) for c in cfg.columns]
-    raw = [F.variant_get("_v", c.path, "variant") for c in cfg.columns]
-    failed = [
-        F.when(
-            r.isNotNull() & ~F.is_variant_null(r) & F.try_variant_get("_v", c.path, c.type).isNull(),
-            F.struct(F.lit(c.name).alias("k"), F.to_json(r).alias("v")),
-        )
-        for c, r in zip(cfg.columns, raw, strict=True)
-    ]
-    rescued = F.filter(F.array(*failed), lambda x: x.isNotNull())
+    reads = [_read_api_column(c) for c in cfg.columns]
     known = sorted({c.top_key for c in cfg.columns})
     unknown = F.array_except(
         F.coalesce(F.json_object_keys("payload"), F.array().cast("array<string>")), F.array(*[F.lit(k) for k in known])
     )
     parsed = df.select(
-        *typed,
-        F.when(F.size(rescued) > 0, F.to_json(F.map_from_entries(rescued))).alias("_rescued_data"),
+        *[r.typed for r in reads],
+        _rescued_data(reads).alias("_rescued_data"),
         F.when(F.size(unknown) > 0, unknown).alias("_unknown_keys"),
         BRONZE_LOAD_ID,
         F.col("fetched_at").alias(LANDED_AT),
@@ -127,6 +145,14 @@ def read_api(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str
         "reason", "record_id", "payload", "payload_raw", BRONZE_LOAD_ID, LANDED_AT
     )
     return Batch(rows, rejects, _rejected_keys(cfg, flagged))
+
+
+def _read_api_column(c: ApiColumn) -> ColumnRead:
+    """An api column from the parsed payload `_v`: rescued when present, not JSON null, and failing its cast."""
+    raw = F.variant_get("_v", c.path, "variant")
+    typed = F.try_variant_get("_v", c.path, c.type)
+    failed = raw.isNotNull() & ~F.is_variant_null(raw) & typed.isNull()
+    return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, F.to_json(raw))))
 
 
 def _reject_reason(cfg: SilverConfig) -> Column:
@@ -159,21 +185,11 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
     bronze = read_bronze(spark, bronze_root, cfg, mode, day)
     if bronze is None:
         return None
-    typed, failed = [], []
-    for c in cfg.columns:
-        src = F.col(f"`{c.source}`")
-        typed.append((src.try_cast(c.type) if c.type else src).alias(c.name))
-        if c.type:
-            entry = F.struct(F.lit(c.name).alias("k"), src.cast("string").alias("v"))
-            failed.append(F.when(src.isNotNull() & src.try_cast(c.type).isNull(), entry))
-    rescued_json = F.lit(None).cast("string")
-    if failed:
-        rescued = F.filter(F.array(*failed), lambda x: x.isNotNull())
-        rescued_json = F.when(F.size(rescued) > 0, F.to_json(F.map_from_entries(rescued)))
+    reads = [_read_db_column(c) for c in cfg.columns]
     everything = F.to_json(F.struct(*[F.col(f"`{f}`") for f in bronze.columns if f != BRONZE_LOAD_ID]))
     parsed = bronze.select(
-        *typed,
-        rescued_json.alias("_rescued_data"),
+        *[r.typed for r in reads],
+        _rescued_data(reads).alias("_rescued_data"),
         F.lit(None).cast("array<string>").alias("_unknown_keys"),
         BRONZE_LOAD_ID,
         F.col("_extracted_at").alias(LANDED_AT),
@@ -190,3 +206,13 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
         LANDED_AT,
     )
     return Batch(rows, rejects, _rejected_keys(cfg, flagged))
+
+
+def _read_db_column(c: DbColumn) -> ColumnRead:
+    """A db column from its bronze `source`: try_cast to `type` when set, rescued (as text) when the cast fails."""
+    raw = F.col(f"`{c.source}`")
+    if not c.type:
+        return ColumnRead(raw, raw.alias(c.name), None)
+    typed = raw.try_cast(c.type)
+    failed = raw.isNotNull() & typed.isNull()
+    return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw.cast("string"))))
