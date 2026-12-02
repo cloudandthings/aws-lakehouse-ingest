@@ -31,7 +31,7 @@ class Batch:
 
 @dataclass(frozen=True)
 class ColumnRead:
-    """One configured column as a reader extracts it: the step cleaning will sit inside (S12).
+    """One configured column as a reader extracts it: the step that holds cleaning (S12).
 
     `raw` is the source value, `typed` the silver value (aliased to the column name), and `rescued` the
     column's `_rescued_data` entry (`struct<k, v>`), null when there is none; None when the column can

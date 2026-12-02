@@ -24,7 +24,7 @@ def test_every_config_key_is_documented(cls):
 
 
 def test_every_write_mode_and_kind_is_documented():
-    values = (*config.KINDS, *config.WRITE_MODES, *config.HISTORY_PARTITIONS, *config.MODES)
+    values = (*config.KINDS, *config.WRITE_MODES, *config.CASES, *config.HISTORY_PARTITIONS, *config.MODES)
     assert not [v for v in values if f"`{v}`" not in DOC]
 
 
