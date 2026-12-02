@@ -118,3 +118,24 @@ def vf(lake) -> dict[str, str]:
 
     df = lake.spark.table(lake.name).select("id", F.date_format("_valid_from", "yyyy-MM-dd HH:mm:ss").alias("v"))
     return {r["id"]: r["v"] for r in df.collect()}
+
+
+@pytest.mark.parametrize("write_mode", ["scd2", "scd1", "append"])
+def test_table_string_cleaning_reaches_the_key_column(lakes, write_mode):  # noqa: F811
+    lake = lakes(write_mode)
+    lake.land(
+        record(1, code=" abc", status="a"),
+        record(2, code="ABC", status="a"),
+        record(3, code="N/A", status="b"),
+        record(4, code="xyz ", status="b"),
+    )
+    cfg = keyed_config(lake, write_mode)
+    cfg["string_cleaning"] = {"trim": True, "case": "upper", "null_if": ["N/A"]}
+    for col in cfg["columns"]:
+        for k in ("trim", "case"):
+            col.pop(k, None)
+
+    summary = lake.silver(cfg)
+
+    assert summary["rejects"] == 1
+    assert {r[0] for r in rows_of(lake, "code")} == {"ABC", "XYZ"}
