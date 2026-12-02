@@ -73,7 +73,7 @@ run "scheduled_dags" {
     condition = (
       yamldecode(output.dag_yaml).vendor__snapshot.schedule == "0 2 * * *"
       && yamldecode(output.dag_yaml).vendor__snapshot.timezone == "Europe/London"
-      && yamldecode(output.dag_yaml).vendor__snapshot.tags == ["vendor", "api_bronze"]
+      && yamldecode(output.dag_yaml).vendor__snapshot.tags == ["vendor", "bronze_api"]
     )
     error_message = "A group's DAG takes its schedule and timezone, tagged with the source and kind."
   }
@@ -203,7 +203,7 @@ run "manual_dag_with_windows" {
       contains(keys(yamldecode(output.dag_yaml).vendor__manual.params), "windows")
       && yamldecode(output.dag_yaml).vendor__manual.tasks[3].state_machine_arn == "arn:aws:states:eu-west-1:123456789012:stateMachine:vendor-backfill"
       && yamldecode(output.dag_yaml).vendor__manual.tasks[4].dependencies == ["ingest", "ingest_windows"]
-      && yamldecode(output.dag_yaml).vendor__manual.tags == ["vendor", "db_bronze"]
+      && yamldecode(output.dag_yaml).vendor__manual.tags == ["vendor", "bronze_db"]
     )
     error_message = "The windows param starts the backfill state machine; silver waits for either ingest."
   }
@@ -262,7 +262,7 @@ run "airflow_settings" {
       && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].pool == "shared"
       && yamldecode(output.dag_yaml).vendor__snapshot.tasks[1].aws_conn_id == "lake_aws"
       && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].aws_conn_id == "lake_aws"
-      && yamldecode(output.dag_yaml).vendor__snapshot.tags == ["vendor", "api_bronze", "team-a"]
+      && yamldecode(output.dag_yaml).vendor__snapshot.tags == ["vendor", "bronze_api", "team-a"]
     )
     error_message = "airflow.pool, aws_conn_id and tags reach the tasks and DAGs."
   }

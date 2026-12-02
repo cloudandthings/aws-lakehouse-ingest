@@ -110,7 +110,7 @@ locals {
     start_date      = var.airflow.start_date
     catchup         = false
     max_active_runs = 1
-    tags            = distinct(concat([var.source_id, "${var.kind}_bronze"], var.airflow.tags))
+    tags            = distinct(concat([var.source_id, "bronze_${var.kind}"], var.airflow.tags))
   }
 
   # --- Scheduled DAGs: one per group --------------------------------------------------
