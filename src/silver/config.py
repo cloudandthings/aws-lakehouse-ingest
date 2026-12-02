@@ -133,8 +133,8 @@ class SilverConfig:
     string_cleaning: dict[str, Any] = field(default_factory=dict)  # table-level trim/case/null_if/map (S12)
 
     def db_column(self, c: DbColumn, bronze_is_string: bool) -> DbColumn:
-        """A db column as read: an untyped one takes `string_cleaning` only when its bronze type is string,
-        which only the reader sees."""
+        """A db column as read: an untyped or `string` one takes `string_cleaning` only when its bronze type is
+        string, which only the reader sees."""
         return self._if_string.get(c.name, c) if bronze_is_string else c
 
     @property
@@ -181,11 +181,12 @@ class SilverConfig:
         string_cleaning = _string_cleaning(data.get("string_cleaning", {}))
         # table-level keys fill the keys a string column does not set; an untyped db column waits for the reader
         raw = columns if all(isinstance(c, dict) for c in columns) else []
-        columns = [_with_table_cleaning(c, string_cleaning) for c in raw] or columns
-        untyped = {
+        if kind == "api":
+            columns = [_with_table_cleaning(c, string_cleaning) for c in raw] or columns
+        string_typed = {
             c["name"]: _build(column_cls, {**string_cleaning, **c}, f"columns[{i}]")
             for i, c in enumerate(raw)
-            if kind == "db" and string_cleaning and c.get("type") is None and isinstance(c.get("name"), str)
+            if kind == "db" and string_cleaning and _is_string_type(c.get("type")) is not False and isinstance(c.get("name"), str)
         }
         cfg = _build(
             cls,
@@ -199,9 +200,9 @@ class SilverConfig:
             partition_by=_names(data.get("partition_by", []), "partition_by"),
             string_cleaning=string_cleaning,
         )
-        object.__setattr__(cfg, "_if_string", untyped)
+        object.__setattr__(cfg, "_if_string", string_typed)
         cfg._validate()
-        for c in untyped.values():
+        for c in string_typed.values():
             _cleaning(c, f"columns[{c.name}]")
         return cfg
 
@@ -288,11 +289,15 @@ def _string_cleaning(value: Any) -> dict[str, Any]:
 
 def _with_table_cleaning(column: dict, string_cleaning: dict[str, Any]) -> dict:
     """`column` with the table's `string_cleaning` for the keys it does not set, if its type is string.
-    An untyped db column is left alone here (see `SilverConfig.db_column`)."""
-    type_ = column.get("type")
-    if isinstance(type_, str) and type_.strip().lower() == "string":
-        return {**string_cleaning, **column}
-    return column
+    A db column is left alone here (see `SilverConfig.db_column`)."""
+    return {**string_cleaning, **column} if _is_string_type(column.get("type")) else column
+
+
+def _is_string_type(type_: Any) -> bool | None:
+    """True for `string`, None for no type, False for any other."""
+    if type_ is None:
+        return None
+    return isinstance(type_, str) and type_.strip().lower() == "string"
 
 
 def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:

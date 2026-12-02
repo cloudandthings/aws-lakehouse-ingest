@@ -111,3 +111,30 @@ def test_expr_on_db_columns_runs_after_trim_and_on_the_text_of_non_string_column
 
     rows = {r["id"]: (r["branch"], r["amount"]) for r in lake.spark.table(lake.name()).collect()}
     assert rows == {1: ("br-jhb", 1000), 2: ("br-CPT", -43)}  # -43: the text "7" minus 50, cast
+
+
+def test_table_string_cleaning_covers_string_and_untyped_string_columns_but_not_others(lake):  # noqa: F811
+    lake.db.insert(
+        (1, "2026-11-20 08:00:00", "  jhb ", 1),
+        (2, "2026-11-20 08:00:01", " N/A ", 2),
+    )
+    lake.land()
+    cols = [
+        {"name": "id", "source": "TransactionId", "type": "string"},  # typed string, from an integer column
+        {"name": "updated_at", "source": "UpdatedAt"},
+        {"name": "branch", "source": "Branch Code"},  # untyped, bronze string
+        {"name": "raw_branch", "source": "Branch Code", "trim": False},  # column override of trim
+        {"name": "amount", "source": "amountCents"},  # untyped, bronze integer: must not fail on trim
+    ]
+
+    lake.silver(
+        silver_config(
+            lake.source_id, columns=cols, string_cleaning={"trim": True, "case": "upper", "null_if": ["N/A"]}
+        )
+    )
+
+    rows = {r["id"]: r for r in lake.spark.table(lake.name()).collect()}
+    assert (rows["1"]["branch"], rows["2"]["branch"]) == ("JHB", None)
+    assert rows["1"]["raw_branch"] == "  JHB "  # case still applies; trim was turned off
+    assert rows["2"]["raw_branch"] == " N/A "  # the sentinel does not match untrimmed
+    assert (rows["1"]["amount"], rows["2"]["amount"]) == (1, 2)  # integers untouched

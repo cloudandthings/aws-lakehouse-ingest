@@ -200,10 +200,11 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
     if bronze is None:
         return None
     types = {f.name: f.dataType for f in bronze.schema.fields}
+    columns = [cfg.db_column(c, isinstance(types.get(c.source), StringType)) for c in cfg.columns]
     bronze = bronze.withColumns(
-        {expr_input(c): before_expr(c, _text_of(c, types)) for c in cfg.columns if c.expr is not None}
+        {expr_input(c): before_expr(c, _text_of(c, types)) for c in columns if c.expr is not None}
     )
-    reads = [_read_db_column(c, types) for c in cfg.columns]
+    reads = [_read_db_column(c, types) for c in columns]
     everything = F.to_json(F.struct(*[F.col(f"`{f}`") for f in bronze.columns if f != BRONZE_LOAD_ID]))
     parsed = bronze.select(
         *[r.typed for r in reads],
