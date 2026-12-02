@@ -83,6 +83,10 @@ def cast(c: ApiColumn | DbColumn, text: Column, stated_offset: Column | None = N
 
     `stated_offset` says whether the value states its offset when the text cannot show it (a db bronze timestamp
     column); None reads it from the text. `ignore_stated_offset` strips a stated offset from the text first.
+
+    Needs `spark.sql.session.timeZone` = UTC (job.session sets it): `_parse` reads offset-less text in the session
+    zone, and `to_utc_timestamp` takes the result's UTC wall clock as time in `source_timezone`. A value that
+    states its offset (or an aware db timestamp, whose text round-trips in any zone) keeps its instant.
     """
     if c.source_timezone is None:
         return _parse(c, text)

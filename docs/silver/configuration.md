@@ -253,6 +253,11 @@ bronze_db lands for a column without a time zone) never states an offset: `sourc
 converts it. A time-zone-aware bronze timestamp (`timestamp`) always states one, so
 `source_timezone` leaves it alone unless `ignore_stated_offset` is set, which reads its UTC
 wall-clock time as `source_timezone` time.
+A bronze `date` or `timestamp` column needs no `format`: Spark's own cast reads it. With a
+`format`, the pattern parses the column's **string form**, `yyyy-MM-dd` for a date and
+`yyyy-MM-dd HH:mm:ss` for a timestamp, followed by `.` and up to six fraction digits only when
+the value has a fraction (trailing zeros dropped). A pattern that does not match that form
+nulls and rescues every row.
 
 ## Expressions: `derived` and `filter`
 

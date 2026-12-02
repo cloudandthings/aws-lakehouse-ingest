@@ -263,6 +263,8 @@ def _read_db_column(c: DbColumn, types: dict[str, DataType]) -> ColumnRead:
         is_text = isinstance(bronze_type, StringType)
         cleaned = clean(c, _text_of(c, types))
         if c.type:
+            # an aware timestamp's text is rendered, and parsed back, in the session zone (UTC, job.session); a
+            # naive one's text is its wall clock, which `cast` reads correctly only under a UTC session
             stated_offset = {TimestampType: F.lit(True), TimestampNTZType: F.lit(False)}.get(type(bronze_type))
             typed = cast(c, cleaned, stated_offset)
         elif is_text or bronze_type is None:
