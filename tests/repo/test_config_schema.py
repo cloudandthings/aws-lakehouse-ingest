@@ -446,6 +446,12 @@ SILVER_CASES = [
     ("columns.1.map", {}, True),
     ("columns.1.map", {"Y": 1}, False),
     ("columns.1.map", ["Y"], False),
+    ("columns.2.expr", "regexp_replace(amount, '[^0-9.]', '')", True),
+    ("columns.2.expr", "", False),
+    ("columns.2.expr", None, True),  # null is unset, as for case
+    ("columns.2.expr", 5, False),
+    ("columns.2.expr", "amount", True),  # its own column's name: the value after the earlier steps
+    ("columns.2.expr", "amount || status", PYTHON_ONLY),  # names another configured column
     ("key", [], False),
     ("key", DEL, False),
     ("key", ["order_id", "order_id"], False),
@@ -504,6 +510,8 @@ SILVER_DB_CASES = [
     ("columns.0.null_if", "-1", False),
     ("columns.0.map", {"a": "b"}, True),
     ("columns.0.map", {"a": 1}, False),
+    ("columns.0.expr", "upper(id)", True),
+    ("columns.0.expr", "", False),
     ("write_mode", "append", False),  # append needs a cursor
     ("cursor", "amount", True),
     ("soft_delete", "amount < 0", True),  # write_mode defaults to scd2

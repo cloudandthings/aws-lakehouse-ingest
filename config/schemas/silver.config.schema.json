@@ -123,7 +123,8 @@
         "trim": {"$ref": "#/$defs/trim"},
         "case": {"$ref": "#/$defs/case"},
         "null_if": {"$ref": "#/$defs/null_if"},
-        "map": {"$ref": "#/$defs/map"}
+        "map": {"$ref": "#/$defs/map"},
+        "expr": {"$ref": "#/$defs/columnExpr"}
       }
     },
     "trim": {
@@ -146,6 +147,12 @@
       "additionalProperties": {"type": "string"},
       "description": "Cleaning (S12): exact replacements {from: to}, compared like null_if, after it. Unmapped values pass through."
     },
+    "columnExpr": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "pattern": "\\S",
+      "description": "Cleaning (S12): Spark SQL giving the column's pre-cast value. It names only its own column, which means the value after trim, case, null_if and map; naming another column is rejected (PYTHON_ONLY). Runs under ANSI mode: a bad cast inside it fails the run."
+    },
     "dbColumn": {
       "type": "object",
       "additionalProperties": false,
@@ -157,7 +164,8 @@
         "trim": {"$ref": "#/$defs/trim"},
         "case": {"$ref": "#/$defs/case"},
         "null_if": {"$ref": "#/$defs/null_if"},
-        "map": {"$ref": "#/$defs/map"}
+        "map": {"$ref": "#/$defs/map"},
+        "expr": {"$ref": "#/$defs/columnExpr"}
       }
     },
     "derived": {

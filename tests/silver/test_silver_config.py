@@ -96,3 +96,42 @@ def test_null_if_and_map_are_read_on_both_kinds():
 def test_bad_null_if_and_map_are_rejected(cleaning, message):
     with pytest.raises(ConfigError, match=message):
         SilverConfig.from_dict(_api_column(**cleaning))
+
+
+def test_column_expr_is_read_on_api_and_db_columns():
+    cfg = SilverConfig.from_dict(_api_column(expr="upper(id)"))
+    assert (cfg.columns[0].expr, cfg.columns[1].expr) == ("upper(id)", None)
+    column = {"name": "a", "source": "A", "expr": "a"}
+    db = {"source_id": "s", "table": "t", "kind": "db", "key": ["a"], "columns": [column]}
+    assert SilverConfig.from_dict(db).columns[0].expr == "a"
+
+
+@pytest.mark.parametrize("expr", ["", "  ", 5, True])
+def test_a_bad_column_expr_is_rejected(expr):
+    with pytest.raises(ConfigError, match="expr"):
+        SilverConfig.from_dict(_api_column(expr=expr))
+
+
+@pytest.mark.parametrize(
+    "expr",
+    ["id || changed", "concat(`changed`, id)", "coalesce(id, CHANGED)", "CASE WHEN changed = 'x' THEN id END"],
+)
+def test_a_column_expr_naming_another_column_is_rejected(expr):
+    with pytest.raises(ConfigError, match=r"expr.*other column.*changed"):
+        SilverConfig.from_dict(_api_column(expr=expr))
+
+
+@pytest.mark.parametrize(
+    "expr", ["upper(id)", "regexp_replace(id, 'changed', '')", "id || 'changed'", "length(id) > 3 AND id != \"x\""]
+)
+def test_a_column_expr_naming_only_itself_is_accepted(expr):
+    SilverConfig.from_dict(_api_column(expr=expr))
+
+
+def test_a_db_column_expr_may_not_name_another_columns_source():
+    db = {
+        "source_id": "s", "table": "t", "kind": "db", "key": ["a"],
+        "columns": [{"name": "a", "source": "A", "expr": "a || `Branch Code`"}, {"name": "b", "source": "Branch Code"}],
+    }  # fmt: skip
+    with pytest.raises(ConfigError, match="Branch Code"):
+        SilverConfig.from_dict(db)

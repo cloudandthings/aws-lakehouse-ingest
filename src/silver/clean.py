@@ -1,7 +1,8 @@
 """Column cleaning (docs/silver/design.md S12): one configured column's cleaning as one Spark `Column`.
 
-The steps run on the value's text in a fixed order: `trim`, `case`, `null_if`, then `map`. The reader casts the
-result to the column's `type`. config.py holds the keys and stays free of Spark; this module holds what they mean.
+The steps run on the value's text in a fixed order: `trim`, `case`, `null_if`, `map`, then `expr` (S12). The reader
+casts the result to the column's `type`. config.py holds the keys and stays free of Spark; this module holds what
+they mean.
 """
 
 from __future__ import annotations
@@ -22,8 +23,15 @@ def trim(text: Column) -> Column:
     return F.trim(F.regexp_replace(F.regexp_replace(text, _INVISIBLE, ""), _SPACES, " "))
 
 
-def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
-    """The column's cleaned text: `text` after its cleaning steps, in the fixed order."""
+EXPR_INPUT = "_expr_in_"  # the staged column holding the text an `expr` reads as its own column
+
+
+def expr_input(c: ApiColumn | DbColumn) -> str:
+    return EXPR_INPUT + c.name
+
+
+def before_expr(c: ApiColumn | DbColumn, text: Column) -> Column:
+    """`text` after the steps that run before `expr`, in the fixed order."""
     if c.trim:
         text = trim(text)
     if c.case == "lower":
@@ -36,3 +44,16 @@ def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
         pairs = [F.lit(x) for kv in c.map.items() for x in kv]
         text = F.coalesce(F.create_map(*pairs)[text], text)  # unmapped (or null) passes through
     return text
+
+
+def expr(c: ApiColumn | DbColumn) -> Column:
+    """`expr`: Spark SQL naming only its own column. The text before `expr` must be staged in the DataFrame as
+    `expr_input(c)` (readers do it with `before_expr`); a lambda variable named like the column binds it, and it
+    shadows any column of that name. Runs under ANSI mode: a bad cast inside it fails the run."""
+    return F.expr(f"transform(array(`{expr_input(c)}`), `{c.name}` -> {c.expr})")[0]
+
+
+def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
+    """The column's cleaned text: `text` after its cleaning steps, in the fixed order. With `expr`, the text must
+    also be staged (see `expr`) and `text` is not read again."""
+    return expr(c) if c.expr is not None else before_expr(c, text)

@@ -183,3 +183,75 @@ def test_a_failed_cast_after_cleaning_is_rescued_raw_and_a_sentinel_is_not(lakes
     rows = lake.rows()
     assert json.loads(rows["EV-1"]["_rescued_data"]) == {"active": '"maybe"'}  # the raw JSON text; qty -1 is a sentinel
     assert json.loads(rows["EV-2"]["_rescued_data"]) == {"qty": '" 3x "'}  # raw, not the cleaned text
+
+
+def test_expr_parses_a_currency_string_into_a_decimal_after_the_earlier_steps(lakes):
+    lake = lakes()
+    lake.land(
+        record(1, price="R 1,234.50"),
+        record(2, price="  r 99  "),  # `expr` sees the value after trim and case: lower case "r", no padding
+        record(3, price=None),
+    )
+    cfg = silver_config(
+        lake.source_id,
+        columns=[
+            {"name": "id", "path": "$.id", "type": "string"},
+            {
+                "name": "price", "path": "$.price", "type": "decimal(18,2)", "trim": True, "case": "lower",
+                "expr": "regexp_replace(regexp_replace(price, ',', ''), '^r ', '')",
+            },
+            {"name": "raw_price", "path": "$.price", "type": "string"},
+            {"name": "updated_at", "path": "$.updatedAt", "type": "timestamp"},
+        ],
+    )  # fmt: skip
+
+    lake.silver(cfg)
+
+    rows = lake.rows()
+    assert [rows[k]["price"] for k in ("EV-1", "EV-2", "EV-3")] == [Decimal("1234.50"), Decimal("99.00"), None]
+    assert all(r["_rescued_data"] is None for r in rows.values())
+
+
+def test_an_expr_result_failing_the_cast_is_rescued_with_the_raw_value(lakes):
+    lake = lakes()
+    lake.land(record(1, price="R abc"))
+    cols = [
+        {"name": "id", "path": "$.id", "type": "string"},
+        {"name": "price", "path": "$.price", "type": "decimal(18,2)", "expr": "regexp_replace(price, '^R ', '')"},
+        {"name": "updated_at", "path": "$.updatedAt", "type": "timestamp"},
+    ]
+
+    lake.silver(silver_config(lake.source_id, columns=cols))
+
+    assert lake.rows()["EV-1"]["_rescued_data"] == '{"price":"\\"R abc\\""}'  # api: the raw variant as JSON
+
+
+def test_an_expr_that_raises_under_ansi_fails_the_run(lakes):
+    lake = lakes()
+    lake.land(record(1, price="R 10"))
+    cols = [
+        {"name": "id", "path": "$.id", "type": "string"},
+        {"name": "price", "path": "$.price", "type": "string", "expr": "cast(price as int)"},
+        {"name": "updated_at", "path": "$.updatedAt", "type": "timestamp"},
+    ]
+
+    with pytest.raises(Exception, match=r"CAST_INVALID_INPUT|cannot be cast"):
+        lake.silver(silver_config(lake.source_id, columns=cols))
+
+
+def test_expr_sees_the_value_after_null_if_and_map(lakes):
+    lake = lakes()
+    lake.land(record(1, price="X"), record(2, price="none"), record(3, price="5"))
+    cols = [
+        {"name": "id", "path": "$.id", "type": "string"},
+        {
+            "name": "price", "path": "$.price", "type": "string",
+            "null_if": ["none"], "map": {"X": "10"}, "expr": "coalesce(price, 'was-null') || '!'",
+        },
+        {"name": "updated_at", "path": "$.updatedAt", "type": "timestamp"},
+    ]  # fmt: skip
+
+    lake.silver(silver_config(lake.source_id, columns=cols))
+
+    rows = lake.rows()
+    assert [rows[k]["price"] for k in ("EV-1", "EV-2", "EV-3")] == ["10!", "was-null!", "5!"]
