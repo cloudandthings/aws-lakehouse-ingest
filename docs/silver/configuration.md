@@ -9,7 +9,8 @@ History modes, columns and deletes are in [scd2.md](scd2.md).
 **Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
 modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
 (tombstones from `full` snapshots, `soft_delete`, the snapshot guard), and column
-[cleaning](#column-cleaning-trim-case-null_if-map-and-expr) with `trim`, `case`, `null_if`, `map` and `expr` on api and db columns.
+[cleaning](#column-cleaning) with `trim`, `case`, `null_if`, `map`, `expr`, `format`, `source_timezone`
+and `ignore_stated_offset` on api and db columns.
 
 ## Job arguments
 
@@ -58,9 +59,11 @@ The keys are the table in [silver/design.md S3](design.md#s3-the-config); unknow
 are rejected.
 
 - `source_id` and `table` match `^[a-z][a-z0-9_]*$` with no `__`.
-- api `columns`: `{name, path, type, trim?, case?, null_if?, map?, expr?}`; `path` starts with `$.`, `type` is a Spark
-  SQL type, `trim` is `true` or `false` and `case` is `lower` or `upper`.
-  db `columns`: `{name, source, type?, trim?, case?, null_if?, map?, expr?}`. Column and `derived` names are lower case, start with
+- api `columns`: `{name, path, type, trim?, case?, null_if?, map?, expr?, format?, source_timezone?,
+  ignore_stated_offset?}`; `path` starts with `$.`, `type` is a Spark SQL type, `trim` is `true` or
+  `false` and `case` is `lower` or `upper`. db `columns`: `{name, source, type?}` plus the same
+  cleaning keys. The [date and time keys](#dates-and-times-format-source_timezone-ignore_stated_offset)
+  pair only with certain types. Column and `derived` names are lower case, start with
   a letter (a leading `_` is for metadata columns) and are unique.
 - `key` (at least one), `cursor` and `hash_exclude` name configured columns. `append` needs a `cursor`.
   `key` and `cursor` cannot name a `derived` column (rows are checked for a null key or cursor
@@ -76,7 +79,7 @@ are rejected.
 |---|---|
 | `source_id`, `table` | Bronze source and table; the silver table is `silver.<source_id>__<table>` |
 | `kind` | `api` or `db`: which bronze reader |
-| `columns` | Required. api: `[{name, path, type, trim?, case?, null_if?, map?, expr?}]`; db: `[{name, source, type?, trim?, case?, null_if?, map?, expr?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning-trim-case-null_if-map-and-expr) keys `trim`, `case`, `null_if`, `map` and `expr` (api and db) |
+| `columns` | Required. api: `[{name, path, type, ...}]`; db: `[{name, source, type?, ...}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning) keys `trim`, `case`, `null_if`, `map`, `expr`, `format`, `source_timezone` and `ignore_stated_offset` (api and db) |
 | `key` | Silver column names forming the business key |
 | `cursor` | Column holding the source change time (`_valid_from` for `scd2`) |
 | `hash_exclude` | Columns left out of `_row_hash` (`scd2`) |
@@ -97,7 +100,7 @@ are rejected.
 stops appearing looks the same as one that did not change. Use `soft_delete` or a periodic
 `full` run ([scd2.md](scd2.md#deletes)).
 
-## Column cleaning: `trim`, `case`, `null_if`, `map` and `expr`
+## Column cleaning
 
 Cleaning changes one column's source value into its silver value
 ([glossary](../glossary.md)). An api or db column may set:
@@ -109,9 +112,13 @@ Cleaning changes one column's source value into its silver value
 | `null_if` | A list of strings, the **sentinels**: a value equal to one becomes null. Default: none |
 | `map` | An object `{from: to}` of exact replacements; targets are strings. An unmapped value passes through. Default: none |
 | `expr` | Spark SQL giving the column's pre-cast value, e.g. `regexp_replace(price, '[^0-9.]', '')` to turn `"R 1,234.50"` into `1234.50` before a `decimal` cast. See [`expr`](#expr) |
+| `format` | `type` `date` or `timestamp` only: how the text is parsed. One Spark datetime pattern (`dd/MM/yyyy`, `dd/MM/yyyy HH:mm`), or `epoch_s` / `epoch_ms` (seconds or milliseconds since 1970-01-01 UTC). Default: Spark's own cast. See [dates and times](#dates-and-times-format-source_timezone-ignore_stated_offset) |
+| `source_timezone` | `type` `timestamp` only: an IANA time zone (`Africa/Johannesburg`, `Europe/London`). A value without an offset is wall-clock time in that zone and is stored in UTC; a value with an offset keeps it. Default: none (a value without an offset is UTC) |
+| `ignore_stated_offset` | With `source_timezone` only: `true` strips a stated `Z` or `±hh:mm` first, so every value is read as wall-clock time in `source_timezone`. For sources that label local time as UTC. Default `false` |
 
 The steps run in a **fixed order**, whatever the order of the keys: `trim`, `case`, `null_if`, `map`, then `expr`,
-then the cast to `type`. All of it happens while bronze is read, so the null key and cursor checks,
+then the cast to `type` (parsed with `format` when set), then `source_timezone`. All of it happens
+while bronze is read, so the null key and cursor checks,
 deduplication, `_row_hash`, `derived` and `filter` see the cleaned value. A text that is empty
 after `trim` stays `""`; it is not null (list `""` in `null_if` to null it).
 
@@ -184,6 +191,50 @@ Cleaning is meant for text. On a number, it only matters for the above.
    open until a `full` run tombstones them, and a cursor change can reorder a timeline.
 3. **`trim` collapses multi-line text.** It joins the lines of addresses and notes; leave it off
    free-text columns.
+
+### Dates and times: `format`, `source_timezone`, `ignore_stated_offset`
+
+**Pairings** (the config rejects anything else):
+
+- `format` only with `type` `date` or `timestamp` (a db column needs its `type` set).
+- `source_timezone` only with `type` `timestamp`, and only a valid IANA zone name (`+02:00` or
+  `SAST` is not one).
+- `ignore_stated_offset: true` only with `source_timezone`.
+- Neither `source_timezone` nor `ignore_stated_offset` with `format` `epoch_s` / `epoch_ms`:
+  an epoch is UTC by definition.
+
+**`format`.** A pattern is a [Spark datetime pattern](https://spark.apache.org/docs/latest/sql-ref-datetime-pattern.html),
+matched strictly: `dd/MM/yyyy` reads `02/12/2026` as 2 December 2026 but not `2/12/2026` or
+`2026-12-02`. A value that does not match is null and rescued with its raw source value. A
+pattern Spark rejects (`qqqq`) fails the run when bronze is read; the config cannot check
+patterns. A column takes one pattern: mixed formats use the column's `expr` with
+`coalesce(try_to_timestamp(...), ...)` ([design.md S12](design.md#s12-column-cleaning)).
+`epoch_s` and `epoch_ms` take a number or numeric text, fractions allowed (`1764576000.25` is
+2025-12-01 08:00:00.25 UTC); a value outside Spark's timestamp range (years 1 to 9999) is null
+and rescued. On a `date` column an epoch gives its UTC date.
+
+**`source_timezone`.** A timestamp value **states an offset** when it ends, right after its
+time, in `Z`, `±hh`, `±hhmm` or `±hh:mm` (`2026-11-20T10:00:00+02:00`, `2026-11-20 10:00Z`). A
+value that states one is converted with that offset and not shifted again. Any other value
+(`2026-11-20T10:00:00`, `20/11/2026 10:00` under a pattern, a bare date, which is midnight) is
+wall-clock time in `source_timezone` and converted to UTC with that zone's offset **on that
+date**, so a daylight-saving zone uses its summer offset in summer: under `Europe/London`,
+`15/01/2026 09:30` is 09:30 UTC and `15/07/2026 09:30` is 08:30 UTC. Zone names in the value
+(`10:00 UTC`) are not recognised as offsets. Without `source_timezone`, a value without an offset
+is UTC (the session time zone).
+
+**`ignore_stated_offset`.** For sources that write local time with a `Z` or `+00:00` label:
+under `Africa/Johannesburg`, `2026-11-20T10:00:00Z` is then 08:00 UTC instead of 10:00 UTC. The
+stated offset is stripped from the text before `format` parses it, so a `format` pattern for
+such a column describes the value **without** its offset (`yyyy-MM-dd'T'HH:mm:ss`, not
+`...XXX`).
+
+**db columns.** The text of a non-string bronze column is `cast(source as string)`, so
+`format: epoch_s` works on an integer column. A naive bronze timestamp (`timestamp_ntz`, what
+bronze_db lands for a column without a time zone) never states an offset: `source_timezone`
+converts it. A time-zone-aware bronze timestamp (`timestamp`) always states one, so
+`source_timezone` leaves it alone unless `ignore_stated_offset` is set, which reads its UTC
+wall-clock time as `source_timezone` time.
 
 ## Expressions: `derived` and `filter`
 

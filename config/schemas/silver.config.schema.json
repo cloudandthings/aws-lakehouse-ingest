@@ -124,8 +124,12 @@
         "case": {"$ref": "#/$defs/case"},
         "null_if": {"$ref": "#/$defs/null_if"},
         "map": {"$ref": "#/$defs/map"},
-        "expr": {"$ref": "#/$defs/columnExpr"}
-      }
+        "expr": {"$ref": "#/$defs/columnExpr"},
+        "format": {"$ref": "#/$defs/format"},
+        "source_timezone": {"$ref": "#/$defs/sourceTimezone"},
+        "ignore_stated_offset": {"$ref": "#/$defs/ignoreStatedOffset"}
+      },
+      "allOf": [{"$ref": "#/$defs/timeKeys"}]
     },
     "trim": {
       "type": "boolean",
@@ -153,6 +157,42 @@
       "pattern": "\\S",
       "description": "Cleaning (S12): Spark SQL giving the column's pre-cast value. It names only its own column, which means the value after trim, case, null_if and map; naming another column is rejected (PYTHON_ONLY). Runs under ANSI mode: a bad cast inside it fails the run."
     },
+    "format": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Cleaning (S12): parse the text into type date or timestamp with one Spark datetime pattern (dd/MM/yyyy), or epoch_s / epoch_ms (seconds or milliseconds since 1970-01-01 UTC)."
+    },
+    "sourceTimezone": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Cleaning (S12), type timestamp: IANA zone (Africa/Johannesburg). Values without an offset are wall-clock time in it and are stored in UTC; values with an offset keep it. config.py checks the name."
+    },
+    "ignoreStatedOffset": {
+      "type": "boolean",
+      "default": false,
+      "description": "Cleaning (S12), with source_timezone: strip a stated Z / +hh:mm first, for sources that label local time as UTC."
+    },
+    "timeKeys": {
+      "description": "format only with type date or timestamp; source_timezone only with timestamp; ignore_stated_offset only with source_timezone; neither time zone key with format epoch_s / epoch_ms (epochs are UTC).",
+      "allOf": [
+        {
+          "if": {"properties": {"format": {"enum": ["epoch_s", "epoch_ms"]}}, "required": ["format"]},
+          "then": {"properties": {"source_timezone": {"type": "null"}, "ignore_stated_offset": {"const": false}}}
+        },
+        {
+          "if": {"properties": {"format": {"type": "string"}}, "required": ["format"]},
+          "then": {"properties": {"type": {"enum": ["date", "timestamp"]}}, "required": ["type"]}
+        },
+        {
+          "if": {"properties": {"source_timezone": {"type": "string"}}, "required": ["source_timezone"]},
+          "then": {"properties": {"type": {"const": "timestamp"}}, "required": ["type"]}
+        },
+        {
+          "if": {"properties": {"ignore_stated_offset": {"const": true}}, "required": ["ignore_stated_offset"]},
+          "then": {"properties": {"source_timezone": {"type": "string"}}, "required": ["source_timezone"]}
+        }
+      ]
+    },
     "dbColumn": {
       "type": "object",
       "additionalProperties": false,
@@ -165,8 +205,12 @@
         "case": {"$ref": "#/$defs/case"},
         "null_if": {"$ref": "#/$defs/null_if"},
         "map": {"$ref": "#/$defs/map"},
-        "expr": {"$ref": "#/$defs/columnExpr"}
-      }
+        "expr": {"$ref": "#/$defs/columnExpr"},
+        "format": {"$ref": "#/$defs/format"},
+        "source_timezone": {"$ref": "#/$defs/sourceTimezone"},
+        "ignore_stated_offset": {"$ref": "#/$defs/ignoreStatedOffset"}
+      },
+      "allOf": [{"$ref": "#/$defs/timeKeys"}]
     },
     "derived": {
       "type": "object",

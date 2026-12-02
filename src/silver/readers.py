@@ -11,9 +11,9 @@ from datetime import date
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import DataType, StringType
+from pyspark.sql.types import DataType, StringType, TimestampNTZType, TimestampType
 
-from .clean import before_expr, clean, expr_input
+from .clean import before_expr, cast, clean, expr_input
 from .config import ApiColumn, DbColumn, SilverConfig
 
 LOAD_ID_FROM_FILE = r"/([0-9]+\.[0-9]+)\.[^/]+\.parquet$"  # {load_id}.{file_id}.parquet
@@ -161,7 +161,7 @@ def _read_api_column(c: ApiColumn) -> ColumnRead:
     raw = F.variant_get("_v", c.path, "variant")
     if c.cleans:
         cleaned = clean(c, F.try_variant_get("_v", c.path, "string"))
-        typed = cleaned.try_cast(c.type)
+        typed = cast(c, cleaned)
         failed = cleaned.isNotNull() & typed.isNull()
     else:
         typed = F.try_variant_get("_v", c.path, c.type)
@@ -247,17 +247,22 @@ def _read_db_column(c: DbColumn, types: dict[str, DataType]) -> ColumnRead:
     With cleaning, the source text (the string form of a non-string column) is cleaned and then cast, and
     rescued when the cleaned text is not null and the cast fails, holding the raw source value (S12).
     `trim` and `case` need a string source (the run fails naming the column and its bronze type otherwise);
-    an untyped column with `null_if`, `map` or `expr` is cast back to its bronze type.
+    an untyped column with `null_if`, `map` or `expr` is cast back to its bronze type. A bronze timestamp states its
+    offset when it is time-zone aware (`timestamp`), not when naive (`timestamp_ntz`); `source_timezone` moves
+    only the naive ones.
     """
     raw = F.col(f"`{c.source}`")
     if c.cleans:
         bronze_type = types.get(c.source)
         is_text = isinstance(bronze_type, StringType)
         cleaned = clean(c, _text_of(c, types))
-        target = c.type or (None if is_text or bronze_type is None else bronze_type.simpleString())
-        if not target:
+        if c.type:
+            stated_offset = {TimestampType: F.lit(True), TimestampNTZType: F.lit(False)}.get(type(bronze_type))
+            typed = cast(c, cleaned, stated_offset)
+        elif is_text or bronze_type is None:
             return ColumnRead(raw, cleaned.alias(c.name), None)
-        typed = cleaned.try_cast(target)
+        else:
+            typed = cleaned.try_cast(bronze_type.simpleString())
         failed = cleaned.isNotNull() & typed.isNull()
         return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw.cast("string"))))
     if not c.type:

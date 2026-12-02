@@ -118,6 +118,9 @@ def test_schema_enums_match_code():
     assert _enum(SILVER, "properties", "write_mode") == silver_config.WRITE_MODES
     assert _enum(SILVER, "properties", "history_partition") == silver_config.HISTORY_PARTITIONS
     assert _enum(SILVER, "$defs", "case") == silver_config.CASES
+    epoch_rule, format_rule = SILVER.schema["$defs"]["timeKeys"]["allOf"][:2]
+    assert tuple(epoch_rule["if"]["properties"]["format"]["enum"]) == silver_config.EPOCHS
+    assert tuple(format_rule["then"]["properties"]["type"]["enum"]) == silver_config.FORMAT_TYPES
     assert SILVER.schema["$defs"]["name"]["pattern"] == silver_config._NAME.pattern
     assert SILVER.schema["$defs"]["column"]["pattern"] == silver_config._COLUMN.pattern
     assert SILVER.schema["$defs"]["glue"]["properties"]["worker_type"]["pattern"] == silver_config._WORKER_TYPE.pattern
@@ -452,6 +455,19 @@ SILVER_CASES = [
     ("columns.2.expr", 5, False),
     ("columns.2.expr", "amount", True),  # its own column's name: the value after the earlier steps
     ("columns.2.expr", "amount || status", PYTHON_ONLY),  # names another configured column
+    ("columns.4.format", "dd/MM/yyyy HH:mm", True),
+    ("columns.4.format", "epoch_ms", True),
+    ("columns.4.format", "", False),
+    ("columns.4.format", None, True),
+    ("columns.2.format", "epoch_s", False),  # only on date and timestamp
+    ("columns.4.source_timezone", "Africa/Johannesburg", True),
+    ("columns.4.source_timezone", "Mars/Olympus", PYTHON_ONLY),  # not an IANA zone
+    ("columns.4.source_timezone", "", False),
+    ("columns.4.source_timezone", None, True),
+    ("columns.1.source_timezone", "Africa/Johannesburg", False),  # only on timestamp
+    ("columns.4.ignore_stated_offset", True, False),  # only with source_timezone
+    ("columns.4.ignore_stated_offset", False, True),
+    ("columns.4.ignore_stated_offset", "yes", False),
     ("key", [], False),
     ("key", DEL, False),
     ("key", ["order_id", "order_id"], False),
@@ -490,6 +506,16 @@ SILVER_CASES = [
     ("quarantine_retention_days", None, True),
 ]
 
+SILVER_TIME_CASES = [
+    ({"type": "date", "format": "dd/MM/yyyy"}, True),
+    ({"type": "date", "format": "epoch_s"}, True),
+    ({"type": "date", "source_timezone": "Africa/Johannesburg"}, False),
+    ({"type": "timestamp", "source_timezone": "Europe/London", "ignore_stated_offset": True}, True),
+    ({"type": "timestamp", "source_timezone": "UTC", "format": "yyyy-MM-dd HH:mm"}, True),
+    ({"type": "timestamp", "source_timezone": "UTC", "format": "epoch_s"}, False),  # epochs are UTC
+    ({"type": "timestamp", "source_timezone": "UTC", "ignore_stated_offset": True, "format": "epoch_ms"}, False),
+]
+
 
 @pytest.mark.parametrize(("path", "value", "valid"), SILVER_CASES, ids=lambda x: repr(x)[:40])
 def test_silver_schema_agrees_with_config(path, value, valid):
@@ -512,6 +538,8 @@ SILVER_DB_CASES = [
     ("columns.0.map", {"a": 1}, False),
     ("columns.0.expr", "upper(id)", True),
     ("columns.0.expr", "", False),
+    ("columns.0.format", "epoch_s", False),  # db without type: only on date and timestamp
+    ("columns.0.source_timezone", "UTC", False),  # db without type: only on timestamp
     ("write_mode", "append", False),  # append needs a cursor
     ("cursor", "amount", True),
     ("soft_delete", "amount < 0", True),  # write_mode defaults to scd2
@@ -524,6 +552,15 @@ def test_silver_db_schema_agrees_with_config(path, value, valid):
     data = _set(SILVER_DB_BASE, path, value)
     assert python_ok(silver_config, data) is (valid is True)
     assert schema_ok(SILVER, data) is (valid is not False), errors(SILVER, data)
+
+
+@pytest.mark.parametrize(("keys", "valid"), SILVER_TIME_CASES, ids=lambda x: repr(x)[:60])
+def test_silver_time_keys_schema_agrees_with_config(keys, valid):
+    api = _set(SILVER_BASE, "columns.4", {"name": "updated_at", "path": "$.updatedAt", **keys})
+    db = _set(SILVER_DB_BASE, "columns.1", {"name": "amount", "source": "Amount", **keys})
+    for data in (api, db):
+        assert python_ok(silver_config, data) is valid
+        assert schema_ok(SILVER, data) is valid, errors(SILVER, data)
 
 
 @pytest.mark.parametrize(("write_mode", "valid"), [("scd2", True), ("scd1", False), ("append", False)])

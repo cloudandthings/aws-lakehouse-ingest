@@ -1,8 +1,9 @@
 """Column cleaning (docs/silver/design.md S12): one configured column's cleaning as one Spark `Column`.
 
-The steps run on the value's text in a fixed order: `trim`, `case`, `null_if`, `map`, then `expr` (S12). The reader
-casts the result to the column's `type`. config.py holds the keys and stays free of Spark; this module holds what
-they mean.
+The steps run on the value's text in a fixed order: `trim`, `case`, `null_if`, `map`, then `expr` (`clean`); then the
+cast to the column's `type`, parsing with `format` when set, then `source_timezone` (`cast`). config.py holds the
+keys and stays free of Spark; this module holds what they mean. Every built-in step uses `try_*` functions: a value
+that cannot be cleaned or cast is null, and never fails the run. `expr` runs under ANSI mode and can fail the run.
 """
 
 from __future__ import annotations
@@ -57,3 +58,48 @@ def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
     """The column's cleaned text: `text` after its cleaning steps, in the fixed order. With `expr`, the text must
     also be staged (see `expr`) and `text` is not read again."""
     return expr(c) if c.expr is not None else before_expr(c, text)
+# Spark's timestamp range (0001-01-01 to 9999-12-31) in seconds since the epoch; outside it an epoch is null
+_EPOCH_RANGE_S = (-62135596800, 253402300799)
+_EPOCH_UNIT_S = {"epoch_s": 1, "epoch_ms": 1000}
+
+
+def epoch(text: Column, unit: str) -> Column:
+    """`format: epoch_s` / `epoch_ms`: the number in `text` (fractions allowed) as a UTC timestamp."""
+    per_second = _EPOCH_UNIT_S[unit]
+    number = text.try_cast("decimal(38,9)")
+    low, high = (bound * per_second for bound in _EPOCH_RANGE_S)
+    micros = F.try_multiply(number, F.lit(1_000_000 // per_second)).cast("bigint")
+    return F.when(number.between(low, high), F.timestamp_micros(micros))
+
+
+# A stated offset: `Z`, `±hh`, `±hhmm` or `±hh:mm` at the end, right after a time (`10:00`, `10:00:00.5`), so
+# the day of a bare date (`2026-11-20`) is not taken for one
+_STATED_OFFSET = r"(?<=\d:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)\s?(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$"
+
+
+def cast(c: ApiColumn | DbColumn, text: Column, stated_offset: Column | None = None) -> Column:
+    """The column's typed value from its cleaned text: `try_cast` to `type` or parsed with `format`, then moved
+    from `source_timezone` to UTC unless the value states its offset.
+
+    `stated_offset` says whether the value states its offset when the text cannot show it (a db bronze timestamp
+    column); None reads it from the text. `ignore_stated_offset` strips a stated offset from the text first.
+    """
+    if c.source_timezone is None:
+        return _parse(c, text)
+    if c.ignore_stated_offset:
+        text, stated_offset = F.regexp_replace(text, _STATED_OFFSET, ""), F.lit(False)
+    elif stated_offset is None:
+        stated_offset = text.rlike(_STATED_OFFSET)
+    typed = _parse(c, text)
+    return F.when(stated_offset, typed).otherwise(F.to_utc_timestamp(typed, c.source_timezone))
+
+
+def _parse(c: ApiColumn | DbColumn, text: Column) -> Column:
+    if c.format is None:
+        return text.try_cast(c.type)
+    if c.format in _EPOCH_UNIT_S:
+        value = epoch(text, c.format)
+        return value.cast("date") if c.type == "date" else value
+    if c.type == "date":
+        return F.try_to_date(text, c.format)
+    return F.try_to_timestamp(text, F.lit(c.format))

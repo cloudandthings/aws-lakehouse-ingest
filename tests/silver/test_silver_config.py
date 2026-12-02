@@ -135,3 +135,69 @@ def test_a_db_column_expr_may_not_name_another_columns_source():
     }  # fmt: skip
     with pytest.raises(ConfigError, match="Branch Code"):
         SilverConfig.from_dict(db)
+
+
+def _column(kind: str, type_: str | None, **keys) -> dict:
+    """A config whose first column is an api or db column of `type_` with the given cleaning keys."""
+    if kind == "api":
+        column = {"name": "at", "path": "$.at", "type": type_, **keys}
+    else:
+        column = {"name": "at", "source": "At", **({"type": type_} if type_ else {}), **keys}
+    other = {"name": "id", "path": "$.id", "type": "string"} if kind == "api" else {"name": "id", "source": "Id"}
+    return {"source_id": "vendor", "table": "orders", "kind": kind, "columns": [other, column], "key": ["id"]}
+
+
+TIME_KEYS_VALID = [
+    ("date", {"format": "dd/MM/yyyy"}),
+    ("timestamp", {"format": "dd/MM/yyyy HH:mm"}),
+    ("timestamp", {"format": "epoch_s"}),
+    ("timestamp", {"format": "epoch_ms"}),
+    ("date", {"format": "epoch_s"}),
+    ("timestamp", {"source_timezone": "Africa/Johannesburg"}),
+    ("timestamp", {"source_timezone": "Europe/London", "format": "dd/MM/yyyy HH:mm"}),
+    ("timestamp", {"source_timezone": "Africa/Johannesburg", "ignore_stated_offset": True}),
+    ("timestamp", {"source_timezone": "UTC", "ignore_stated_offset": False}),
+    ("timestamp", {"ignore_stated_offset": False}),
+    ("string", {"format": None, "source_timezone": None}),
+]
+
+TIME_KEYS_INVALID = [
+    ("string", {"format": "dd/MM/yyyy"}, "format"),  # only on date and timestamp
+    ("decimal(18,2)", {"format": "epoch_s"}, "format"),
+    (None, {"format": "dd/MM/yyyy"}, "format"),  # db without type
+    ("timestamp", {"format": ""}, "format"),
+    ("timestamp", {"format": 5}, "format"),
+    ("date", {"source_timezone": "Africa/Johannesburg"}, "source_timezone"),  # only on timestamp
+    ("string", {"source_timezone": "Africa/Johannesburg"}, "source_timezone"),
+    ("timestamp", {"source_timezone": "Mars/Olympus"}, "IANA"),
+    ("timestamp", {"source_timezone": "+02:00"}, "IANA"),
+    ("timestamp", {"source_timezone": ""}, "source_timezone"),
+    ("timestamp", {"source_timezone": 2}, "source_timezone"),
+    ("timestamp", {"ignore_stated_offset": True}, "ignore_stated_offset"),  # only with source_timezone
+    ("timestamp", {"source_timezone": "UTC", "ignore_stated_offset": "yes"}, "ignore_stated_offset"),
+    ("timestamp", {"format": "epoch_s", "source_timezone": "Africa/Johannesburg"}, "epoch"),  # epochs are UTC
+    ("timestamp", {"format": "epoch_ms", "source_timezone": "UTC", "ignore_stated_offset": True}, "epoch"),
+]
+
+
+@pytest.mark.parametrize("kind", ["api", "db"])
+@pytest.mark.parametrize(("type_", "keys"), TIME_KEYS_VALID, ids=lambda x: repr(x)[:40])
+def test_format_and_source_timezone_are_accepted_on_both_kinds(kind, type_, keys):
+    cfg = SilverConfig.from_dict(_column(kind, type_, **keys))
+    at = cfg.columns[1]
+    expected = (keys.get("format"), keys.get("source_timezone"), keys.get("ignore_stated_offset", False))
+    assert (at.format, at.source_timezone, at.ignore_stated_offset) == expected
+
+
+@pytest.mark.parametrize("kind", ["api", "db"])
+@pytest.mark.parametrize(("type_", "keys", "message"), TIME_KEYS_INVALID, ids=lambda x: repr(x)[:40])
+def test_format_and_source_timezone_pairings_are_enforced(kind, type_, keys, message):
+    if kind == "api" and type_ is None:
+        pytest.skip("an api column always has a type")
+    with pytest.raises(ConfigError, match=message):
+        SilverConfig.from_dict(_column(kind, type_, **keys))
+
+
+def test_time_keys_default_to_off():
+    at = SilverConfig.from_dict(_column("db", "timestamp")).columns[1]
+    assert (at.format, at.source_timezone, at.ignore_stated_offset, at.cleans) == (None, None, False, False)
