@@ -22,6 +22,7 @@ There are three kinds of document:
 docs/
   README.md               this guide
   data-engineering-concepts.md   the data engineering patterns implemented here, and those deliberately not
+  glossary.md             the terms this project uses, and the words to avoid
   bronze-contract.md      what bronze looks like; what silver can rely on (both packages)
   deployment.md           running on Lambda (both packages)
   terraform.md            how the Terraform fits together (start here for deployment)
@@ -65,6 +66,7 @@ docs/
 | Document | Contents |
 |---|---|
 | [data-engineering-concepts.md](data-engineering-concepts.md) | The data engineering patterns this repo implements (medallion layers, ELT, raw fidelity, cursors, load modes, at-least-once, completeness markers, SCD2, deletes, idempotency, Iceberg maintenance, run dates, re-runs), the choice made for each, and the patterns deliberately not used. A map into the other docs |
+| [glossary.md](glossary.md) | The project's terms (cleaning, sentinel, rescued data, conforming...) and the synonyms to avoid |
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
 | [terraform.md](terraform.md) | Orientation to `terraform/`: the module layers, what one source becomes, rendered documents, names, environments, deploying, day-to-day changes. Walkthrough example: `terraform/examples/walkthrough/` |
 | [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lake platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |
@@ -79,7 +81,7 @@ docs/
 |---|---|
 | [orchestration/airflow.md](orchestration/airflow.md) | Deploying `deploy/airflow/` (loader, `defaults.yml`, `ingest_needed`), DAG params, re-runs, pools, Assets, `mise run tf:configs` |
 | [silver/maintenance.md](silver/maintenance.md) | The `iceberg_maintenance` Glue job: arguments, per-table steps, retention overrides |
-| [silver/design.md](silver/design.md) | Shared config-driven Glue job and custom jobs, config keys, SCD2 (`_valid_from`/`_valid_to`, tombstones, late arrivals), Iceberg layout, quarantine, maintenance job, spike SP1 |
+| [silver/design.md](silver/design.md) | Shared config-driven Glue job and custom jobs, config keys, SCD2 (`_valid_from`/`_valid_to`, tombstones, late arrivals), Iceberg layout, quarantine, maintenance job, column cleaning (S12, not built), spike SP1 |
 | [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, `CONFIG_JSON`, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lake_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
 
 **REST API sources (`bronze_api`)**

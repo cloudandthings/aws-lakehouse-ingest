@@ -46,6 +46,8 @@ arguments** as the shared job (S9) and gets the shared library (`silver_glue.zip
 `--extra-py-files`, so it can reuse the completeness-aware reader, the SCD2 merge and the
 quarantine writer rather than reimplement them.
 
+Where config stops and a custom job starts is set out in S12.
+
 *Considered:* a transform hook inside the shared job (`module:function` named in config).
 Rejected by decision: custom jobs stay fully separate; the shared library gives them the
 same guarantees.
@@ -75,7 +77,7 @@ do. One config describes **one silver table**:
 | `hash_exclude` | Columns left out of `_row_hash` (noisy fields such as `last_seen_at`) |
 | `soft_delete` | Optional Spark SQL boolean expression marking a row deleted (`deleted_at IS NOT NULL`) |
 | `filter` | Optional Spark SQL boolean expression; rows failing it are dropped |
-| `derived` | Optional `[{name, expr}]` of Spark SQL expressions |
+| `derived` | Optional `[{name, expr}]` of Spark SQL expressions; conforming only (S12) |
 | `write_mode` | `scd2` (default), `scd1` or `append` |
 | `partition_by` | Iceberg partition transforms in addition to the default (S6) |
 | `history_partition` | `years` (default) or `months`: the transform on `_valid_to` (S6) |
@@ -243,6 +245,141 @@ commit retries) covers the overlap.
 
 This repo schedules it for `silver` only. Gold lives in another repo, which can run the
 same job with `--database gold` (the job name and role are `lake_platform` outputs).
+
+### S12. Column cleaning
+
+**Status: decided, not built.** Until it is built, [configuration.md](configuration.md)
+does not list these keys and the config rejects them.
+
+Silver is "cleaned, typed, deduplicated, conformed", but before this decision the config
+could only clean through `derived`. That had three limits:
+
+- A column could not be cleaned in place: `email_raw` plus a derived `email` both reached silver.
+- `key` and `cursor` could not be cleaned, because null checks run before `derived`.
+  `" abc"` and `"ABC"` became two entities.
+- Formats could not be parsed, because the cast to `type` ran first. `"02/12/2026"` was
+  already null and in `_rescued_data`.
+
+Terms (**cleaning**, **sentinel**, **rescued data**, **conforming**, **source time zone**)
+are defined in [../glossary.md](../glossary.md).
+
+**Decision.** Each entry in `columns` (api and db) gets optional cleaning keys. They run in
+a **fixed order**, while bronze is read and before the null key and cursor checks:
+
+```
+raw value
+  → trim → case → null_if → map → expr       on the text, before the cast
+  → cast to `type`, using `format` if set     failure: null, raw value in _rescued_data
+  → source_timezone                           on the typed value
+  → null key / cursor check → quarantine      unchanged, but sees cleaned values
+  → derived → filter                          unchanged
+```
+
+| Key | Applies to | Meaning |
+|---|---|---|
+| `trim` | text | `true`: remove BOM (`U+FEFF`), zero-width characters (`U+200B`–`U+200D`) and control characters (`\p{Cc}` except tab, LF, CR); turn every Unicode space (`\p{Z}`, NBSP, tab, LF, CR) into a space; collapse runs to one space; trim both ends |
+| `case` | text | `"lower"` or `"upper"` |
+| `null_if` | any | Sentinels: values that become null, compared exactly against the text after `trim` and `case` |
+| `map` | any | Exact replacements `{from: to}`, compared like `null_if`; targets are strings; unmapped values pass through |
+| `expr` | any | Spark SQL producing the column's pre-cast value. It names only its own column, which means the value after the steps before it |
+| `format` | `date`, `timestamp` | One Spark datetime pattern, or `epoch_s` / `epoch_ms` |
+| `source_timezone` | `timestamp` | IANA zone name. Values without an offset are wall-clock time in that zone and are converted to UTC. Values with an offset keep it |
+| `ignore_stated_offset` | `timestamp` | With `source_timezone`: strip a stated `Z` / `±hh:mm` first, for sources that label local time as UTC |
+
+At table level, **`string_cleaning`** holds `trim`, `case`, `null_if` and `map` for every
+column whose silver value is a string: api `type: string`, and db `type: string` or an
+untyped column whose bronze type is string. A column overrides it key by key
+(`"trim": false`, `"null_if": []`).
+
+**Behaviour.**
+
+- Columns without cleaning keys, and tables without `string_cleaning`, read exactly as
+  before: api through a direct `try_variant_get` to `type`, db through `try_cast`. Their
+  `_row_hash` values do not change.
+- An api column with cleaning is extracted as text (`try_variant_get(..., 'string')`),
+  cleaned, then cast.
+- For db, the text of a non-string bronze column is `cast(source as string)`, so a
+  sentinel on a db timestamp column is written `"9999-12-31 00:00:00"`. `trim` or `case`
+  on a non-string bronze column fails the run at read time, naming the column and its
+  bronze type. The reader has `bronze.schema`, even though the config does not.
+- The built-in steps use `try_*` functions and never fail the run. `expr` runs under ANSI
+  mode like `derived` (S3): a bad cast fails the run.
+- **Rescue rule**: a column gets a `_rescued_data` entry only when its cleaned pre-cast
+  value is non-null and the cast fails. The entry holds the **raw source value**. A
+  sentinel nulled by `null_if` is not rescued.
+- Key and cursor checks and deduplication see cleaned values. A key that `null_if` nulls
+  is quarantined. `" abc"` and `"ABC"` under `trim` and `case: upper` are one entity.
+  `_valid_from` comes from the cleaned cursor, so `format` and `source_timezone` on the
+  cursor also apply to `_valid_from`.
+
+**`derived` is for conforming only.** Now that columns clean in place, `derived` builds a
+new column from fields of the same row to put source data into a standard shape: a date
+and a time field joined, an amount split from its currency, a name split. It holds no
+business rule (`is_overdue`, `margin`) and nothing that reads other rows; those belong in
+gold. The validator cannot check this, so it is guidance in
+[configuration.md](configuration.md).
+
+**Where config stops (the S1 line).**
+
+| Need | Where |
+|---|---|
+| One column's value, cleaned | Cleaning keys, or the column's `expr` |
+| A new column from fields of the same row, not `key` or `cursor` | `derived` |
+| A `key` or `cursor` value that needs another column, a lookup, reading other rows, a change of row grain, or a business rule | Custom job (S1) |
+
+**Accepted risks.**
+
+1. **A rule change opens versions.** Changing cleaning changes the silver value and so
+   `_row_hash`. In `scd2`, every key seen again opens a version that reflects only the
+   rule change. This is documented. An operator who wants history without such versions
+   uses a new `table` name and a backfill.
+2. **A key or cursor cleaning change splits entities.** Versions under the old key form
+   stay open until a `full` run tombstones them, and a cursor change can reorder
+   timelines. Nothing guards or warns: the config cannot see the existing table, and a log
+   warning would go unread. The responsibility is the developer's, and
+   [configuration.md](configuration.md) must say so next to the keys.
+3. **Collapsing whitespace changes multi-line text.** Free-text columns (addresses, notes)
+   set `"trim": false` under `string_cleaning`, or use `expr`.
+
+**Validation (`config.py`, mirrored in the schema with `PYTHON_ONLY` where needed).**
+`trim` is boolean; `case` is `lower` or `upper`; `null_if` is a list; `map` is an object
+with string values; `format` only with `type` `date` or `timestamp`; `source_timezone` only
+with `timestamp`, and a valid IANA name; `ignore_stated_offset` only with
+`source_timezone`; neither with `format: epoch_*` (epochs are UTC); `string_cleaning`
+accepts only `trim`, `case`, `null_if`, `map`.
+
+**Implementation notes.**
+
+- New `src/silver/clean.py` turns a column's cleaning into one Spark `Column`; `config.py`
+  stays free of Spark. `read_api` and `read_db` call it before `_null_reason`.
+- Spark's `trim` removes only the ASCII space, so `trim: true` is built from
+  `regexp_replace` (*researched*: Spark SQL function reference).
+- Test that text-first extraction of an api number (`try_variant_get` to `string`, then
+  cast) gives the same value as the direct `try_variant_get` to `type`. A number VARIANT
+  stores as a double may not round-trip through its string form.
+- Spark tests per operation, for key and cursor cleaning, and for the rescue rule. Docs:
+  [configuration.md](configuration.md), [../data-engineering-concepts.md](../data-engineering-concepts.md),
+  and a cleaned example in `config/examples/silver/`.
+
+*Considered and rejected:*
+
+- `expr` only: fixes all three limits, but "trim every string" stays one expression per column.
+- Built-in keys only: every gap the keys leave would need a custom job.
+- Steps in an order the author chooses: no real case was found that the fixed order plus
+  `expr` cannot express.
+- A `default` key that fills nulls: silver does not invent values, and it would hide failed
+  casts. Filling belongs in gold.
+- Hashing raw values so rule changes open no versions: unchanged rows would keep the old
+  cleaned form, so the table would mix rule versions.
+- A table property fingerprinting key and cursor cleaning, either failing the run or
+  logging a warning on a change: left to developers (risk 2).
+- Cleaning in bronze (for example `CHAR(n)` padding in bronze_db): bronze stays as-sent.
+- Several `format` patterns per column: they invite guessing ambiguous dates. Mixed
+  formats use `expr` with `coalesce(try_to_timestamp(...), ...)`.
+- A fixed offset (`add_timezone_offset`) instead of an IANA zone: wrong for half the year
+  in zones with daylight saving.
+- Out of scope: validation checks that quarantine failing rows (a later proposal; `filter`
+  keeps its silent drop), and hashing or masking personal data.
 
 ## Spikes
 
