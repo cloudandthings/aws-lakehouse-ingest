@@ -122,7 +122,8 @@ rescued:
 
 - a JSON number with a fraction or an exponent (`10.5`, `1e2`) cast to an integer type (the
   direct extraction truncates it);
-- a JSON number cast to `boolean`, `timestamp` or `date`, and a JSON boolean cast to a number.
+- a JSON number cast to `boolean` or `timestamp` (the direct extraction reads a timestamp as
+  epoch seconds), and a JSON boolean cast to a number.
 
 Cleaning is meant for text. On a number, it only matters for the above.
 

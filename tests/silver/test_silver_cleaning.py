@@ -6,6 +6,7 @@ Needs pyspark 4.1.1, Java 17+ and the Iceberg runtime jar: `mise run test:spark`
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 
 import pytest
 from test_silver_glue import Lake, silver_config
@@ -79,3 +80,63 @@ def test_trim_and_case_clean_api_columns_in_silver(lakes):
     assert rows["EV-2"]["code"] == "OPEN NOW" and rows["EV-10"]["code"] == "MIXED ÉCOLE"
     assert rows["EV-10"]["lower"] == "  mixed école  "  # case alone does not trim
     assert all(r["_rescued_data"] is None for r in rows.values())
+
+
+NUMBERS = [
+    "0", "-0", "1", "-2.5", "0.1", "10.005", "1e2", "1.5E-7", "0.30000000000000004",
+    "3.14159265358979323846264338327950288", "12345678901234567.125", "9223372036854775808",
+    "1234567890123456789012345678901234567890", "1.7976931348623157e308", "4.9e-324", "1e400", '"7.25"', "true",
+]  # fmt: skip
+NUMBER_TYPES = {"dbl": "double", "flt": "float", "dec": "decimal(18,2)", "wide": "decimal(38,10)"}
+INTEGER_TYPES = {"n": "int", "big": "bigint"}
+
+
+def numbers_landed(lakes, types: dict[str, str]):
+    """The same numbers in two tables: read directly as `type`, and as text first (an api column with `trim`)."""
+    records = [f'{{"id": "EV-{i}", "updatedAt": "{TS}", "x": {n}}}'.encode() for i, n in enumerate(NUMBERS)]
+    out = []
+    for suffix, cleaning in (("_direct", {}), ("_text", {"trim": True})):
+        lake = lakes(suffix)
+        lake.land(*records)
+        columns = [{"name": name, "path": "$.x", "type": t, **cleaning} for name, t in types.items()]
+        id_and_cursor = [silver_config("x")["columns"][i] for i in (0, 4)]
+        lake.silver(silver_config(lake.source_id, columns=[*id_and_cursor, *columns]))
+        rows = lake.rows()
+        out.append({NUMBERS[int(k[3:])]: {c: rows[k][c] for c in [*types, "_rescued_data"]} for k in rows})
+    return out
+
+
+def test_an_api_number_read_as_text_then_cast_equals_the_direct_extraction(lakes):
+    direct, text = numbers_landed(lakes, NUMBER_TYPES)
+    assert len(direct) == len(NUMBERS)
+    numbers = [n for n in NUMBERS if n != "true"]  # a JSON boolean is no number: the variant cast makes it 1
+    assert {n: text[n] for n in numbers} == {n: direct[n] for n in numbers}
+    assert direct["1e400"]["dbl"] == float("inf") and direct['"7.25"']["dec"] == Decimal("7.25")
+    assert (direct["true"]["dbl"], text["true"]["dbl"]) == (1.0, None)
+
+
+def test_an_api_number_the_variant_cast_would_truncate_is_rescued_when_read_as_text(lakes):
+    """The decided difference (ticket 02): Spark's text cast is stricter than its variant cast."""
+    direct, text = numbers_landed(lakes, INTEGER_TYPES)
+    differ = {n: (direct[n], text[n]) for n in NUMBERS if direct[n] != text[n]}
+    assert {n: (d["n"], d["big"]) for n, (d, _) in differ.items()} == {
+        "-2.5": (-2, -2),
+        "0.1": (0, 0),
+        "10.005": (10, 10),
+        "1e2": (100, 100),
+        "1.5E-7": (0, 0),
+        "0.30000000000000004": (0, 0),
+        "3.14159265358979323846264338327950288": (3, 3),
+        "12345678901234567.125": (None, 12345678901234567),
+        "4.9e-324": (0, 0),
+        "true": (1, 1),
+    }
+    assert all(t["n"] is None and t["big"] is None and t["_rescued_data"] for _, t in differ.values())
+    assert text["1e2"]["_rescued_data"] == '{"n":"100.0","big":"100.0"}'
+
+
+def test_an_api_number_cast_to_boolean_or_timestamp_is_rescued_when_read_as_text(lakes):
+    direct, text = numbers_landed(lakes, {"flag": "boolean", "at": "timestamp"})
+    assert direct["10.005"]["flag"] is True and direct["10.005"]["at"] is not None  # epoch seconds
+    assert (text["10.005"]["flag"], text["10.005"]["at"]) == (None, None)
+    assert text["10.005"]["_rescued_data"] == '{"flag":"10.005","at":"10.005"}'
