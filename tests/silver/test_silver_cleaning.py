@@ -180,7 +180,7 @@ def test_an_expr_result_failing_the_cast_is_rescued_with_the_raw_value(lakes):
 
     lake.silver(silver_config(lake.source_id, columns=cols))
 
-    assert lake.rows()["EV-1"]["_rescued_data"] == '{"price":"R abc"}'
+    assert lake.rows()["EV-1"]["_rescued_data"] == '{"price":"\\"R abc\\""}'  # api: the raw variant as JSON
 
 
 def test_an_expr_that_raises_under_ansi_fails_the_run(lakes):

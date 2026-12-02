@@ -9,7 +9,7 @@ History modes, columns and deletes are in [scd2.md](scd2.md).
 **Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
 modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
 (tombstones from `full` snapshots, `soft_delete`, the snapshot guard), and column
-[cleaning](#column-cleaning-trim-and-case) with `trim` and `case` on api and db columns.
+[cleaning](#column-cleaning-trim-and-case) with `trim`, `case` and `expr` on api and db columns.
 
 ## Job arguments
 
@@ -58,9 +58,9 @@ The keys are the table in [silver/design.md S3](design.md#s3-the-config); unknow
 are rejected.
 
 - `source_id` and `table` match `^[a-z][a-z0-9_]*$` with no `__`.
-- api `columns`: `{name, path, type, trim?, case?}`; `path` starts with `$.`, `type` is a Spark
-  SQL type, `trim` is `true` or `false` and `case` is `lower` or `upper`.
-  db `columns`: `{name, source, type?}`. Column and `derived` names are lower case, start with
+- api `columns`: `{name, path, type, trim?, case?, expr?}`; `path` starts with `$.`, `type` is a Spark
+  SQL type, `trim` is `true` or `false` and `case` is `lower` or `upper`, `expr` is a non-empty Spark SQL string.
+  db `columns`: `{name, source, type?, trim?, case?, expr?}`. Column and `derived` names are lower case, start with
   a letter (a leading `_` is for metadata columns) and are unique.
 - `key` (at least one), `cursor` and `hash_exclude` name configured columns. `append` needs a `cursor`.
   `key` and `cursor` cannot name a `derived` column (rows are checked for a null key or cursor
@@ -76,7 +76,7 @@ are rejected.
 |---|---|
 | `source_id`, `table` | Bronze source and table; the silver table is `silver.<source_id>__<table>` |
 | `kind` | `api` or `db`: which bronze reader |
-| `columns` | Required. api: `[{name, path, type, trim?, case?}]`; db: `[{name, source, type?, trim?, case?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning-trim-and-case) keys `trim` and `case` (api and db) |
+| `columns` | Required. api: `[{name, path, type, trim?, case?, expr?}]`; db: `[{name, source, type?, trim?, case?, expr?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning-trim-and-case) keys `trim`, `case` and `expr` (api and db) |
 | `key` | Silver column names forming the business key |
 | `cursor` | Column holding the source change time (`_valid_from` for `scd2`) |
 | `hash_exclude` | Columns left out of `_row_hash` (`scd2`) |
@@ -106,11 +106,31 @@ Cleaning changes one column's source value into its silver value
 |---|---|
 | `trim` | `true`: remove the BOM (`U+FEFF`), zero-width characters (`U+200B` to `U+200D`) and control characters other than tab, LF and CR; turn every Unicode space (NBSP, `U+3000`, line and paragraph separators...), tab, LF and CR into a space; collapse each run of spaces to one; trim both ends. Default `false`. Spark's own `trim` removes only the ASCII space; this one does all of the above |
 | `case` | `lower` or `upper`: the case of the text. Default: unchanged |
+| `expr` | Spark SQL giving the column's pre-cast value, e.g. `regexp_replace(price, '[^0-9.]', '')` to turn `"R 1,234.50"` into `1234.50` before a `decimal` cast. See [`expr`](#expr) |
 
-The steps run in a **fixed order**, whatever the order of the keys: `trim`, then `case`, then
-the cast to `type`. All of it happens while bronze is read, so the null key and cursor checks,
+The steps run in a **fixed order**, whatever the order of the keys: `trim`, then `case`, then `expr`,
+then the cast to `type`. All of it happens while bronze is read, so the null key and cursor checks,
 deduplication, `_row_hash`, `derived` and `filter` see the cleaned value. A text that is empty
 after `trim` stays `""`; it is not null.
+
+### `expr`
+
+`expr` is Spark SQL over the column's text. It refers to the column **by its own silver name**
+(`name`), which means the value after the steps before it (`trim`, `case`; later `null_if` and
+`map`). Its result is then cast to `type` like any cleaned value, and rescued (with the raw
+source value) when it is not null and the cast fails.
+
+- **Own column only.** An `expr` may not name another column. Config rejects an identifier equal
+  to another configured column's name (or, for db, its `source`); this check is best effort: names
+  inside string literals and function calls are ignored, and a bronze column that is not
+  configured is not seen. Naming one anyway is **unsupported**: on a db column it would read the bronze
+  value, on an api column the run fails. Cross-column work is [`derived`](#expressions-derived-and-filter)
+  (conforming) or a custom job.
+- **ANSI.** `expr` runs under ANSI mode like `derived`: a bad cast, overflow or divide by zero
+  inside it **fails the run** and nothing is written. Use `try_cast` and the other `try_*`
+  functions where dirty data is expected. (The built-in steps never fail the run.)
+- **db non-string columns.** `expr` alone reads any bronze type through its string form
+  (`cast(source as string)`); `trim` and `case` still need a bronze string column.
 
 **db columns.** The source column's text is cleaned and then cast to `type` (if set), so
 `CHAR(n)` padding (`'JHB       '`) is removed by `trim: true`. `trim` and `case` need a bronze

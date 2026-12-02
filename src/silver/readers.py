@@ -13,7 +13,7 @@ from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import DataType, StringType
 
-from .clean import clean
+from .clean import before_expr, clean, expr_input
 from .config import ApiColumn, DbColumn, SilverConfig
 
 LOAD_ID_FROM_FILE = r"/([0-9]+\.[0-9]+)\.[^/]+\.parquet$"  # {load_id}.{file_id}.parquet
@@ -121,6 +121,9 @@ def read_api(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str
     if bronze is None:
         return None
     df = bronze.withColumn("_v", F.try_parse_json("payload"))
+    df = df.withColumns(
+        {expr_input(c): before_expr(c, F.try_variant_get("_v", c.path, "string")) for c in cfg.columns if c.expr}
+    )
     reads = [_read_api_column(c) for c in cfg.columns]
     known = sorted({c.top_key for c in cfg.columns})
     unknown = F.array_except(
@@ -197,6 +200,9 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
     if bronze is None:
         return None
     types = {f.name: f.dataType for f in bronze.schema.fields}
+    bronze = bronze.withColumns(
+        {expr_input(c): before_expr(c, _text_of(c, types)) for c in cfg.columns if c.expr is not None}
+    )
     reads = [_read_db_column(c, types) for c in cfg.columns]
     everything = F.to_json(F.struct(*[F.col(f"`{f}`") for f in bronze.columns if f != BRONZE_LOAD_ID]))
     parsed = bronze.select(
@@ -220,27 +226,36 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
     return Batch(rows, rejects, _rejected_keys(cfg, flagged))
 
 
+def _text_of(c: DbColumn, types: dict[str, DataType]) -> Column:
+    """A db column's text: `trim` and `case` need a bronze string column (a failure naming the column and its
+    bronze type); `expr` alone reads any bronze type through its string form."""
+    raw = F.col(f"`{c.source}`")
+    bronze_type = types.get(c.source)
+    if isinstance(bronze_type, StringType):
+        return raw
+    if c.trim or c.case is not None:
+        raise ValueError(
+            f"silver column {c.name!r} sets trim or case, which need a string column: "
+            f"bronze column {c.source!r} is {bronze_type.simpleString() if bronze_type else 'missing'}"
+        )
+    return raw.cast("string")
+
+
 def _read_db_column(c: DbColumn, types: dict[str, DataType]) -> ColumnRead:
     """A db column from its bronze `source`: try_cast to `type` when set, rescued (as text) when the cast fails.
 
-    With cleaning, the source must be a string column (the run fails naming the column and its bronze type
+    With `trim` or `case`, the source must be a string column (the run fails naming the column and its bronze type
     otherwise); its text is cleaned and then cast, and rescued when the cleaned text is not null and the cast
     fails, holding the raw source value (S12).
     """
     raw = F.col(f"`{c.source}`")
     if c.cleans:
-        bronze_type = types.get(c.source)
-        if not isinstance(bronze_type, StringType):
-            raise ValueError(
-                f"silver column {c.name!r} sets trim or case, which need a string column: "
-                f"bronze column {c.source!r} is {bronze_type.simpleString() if bronze_type else 'missing'}"
-            )
-        cleaned = clean(c, raw)
+        cleaned = clean(c, _text_of(c, types))
         if not c.type:
             return ColumnRead(raw, cleaned.alias(c.name), None)
         typed = cleaned.try_cast(c.type)
         failed = cleaned.isNotNull() & typed.isNull()
-        return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw)))
+        return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw.cast("string"))))
     if not c.type:
         return ColumnRead(raw, raw.alias(c.name), None)
     typed = raw.try_cast(c.type)
