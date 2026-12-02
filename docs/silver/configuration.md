@@ -86,7 +86,7 @@ are rejected.
 | `hash_exclude` | Columns left out of `_row_hash` (`scd2`) |
 | `soft_delete` | Spark SQL boolean marking a row deleted (`scd2` only) |
 | `filter` | Spark SQL boolean; rows failing it are dropped |
-| `derived` | `[{name, expr}]` of Spark SQL expressions (`name`, `expr`) |
+| `derived` | `[{name, expr}]` of Spark SQL expressions (`name`, `expr`); conforming only, see [`derived` is for conforming](#expressions-derived-and-filter) |
 | `write_mode` | `scd2` (default), `scd1` or `append` |
 | `partition_by` | Extra Iceberg partition columns or transforms (`days(updated_at)`, `bucket(16, id)`) |
 | `history_partition` | `years` (default) or `months`: the transform on `_valid_to` |
@@ -260,6 +260,22 @@ Both are Spark SQL expressions over the silver columns (the configured `columns`
 earlier `derived` entries). The job runs with **ANSI mode on**, so a bad cast, overflow or
 divide by zero in an expression **fails the run** and nothing is written. Use `try_cast` and
 the other `try_*` functions where dirty data is expected.
+
+**`derived` is for conforming only** ([glossary](../glossary.md)): a new column built from fields of
+the same row to put source data into a standard shape (a date and a time field joined, an amount split
+from its currency, a name split). It holds no business rule (`is_overdue`, `margin`) and reads no other
+row; those belong in gold. The config cannot check this, so it is on you.
+
+**Where config stops** (a custom job starts, [design S1](design.md#s1-one-shared-job-one-custom-job-per-exception)):
+
+| Need | Where |
+|---|---|
+| One column's value, cleaned | The [cleaning keys](#column-cleaning), or the column's `expr` |
+| A new column from fields of the same row, not `key` or `cursor` | `derived` |
+| A `key` or `cursor` value that needs another column, a lookup, other rows, a change of row grain, or a business rule | A custom job |
+
+Multi-line text (addresses, notes) needs `"trim": false` under `string_cleaning` (or on the column),
+because `trim` collapses line breaks into spaces ([risk 3](#column-cleaning)).
 
 1. Each `derived` entry (`{name, expr}`) adds a column, in list order; a later entry may use an
    earlier one. Derived columns are written to the table and, for `scd2`, are part of
