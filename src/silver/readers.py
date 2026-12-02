@@ -11,6 +11,7 @@ from datetime import date
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
+from pyspark.sql.types import DataType, StringType
 
 from .clean import clean
 from .config import ApiColumn, DbColumn, SilverConfig
@@ -195,7 +196,8 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
     bronze = read_bronze(spark, bronze_root, cfg, mode, day)
     if bronze is None:
         return None
-    reads = [_read_db_column(c) for c in cfg.columns]
+    types = {f.name: f.dataType for f in bronze.schema.fields}
+    reads = [_read_db_column(c, types) for c in cfg.columns]
     everything = F.to_json(F.struct(*[F.col(f"`{f}`") for f in bronze.columns if f != BRONZE_LOAD_ID]))
     parsed = bronze.select(
         *[r.typed for r in reads],
@@ -218,9 +220,27 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
     return Batch(rows, rejects, _rejected_keys(cfg, flagged))
 
 
-def _read_db_column(c: DbColumn) -> ColumnRead:
-    """A db column from its bronze `source`: try_cast to `type` when set, rescued (as text) when the cast fails."""
+def _read_db_column(c: DbColumn, types: dict[str, DataType]) -> ColumnRead:
+    """A db column from its bronze `source`: try_cast to `type` when set, rescued (as text) when the cast fails.
+
+    With cleaning, the source must be a string column (the run fails naming the column and its bronze type
+    otherwise); its text is cleaned and then cast, and rescued when the cleaned text is not null and the cast
+    fails, holding the raw source value (S12).
+    """
     raw = F.col(f"`{c.source}`")
+    if c.cleans:
+        bronze_type = types.get(c.source)
+        if not isinstance(bronze_type, StringType):
+            raise ValueError(
+                f"silver column {c.name!r} sets trim or case, which need a string column: "
+                f"bronze column {c.source!r} is {bronze_type.simpleString() if bronze_type else 'missing'}"
+            )
+        cleaned = clean(c, raw)
+        if not c.type:
+            return ColumnRead(raw, cleaned.alias(c.name), None)
+        typed = cleaned.try_cast(c.type)
+        failed = cleaned.isNotNull() & typed.isNull()
+        return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw)))
     if not c.type:
         return ColumnRead(raw, raw.alias(c.name), None)
     typed = raw.try_cast(c.type)

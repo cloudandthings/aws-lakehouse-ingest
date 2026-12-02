@@ -140,7 +140,9 @@
       "properties": {
         "name": {"$ref": "#/$defs/column"},
         "source": {"type": "string", "minLength": 1, "description": "The bronze (source) column name."},
-        "type": {"oneOf": [{"$ref": "#/$defs/sparkType"}, {"type": "null"}], "description": "Optional Spark SQL cast."}
+        "type": {"oneOf": [{"$ref": "#/$defs/sparkType"}, {"type": "null"}], "description": "Optional Spark SQL cast."},
+        "trim": {"$ref": "#/$defs/trim"},
+        "case": {"$ref": "#/$defs/case"}
       }
     },
     "derived": {

@@ -9,7 +9,7 @@ History modes, columns and deletes are in [scd2.md](scd2.md).
 **Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
 modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
 (tombstones from `full` snapshots, `soft_delete`, the snapshot guard), and column
-[cleaning](#column-cleaning-trim-and-case) with `trim` and `case` on api columns.
+[cleaning](#column-cleaning-trim-and-case) with `trim` and `case` on api and db columns.
 
 ## Job arguments
 
@@ -76,7 +76,7 @@ are rejected.
 |---|---|
 | `source_id`, `table` | Bronze source and table; the silver table is `silver.<source_id>__<table>` |
 | `kind` | `api` or `db`: which bronze reader |
-| `columns` | Required. api: `[{name, path, type, trim?, case?}]`; db: `[{name, source, type?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the api [cleaning](#column-cleaning-trim-and-case) keys `trim` and `case` |
+| `columns` | Required. api: `[{name, path, type, trim?, case?}]`; db: `[{name, source, type?, trim?, case?}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning-trim-and-case) keys `trim` and `case` (api and db) |
 | `key` | Silver column names forming the business key |
 | `cursor` | Column holding the source change time (`_valid_from` for `scd2`) |
 | `hash_exclude` | Columns left out of `_row_hash` (`scd2`) |
@@ -100,7 +100,7 @@ stops appearing looks the same as one that did not change. Use `soft_delete` or 
 ## Column cleaning: `trim` and `case`
 
 Cleaning changes one column's source value into its silver value
-([glossary](../glossary.md)). An api column may set:
+([glossary](../glossary.md)). An api or db column may set:
 
 | Key | Meaning |
 |---|---|
@@ -112,7 +112,17 @@ the cast to `type`. All of it happens while bronze is read, so the null key and 
 deduplication, `_row_hash`, `derived` and `filter` see the cleaned value. A text that is empty
 after `trim` stays `""`; it is not null.
 
-A column with cleaning is extracted as **text** (`try_variant_get(payload, path, 'string')`),
+**db columns.** The source column's text is cleaned and then cast to `type` (if set), so
+`CHAR(n)` padding (`'JHB       '`) is removed by `trim: true`. `trim` and `case` need a bronze
+**string** column: on any other bronze type (integer, decimal, timestamp...) the run fails while
+bronze is read, with an error naming the silver column, its source column and the bronze type
+(`silver column 'amount' sets trim or case, which need a string column: bronze column
+'amountCents' is bigint`). The config cannot catch this because it does not know source types.
+A db column without cleaning keys reads exactly as before. A cleaned db column with a `type`
+is rescued when the cleaned text is not null and the cast fails; `_rescued_data` holds the raw
+source value.
+
+An api column with cleaning is extracted as **text** (`try_variant_get(payload, path, 'string')`),
 cleaned, then cast with `try_cast`; a column without cleaning is extracted directly as its
 `type`, exactly as before. If the cleaned value is not null and the cast fails, the column is
 null and `_rescued_data` holds the raw source value, as for an uncleaned column. For a JSON

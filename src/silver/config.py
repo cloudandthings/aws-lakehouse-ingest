@@ -58,6 +58,14 @@ class DbColumn:
     name: str  # silver column
     source: str  # bronze (source) column name
     type: str | None = None  # optional Spark SQL cast
+    # cleaning (S12), on the value's text before the cast; a non-string bronze column fails the run when read
+    trim: bool = False
+    case: str | None = None  # "lower" | "upper"
+
+    @property
+    def cleans(self) -> bool:
+        """Whether any cleaning is set: such a column is read as text, cleaned, then cast."""
+        return self.trim or self.case is not None
 
 
 @dataclass(frozen=True)
@@ -160,11 +168,11 @@ class SilverConfig:
                 _text(c.type, f"columns[{i}].type")
                 if not isinstance(c.path, str) or not c.path.startswith("$."):
                     raise ConfigError(f'columns[{i}].path must be a JSON path starting with "$.": {c.path!r}')
-                _cleaning(c, f"columns[{i}]")
             else:
                 _text(c.source, f"columns[{i}].source")
                 if c.type is not None:
                     _text(c.type, f"columns[{i}].type")
+            _cleaning(c, f"columns[{i}]")
             names.append(c.name)
         for i, d in enumerate(self.derived):
             _text(d.expr, f"derived[{i}].expr")
@@ -212,7 +220,7 @@ class SilverConfig:
             raise ConfigError(f"quarantine_retention_days must be an integer >= 1, got {days!r}")
 
 
-def _cleaning(c: ApiColumn, where: str) -> None:
+def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:
     if not isinstance(c.trim, bool):
         raise ConfigError(f"{where}.trim must be true or false, got {c.trim!r}")
     if c.case is not None and c.case not in CASES:

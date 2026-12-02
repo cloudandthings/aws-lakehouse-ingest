@@ -487,7 +487,10 @@ SILVER_DB_CASES = [
     ("columns.0.type", None, True),
     ("columns.0.path", "$.x", False),  # an api column key on a db config
     ("columns.0.source", "", False),
-    ("columns.0.trim", True, False),  # db cleaning is not built yet
+    ("columns.0.trim", True, True),
+    ("columns.0.trim", "yes", False),
+    ("columns.0.case", "upper", True),
+    ("columns.0.case", "title", False),
     ("write_mode", "append", False),  # append needs a cursor
     ("cursor", "amount", True),
     ("soft_delete", "amount < 0", True),  # write_mode defaults to scd2

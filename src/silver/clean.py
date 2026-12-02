@@ -9,7 +9,7 @@ from __future__ import annotations
 from pyspark.sql import Column
 from pyspark.sql import functions as F
 
-from .config import ApiColumn
+from .config import ApiColumn, DbColumn
 
 # Java regex. Removed: BOM, zero-width space/non-joiner/joiner, and control characters except tab, LF, CR
 _INVISIBLE = r"[\x{FEFF}\x{200B}-\x{200D}\p{Cc}&&[^\t\n\r]]"
@@ -22,7 +22,7 @@ def trim(text: Column) -> Column:
     return F.trim(F.regexp_replace(F.regexp_replace(text, _INVISIBLE, ""), _SPACES, " "))
 
 
-def clean(c: ApiColumn, text: Column) -> Column:
+def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
     """The column's cleaned text: `text` after its cleaning steps, in the fixed order."""
     if c.trim:
         text = trim(text)
