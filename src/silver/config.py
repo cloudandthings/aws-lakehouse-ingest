@@ -11,6 +11,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from bronze.common.config import strict_builder
 from bronze.common.layout import partition_folder
@@ -19,6 +20,8 @@ KINDS = ("api", "db")
 WRITE_MODES = ("scd2", "scd1", "append")
 HISTORY_PARTITIONS = ("years", "months")
 CASES = ("lower", "upper")  # column cleaning `case` (S12)
+EPOCHS = ("epoch_s", "epoch_ms")  # column cleaning `format` values that are not Spark datetime patterns (S12)
+FORMAT_TYPES = ("date", "timestamp")  # the only `type`s `format` may parse into
 MODES = ("incremental", "full", "backfill")
 # source_id and table: `<source_id>__<table>` must split unambiguously and be a Glue name (no "__" inside)
 _NAME = re.compile(r"^(?!.*__)[a-z][a-z0-9_]*$")
@@ -42,6 +45,9 @@ class ApiColumn:
     # cleaning (S12), on the value's text before the cast to `type`
     trim: bool = False
     case: str | None = None  # "lower" | "upper"
+    format: str | None = None  # Spark datetime pattern, or "epoch_s" | "epoch_ms"; type date or timestamp
+    source_timezone: str | None = None  # IANA zone of values without an offset; type timestamp
+    ignore_stated_offset: bool = False  # with source_timezone: strip a stated Z / ±hh:mm first
 
     @property
     def top_key(self) -> str:
@@ -50,7 +56,7 @@ class ApiColumn:
     @property
     def cleans(self) -> bool:
         """Whether any cleaning is set: such a column is extracted as text, cleaned, then cast."""
-        return self.trim or self.case is not None
+        return self.trim or self.case is not None or self.format is not None or self.source_timezone is not None
 
 
 @dataclass(frozen=True)
@@ -61,11 +67,14 @@ class DbColumn:
     # cleaning (S12), on the value's text before the cast; a non-string bronze column fails the run when read
     trim: bool = False
     case: str | None = None  # "lower" | "upper"
+    format: str | None = None  # Spark datetime pattern, or "epoch_s" | "epoch_ms"; type date or timestamp
+    source_timezone: str | None = None  # IANA zone of values without an offset; type timestamp
+    ignore_stated_offset: bool = False  # with source_timezone: strip a stated Z / ±hh:mm first
 
     @property
     def cleans(self) -> bool:
         """Whether any cleaning is set: such a column is read as text, cleaned, then cast."""
-        return self.trim or self.case is not None
+        return self.trim or self.case is not None or self.format is not None or self.source_timezone is not None
 
 
 @dataclass(frozen=True)
@@ -225,6 +234,26 @@ def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:
         raise ConfigError(f"{where}.trim must be true or false, got {c.trim!r}")
     if c.case is not None and c.case not in CASES:
         raise ConfigError(f"{where}.case must be one of {CASES}, got {c.case!r}")
+    if c.format is not None:
+        _text(c.format, f"{where}.format")
+        if c.type not in FORMAT_TYPES:
+            raise ConfigError(f"{where}.format needs type {' or '.join(FORMAT_TYPES)}, got type {c.type!r}")
+    if c.source_timezone is not None:
+        _text(c.source_timezone, f"{where}.source_timezone")
+        if c.type != "timestamp":
+            raise ConfigError(f"{where}.source_timezone needs type timestamp, got type {c.type!r}")
+        try:
+            ZoneInfo(c.source_timezone)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise ConfigError(
+                f"{where}.source_timezone {c.source_timezone!r} is not an IANA time zone (e.g. Africa/Johannesburg)"
+            ) from None
+        if c.format in EPOCHS:
+            raise ConfigError(f"{where}: format {c.format} is UTC by definition; it takes no source_timezone")
+    if not isinstance(c.ignore_stated_offset, bool):
+        raise ConfigError(f"{where}.ignore_stated_offset must be true or false, got {c.ignore_stated_offset!r}")
+    if c.ignore_stated_offset and c.source_timezone is None:
+        raise ConfigError(f"{where}.ignore_stated_offset needs source_timezone (the zone the value is read in)")
 
 
 def _names(value: Any, where: str, required: bool = False) -> tuple[str, ...]:

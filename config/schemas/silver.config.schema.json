@@ -121,8 +121,12 @@
         "path": {"type": "string", "pattern": "^\\$\\.", "description": "JSON path into payload, e.g. $.detail.amount.value"},
         "type": {"$ref": "#/$defs/sparkType", "description": "Spark SQL type; a value failing the cast is null and goes to _rescued_data."},
         "trim": {"$ref": "#/$defs/trim"},
-        "case": {"$ref": "#/$defs/case"}
-      }
+        "case": {"$ref": "#/$defs/case"},
+        "format": {"$ref": "#/$defs/format"},
+        "source_timezone": {"$ref": "#/$defs/sourceTimezone"},
+        "ignore_stated_offset": {"$ref": "#/$defs/ignoreStatedOffset"}
+      },
+      "allOf": [{"$ref": "#/$defs/timeKeys"}]
     },
     "trim": {
       "type": "boolean",
@@ -133,6 +137,42 @@
       "enum": ["lower", "upper", null],
       "description": "Cleaning (S12): lower or upper case the value's text, after trim and before the cast to type."
     },
+    "format": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Cleaning (S12): parse the text into type date or timestamp with one Spark datetime pattern (dd/MM/yyyy), or epoch_s / epoch_ms (seconds or milliseconds since 1970-01-01 UTC)."
+    },
+    "sourceTimezone": {
+      "type": ["string", "null"],
+      "minLength": 1,
+      "description": "Cleaning (S12), type timestamp: IANA zone (Africa/Johannesburg). Values without an offset are wall-clock time in it and are stored in UTC; values with an offset keep it. config.py checks the name."
+    },
+    "ignoreStatedOffset": {
+      "type": "boolean",
+      "default": false,
+      "description": "Cleaning (S12), with source_timezone: strip a stated Z / +hh:mm first, for sources that label local time as UTC."
+    },
+    "timeKeys": {
+      "description": "format only with type date or timestamp; source_timezone only with timestamp; ignore_stated_offset only with source_timezone; neither time zone key with format epoch_s / epoch_ms (epochs are UTC).",
+      "allOf": [
+        {
+          "if": {"properties": {"format": {"enum": ["epoch_s", "epoch_ms"]}}, "required": ["format"]},
+          "then": {"properties": {"source_timezone": {"type": "null"}, "ignore_stated_offset": {"const": false}}}
+        },
+        {
+          "if": {"properties": {"format": {"type": "string"}}, "required": ["format"]},
+          "then": {"properties": {"type": {"enum": ["date", "timestamp"]}}, "required": ["type"]}
+        },
+        {
+          "if": {"properties": {"source_timezone": {"type": "string"}}, "required": ["source_timezone"]},
+          "then": {"properties": {"type": {"const": "timestamp"}}, "required": ["type"]}
+        },
+        {
+          "if": {"properties": {"ignore_stated_offset": {"const": true}}, "required": ["ignore_stated_offset"]},
+          "then": {"properties": {"source_timezone": {"type": "string"}}, "required": ["source_timezone"]}
+        }
+      ]
+    },
     "dbColumn": {
       "type": "object",
       "additionalProperties": false,
@@ -142,8 +182,12 @@
         "source": {"type": "string", "minLength": 1, "description": "The bronze (source) column name."},
         "type": {"oneOf": [{"$ref": "#/$defs/sparkType"}, {"type": "null"}], "description": "Optional Spark SQL cast."},
         "trim": {"$ref": "#/$defs/trim"},
-        "case": {"$ref": "#/$defs/case"}
-      }
+        "case": {"$ref": "#/$defs/case"},
+        "format": {"$ref": "#/$defs/format"},
+        "source_timezone": {"$ref": "#/$defs/sourceTimezone"},
+        "ignore_stated_offset": {"$ref": "#/$defs/ignoreStatedOffset"}
+      },
+      "allOf": [{"$ref": "#/$defs/timeKeys"}]
     },
     "derived": {
       "type": "object",
