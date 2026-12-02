@@ -201,3 +201,29 @@ def test_format_and_source_timezone_pairings_are_enforced(kind, type_, keys, mes
 def test_time_keys_default_to_off():
     at = SilverConfig.from_dict(_column("db", "timestamp")).columns[1]
     assert (at.format, at.source_timezone, at.ignore_stated_offset, at.cleans) == (None, None, False, False)
+
+
+def test_string_cleaning_is_applied_to_string_columns_and_a_column_overrides_key_by_key():
+    cols = [
+        {"name": "id", "path": "$.id", "type": "string", "trim": False},
+        {"name": "changed", "path": "$.changed", "type": "timestamp"},
+        {"name": "note", "path": "$.note", "type": "string", "null_if": []},
+        {"name": "code", "path": "$.code", "type": "string"},
+    ]
+    cfg = SilverConfig.from_dict(
+        BASE | {"columns": cols, "string_cleaning": {"trim": True, "case": "upper", "null_if": ["N/A"]}}
+    )
+    id_, changed, note, code = cfg.columns
+    assert (id_.trim, id_.case, id_.null_if) == (False, "upper", ["N/A"])  # its own trim wins
+    assert (changed.trim, changed.case, changed.null_if) == (False, None, ())  # not a string: untouched
+    assert (note.trim, note.null_if) == (True, [])  # its own empty null_if wins
+    assert (code.trim, code.case, code.null_if) == (True, "upper", ["N/A"])
+
+
+def test_string_cleaning_accepts_only_its_four_keys_and_validates_them():
+    with pytest.raises(ConfigError, match="string_cleaning.*expr"):
+        SilverConfig.from_dict(BASE | {"string_cleaning": {"expr": "upper(x)"}})
+    with pytest.raises(ConfigError, match="string_cleaning.case"):
+        SilverConfig.from_dict(BASE | {"string_cleaning": {"case": "title"}})
+    with pytest.raises(ConfigError, match="string_cleaning"):
+        SilverConfig.from_dict(BASE | {"string_cleaning": ["trim"]})
