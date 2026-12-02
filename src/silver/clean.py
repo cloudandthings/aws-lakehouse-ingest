@@ -49,8 +49,29 @@ def epoch(text: Column, unit: str) -> Column:
     return F.when(number.between(low, high), F.timestamp_micros(micros))
 
 
-def cast(c: ApiColumn | DbColumn, text: Column) -> Column:
-    """The column's typed value from its cleaned text: `try_cast` to `type`, or parsed with `format` when set."""
+# A stated offset: `Z`, `±hh`, `±hhmm` or `±hh:mm` at the end, right after a time (`10:00`, `10:00:00.5`), so
+# the day of a bare date (`2026-11-20`) is not taken for one
+_STATED_OFFSET = r"(?<=\d:\d{2}(?::\d{2}(?:[.,]\d{1,9})?)?)\s?(?:[zZ]|[+-]\d{2}(?::?\d{2})?)$"
+
+
+def cast(c: ApiColumn | DbColumn, text: Column, stated_offset: Column | None = None) -> Column:
+    """The column's typed value from its cleaned text: `try_cast` to `type` or parsed with `format`, then moved
+    from `source_timezone` to UTC unless the value states its offset.
+
+    `stated_offset` says whether the value states its offset when the text cannot show it (a db bronze timestamp
+    column); None reads it from the text. `ignore_stated_offset` strips a stated offset from the text first.
+    """
+    if c.source_timezone is None:
+        return _parse(c, text)
+    if c.ignore_stated_offset:
+        text, stated_offset = F.regexp_replace(text, _STATED_OFFSET, ""), F.lit(False)
+    elif stated_offset is None:
+        stated_offset = text.rlike(_STATED_OFFSET)
+    typed = _parse(c, text)
+    return F.when(stated_offset, typed).otherwise(F.to_utc_timestamp(typed, c.source_timezone))
+
+
+def _parse(c: ApiColumn | DbColumn, text: Column) -> Column:
     if c.format is None:
         return text.try_cast(c.type)
     if c.format in _EPOCH_UNIT_S:

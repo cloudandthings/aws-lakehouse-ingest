@@ -97,3 +97,67 @@ def test_epoch_milliseconds_keep_their_milliseconds(lakes):  # noqa: F811
 
     rows = utc(lake, "at")
     assert {k: r["at"] for k, r in rows.items()} == {"EV-1": "2025-12-01 08:00:00.123", "EV-2": "1969-12-31 23:59:59.000"}
+
+
+SAST = {"name": "at", "path": "$.at", "type": "timestamp", "source_timezone": "Africa/Johannesburg"}
+
+
+def test_source_timezone_reads_naive_values_as_wall_clock_time_and_keeps_stated_offsets(lakes):  # noqa: F811
+    lake = lakes()
+    lake.land(
+        record(1, at="2026-11-20T10:00:00"),  # naive: Johannesburg wall-clock time, 2 hours ahead of UTC
+        record(2, at="2026-11-20 10:00:00.5"),
+        record(3, at="2026-11-20T10:00:00+02:00"),  # an offset: not shifted again
+        record(4, at="2026-11-20T10:00:00Z"),  # Z is an offset too
+        record(5, at="2026-11-20T10:00:00-0500"),
+        record(6, at="2026-11-20"),  # a date alone is midnight in the zone
+        record(7, at="not a time"),
+    )
+
+    lake.silver(api_config(lake, SAST))
+
+    rows = utc(lake, "at")
+    assert {k: r["at"] for k, r in rows.items()} == {
+        "EV-1": "2026-11-20 08:00:00.000",
+        "EV-2": "2026-11-20 08:00:00.500",
+        "EV-3": "2026-11-20 08:00:00.000",
+        "EV-4": "2026-11-20 10:00:00.000",
+        "EV-5": "2026-11-20 15:00:00.000",
+        "EV-6": "2026-11-19 22:00:00.000",
+        "EV-7": None,
+    }
+    assert json.loads(rows["EV-7"]["_rescued_data"]) == {"at": '"not a time"'}
+
+
+def test_ignore_stated_offset_reads_a_stated_offset_as_source_time(lakes):  # noqa: F811
+    lake = lakes()
+    lake.land(
+        record(1, at="2026-11-20T10:00:00Z"),  # local time labelled UTC
+        record(2, at="2026-11-20T10:00:00.250+00:00"),
+        record(3, at="2026-11-20T10:00:00+02:00"),
+        record(4, at="2026-11-20T10:00:00"),
+    )
+
+    lake.silver(api_config(lake, SAST | {"ignore_stated_offset": True}))
+
+    rows = utc(lake, "at")
+    assert {k: r["at"] for k, r in rows.items()} == {
+        "EV-1": "2026-11-20 08:00:00.000",
+        "EV-2": "2026-11-20 08:00:00.250",
+        "EV-3": "2026-11-20 08:00:00.000",
+        "EV-4": "2026-11-20 08:00:00.000",
+    }
+
+
+def test_a_daylight_saving_zone_gives_different_offsets_in_january_and_july(lakes):  # noqa: F811
+    lake = lakes()
+    lake.land(
+        record(1, at="15/01/2026 09:30"),  # GMT, UTC+0
+        record(2, at="15/07/2026 09:30"),  # BST, UTC+1
+    )
+    london = {"source_timezone": "Europe/London", "format": "dd/MM/yyyy HH:mm"}
+
+    lake.silver(api_config(lake, {"name": "at", "path": "$.at", "type": "timestamp", **london}))
+
+    rows = utc(lake, "at")
+    assert {k: r["at"] for k, r in rows.items()} == {"EV-1": "2026-01-15 09:30:00.000", "EV-2": "2026-07-15 08:30:00.000"}
