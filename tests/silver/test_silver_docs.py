@@ -23,8 +23,11 @@ def test_every_config_key_is_documented(cls):
     assert not missing, f"{cls.__name__} keys missing from docs/silver/configuration.md: {missing}"
 
 
-def test_every_write_mode_and_kind_is_documented():
-    values = (*config.KINDS, *config.WRITE_MODES, *config.CASES, *config.HISTORY_PARTITIONS, *config.MODES)
+def test_every_enum_value_is_documented():
+    values = (
+        *config.KINDS, *config.WRITE_MODES, *config.CASES, *config.EPOCHS, *config.STRING_CLEANING_KEYS,
+        *config.HISTORY_PARTITIONS, *config.MODES,
+    )  # fmt: skip
     assert not [v for v in values if f"`{v}`" not in DOC]
 
 
