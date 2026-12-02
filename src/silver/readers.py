@@ -22,6 +22,11 @@ BRONZE_LOAD_ID = "_bronze_load_id"
 LANDED_AT = "_landed_at"
 
 
+class CleaningTypeError(RuntimeError):
+    """A db column sets `trim` or `case` but its bronze column is not a string (S12): the config cannot see
+    bronze types, so the run fails while bronze is read."""
+
+
 @dataclass(frozen=True)
 class Batch:
     rows: DataFrame  # the configured columns plus metadata, one row per bronze record
@@ -235,7 +240,7 @@ def _text_of(c: DbColumn, types: dict[str, DataType]) -> Column:
     if isinstance(bronze_type, StringType):
         return raw
     if c.trim or c.case is not None:
-        raise ValueError(
+        raise CleaningTypeError(
             f"silver column {c.name!r} sets trim or case, which need a string column: "
             f"bronze column {c.source!r} is {bronze_type.simpleString() if bronze_type else 'missing'}"
         )

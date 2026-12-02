@@ -51,7 +51,9 @@ def test_cleaning_a_non_string_bronze_column_fails_the_run_naming_it(lake, key):
     cols = columns()
     cols[3] = {"name": "amount", "source": "amountCents", **key}
 
-    with pytest.raises(Exception, match=r"amount.*amountCents.*(bigint|int64|long)"):
+    from silver.readers import CleaningTypeError
+
+    with pytest.raises(CleaningTypeError, match=r"amount.*amountCents.*(bigint|int64|long)"):
         lake.silver(silver_config(lake.source_id, columns=cols))
 
 

@@ -299,8 +299,8 @@ untyped column whose bronze type is string. A column overrides it key by key
   cleaned, then cast.
 - For db, the text of a non-string bronze column is `cast(source as string)`, so a
   sentinel on a db timestamp column is written `"9999-12-31 00:00:00"`. `trim` or `case`
-  on a non-string bronze column fails the run at read time, naming the column and its
-  bronze type. The reader has `bronze.schema`, even though the config does not.
+  on a non-string bronze column fails the run at read time with `CleaningTypeError`, naming
+  the column and its bronze type. The reader has `bronze.schema`, even though the config does not.
 - The built-in steps use `try_*` functions and never fail the run. `expr` runs under ANSI
   mode like `derived` (S3): a bad cast fails the run.
 - **Rescue rule**: a column gets a `_rescued_data` entry only when its cleaned pre-cast

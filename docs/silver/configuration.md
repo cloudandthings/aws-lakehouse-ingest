@@ -168,7 +168,7 @@ source value) when it is not null and the cast fails.
 **db columns.** The source column's text is cleaned and then cast to `type` (if set), so
 `CHAR(n)` padding (`'JHB       '`) is removed by `trim: true`. `trim` and `case` need a bronze
 **string** column: on any other bronze type (integer, decimal, timestamp...) the run fails while
-bronze is read, with an error naming the silver column, its source column and the bronze type
+bronze is read with `CleaningTypeError`, naming the silver column, its source column and the bronze type
 (`silver column 'amount' sets trim or case, which need a string column: bronze column
 'amountCents' is bigint`). The config cannot catch this because it does not know source types.
 On a db column that is not a string, the text that `null_if` and `map` compare against is the
