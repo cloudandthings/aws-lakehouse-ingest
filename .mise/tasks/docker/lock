@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Export the pinned, hashed requirements a Lambda image installs"
-#USAGE flag "--db" help="Export deploy/docker/requirements-db.lock (db_bronze image) instead of deploy/docker/requirements-api.lock"
+#USAGE flag "--db" help="Export deploy/docker/requirements-db.lock (bronze_db image) instead of deploy/docker/requirements-api.lock"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 

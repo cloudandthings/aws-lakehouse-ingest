@@ -1,4 +1,4 @@
-"""Every source engine db_bronze knows, in one table (docs/db/engines.md,
+"""Every source engine bronze_db knows, in one table (docs/db/engines.md,
 configuration.md and preflight.md).
 
 The config names an engine one way (`postgres`, `db2`), SQLAlchemy another
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 ISOLATION_LEVELS = ("READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE", "SNAPSHOT", "AUTOCOMMIT")
 _STANDARD_LEVELS = ("READ UNCOMMITTED", "READ COMMITTED", "REPEATABLE READ", "SERIALIZABLE")
 # Each entry's isolation_levels is what its SQLAlchemy dialect's get_isolation_level_values returns for the
-# driver db_bronze uses (researched, SQLAlchemy source); anything else fails the run with ArgumentError.
+# driver bronze_db uses (researched, SQLAlchemy source); anything else fails the run with ArgumentError.
 
 
 @dataclass(frozen=True, eq=False)
@@ -134,7 +134,7 @@ CONNECTORX_DIALECTS = tuple(name for name, d in DIALECTS.items() if d.connectorx
 
 
 def generic(name: str) -> Dialect:
-    """A dialect db_bronze has no entry for: SQLAlchemy's own, on the traditional backend, address not checked."""
+    """A dialect bronze_db has no entry for: SQLAlchemy's own, on the traditional backend, address not checked."""
     return Dialect(name, name, name.split("+", 1)[0], name, address=())
 
 

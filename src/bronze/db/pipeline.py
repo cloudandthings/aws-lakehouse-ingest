@@ -1,7 +1,7 @@
 """The portable core: `run_pipeline(config, request)`. The Lambda handler is a thin wrapper.
 
 Every invocation is treated as a cold start: the local working directory is
-dropped and state is restored from bronze, as in `api_bronze`.
+dropped and state is restored from bronze, as in `bronze_api`.
 """
 
 from __future__ import annotations

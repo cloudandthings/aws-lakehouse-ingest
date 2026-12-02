@@ -1,4 +1,4 @@
-# Lambda container image for api_bronze. One image serves every API source:
+# Lambda container image for bronze_api. One image serves every API source:
 # each Lambda function differs only by its event/config, not by its code.
 #
 # Build from the repo root (the build context must contain src/ and deploy/docker/):
@@ -11,7 +11,7 @@ COPY deploy/docker/requirements-api.lock /tmp/requirements-api.lock
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-api.lock --target "${LAMBDA_TASK_ROOT}" \
  && rm /tmp/requirements-api.lock
 
-# bronze.common: the code api_bronze and db_bronze share (docs/db/design.md D1)
+# bronze.common: the code bronze_api and bronze_db share (docs/db/design.md D1)
 # Only bronze/api from the bronze package: the other source type stays out of this image.
 COPY src/bronze/__init__.py "${LAMBDA_TASK_ROOT}/bronze/__init__.py"
 COPY src/bronze/common "${LAMBDA_TASK_ROOT}/bronze/common"

@@ -6,7 +6,7 @@ config in the function's `CONFIG_JSON`.
 
 ## Function settings
 
-| Setting | api_bronze | db_bronze | Why |
+| Setting | bronze_api | bronze_db | Why |
 |---|---|---|---|
 | Package | `deploy/docker/Dockerfile.api` (arm64 or x86_64) | `deploy/docker/Dockerfile.db` (x86_64 only) | dlt with pyarrow is far over the 250 MB zip limit |
 | Handler (image default) | `bronze.api.handler.handler` | `bronze.db.handler.handler` | |
@@ -80,24 +80,24 @@ real table has **not** been measured yet.
 
 ## Orchestration
 
-- **Who triggers runs:** each pipeline (and source) module has `orchestrator`:
-  `"airflow"` (the pipeline modules' default: generated DAGs run ingestion and silver; no
-  EventBridge schedules are created, so two orchestrators never both run a source; the state
-  machines still exist for Airflow to start) or `"aws"` (the source modules' default: the
-  schedules become EventBridge Scheduler schedules, ingestion only).
-- **Airflow:** `api_pipeline` / `db_pipeline` render one dag-factory DAG per schedule group
+- **Who triggers runs:** Airflow only ([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)).
+  The generated DAGs run ingestion and silver; no EventBridge schedule is created, so a
+  source runs on a schedule only through Airflow. The state machines exist for the DAGs
+  (or an operator) to start.
+- **Airflow:** the `pipeline` module renders one dag-factory DAG per schedule group
   (`ingest_needed` → ingest → one Glue task per silver table) plus `<source_id>__manual`,
-  and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-api_pipeline-and-db_pipeline)).
+  and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-pipeline)).
   Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
   Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
-- **Steady state:** schedule `{"source_id": ...}`. With split loading, a Step Function
-  loops while `is_empty` is false. It fixes the run date once (the event's
+- **Steady state:** each schedule group's DAG ingests its tables. Every source with an
+  incremental table has a drain-loop state machine; a group with `loop = true` (split
+  loading) starts it, and it loops while `is_empty` is false. It fixes the run date once (the event's
   `partition_date`, else the UTC date the execution started) and passes it to every
   invocation, so a drain that crosses midnight lands in one folder.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
   the same function execute one at a time. To run windows in parallel, or to run a db
   paged snapshot, deploy a second function with a copy of the config whose
-  `pipeline_name` differs and no reserved concurrency (`db_pipeline` does this for you:
+  `pipeline_name` differs and no reserved concurrency (`pipeline` with `kind = "db"` does this for you:
   `<pipeline_name>_parallel`). Backfills never write the cursor, but they still write dlt
   state rows, so they must never share a pipeline name with a concurrently running
   incremental.
@@ -109,8 +109,9 @@ real table has **not** been measured yet.
   Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
   the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
   `mode=backfill` partition before re-running a failed execution. Enable it with
-  `backfill_state_machine = true` on `db_pipeline` (or on a `db_bronze_source` with its own
-  `pipeline_name` and no reserved concurrency). On `db_pipeline` the manual DAG starts it
+  `db = { backfill_state_machine = true, ... }` on a db `pipeline` (or
+  `backfill_state_machine = true` on a `bronze_db` with its own `pipeline_name` and no
+  reserved concurrency). On a db `pipeline` the manual DAG starts it
   (`mode` `backfill` with `windows` and one table) and then runs silver; started by hand,
   trigger the manual DAG afterwards with `mode` `backfill` and that `run_date` to run silver.
 - **Every invocation is a cold start** by design: the local working directory is dropped
@@ -128,22 +129,22 @@ each name starts with the function name.
   (`<function_name>-loop-executionsfailed`, `-loop-executionstimedout`, `-snapshot-failed`,
   `-backfill-failed`).
 - api: a log metric filter on `BrokenPageError` (metric `BrokenPage.<pipeline_name>` in the
-  namespace `api_bronze`, alarm `<function_name>-broken-page`) separates "vendor sent garbage"
+  namespace `bronze_api`, alarm `<function_name>-broken-page`) separates "vendor sent garbage"
   from other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
 - db: the EMF metrics `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` per table
-  (namespace `db_bronze`, dimensions `pipeline` and `table`; alarm
+  (namespace `bronze_db`, dimensions `pipeline` and `table`; alarm
   `<function_name>-<table>-<metric>`, the table with `_` as `-`, the metric in lower case)
   ([db/errors.md](db/errors.md)); watch `NullCursorRows`.
 - Glue jobs get no alarm: they run from Airflow, which reports their failures.
 
 ## Terraform
 
-`terraform/modules/api_pipeline` and `terraform/modules/db_pipeline` author a whole
-pipeline: the source, each table's silver config and the Airflow DAGs. They are built from
-`terraform/modules/api_bronze_source` and `terraform/modules/db_bronze_source`, which encode
+`terraform/modules/pipeline` authors a whole pipeline (`kind = "api"` or `"db"`): the
+source, each table's silver config and the Airflow DAGs. It is built from
+`terraform/modules/_internal/bronze_api` and `terraform/modules/_internal/bronze_db`, which encode
 this section (function with the config in `CONFIG_JSON`, IAM derived from the config,
-schedules, the split-loading loop, alarms; for db also the VPC security group and the
+the split-loading loop, alarms; for db also the VPC security group and the
 paged-snapshot and windowed-backfill state machines), and
 `terraform/examples/` deploys the sample pipelines. `terraform/modules/lake_platform` holds
 what they share ([Lake platform](#lake-platform)). See
@@ -170,7 +171,12 @@ of the pair; setting both, or neither, fails `plan`. The maintenance role is the
 set at most one, and with neither the maintenance job uses the Glue role. The outputs are
 the same either way.
 
-| Component | Create (default) | Bring |
+**IAM roles are the exception to "created by default":** every `create_*_role` defaults to
+`false`, so a caller that sets no role input gets a validation error asking for an
+`existing_*_role_arn`. Roles are owned by the IAM repo; set `create_*_role = true` only to
+try the modules out (the examples and walkthrough do, with a comment saying so).
+
+| Component | Create | Bring |
 |---|---|---|
 | Lake bucket | `create_bucket`: `<name_prefix>-lake` | `existing_bucket_name` |
 | api ECR repository | `create_api_repository`: `<name_prefix>-bronze-api` | `existing_api_repository_name` |
@@ -224,6 +230,22 @@ outputs them as data, `lifecycle_rules`), and turn versioning on.
 A created bucket uses SSE-S3 (or SSE-KMS with `kms_key_arn`), blocks public access and
 enforces bucket-owner object ownership.
 
+### Who owns which policy
+
+- **Roles this repo consumes** (the Lambda function role, the Step Functions role, the Glue
+  role and the maintenance role): the IAM repo owns the role **and** its policies. This
+  repo takes the ARN and attaches nothing to it; the tables below list the grants each role
+  needs, and the module output `grants` lists the S3 prefixes and secrets derived from a
+  source's config.
+- **The Airflow role**: it lives outside this repo, and this repo outputs the policy JSON
+  (`airflow_policy_json`, `maintenance_airflow_policy_json`, see below) for the IAM repo to
+  attach.
+
+Recommended: **one Lambda function role per source**, with the grants derived from that
+source's config. A role shared by several sources is allowed (any ARN works), but it must
+allow the union of their grants, so it can read every source's secrets and write every
+source's bronze prefix.
+
 ### Permissions an existing role must have
 
 The module attaches nothing to a role it did not create. An existing Glue role
@@ -244,9 +266,9 @@ An existing maintenance role (`existing_maintenance_role_arn`) needs the same wi
 Lambda S3 action set, they are a first guess until the first real run
 ([open-items.md](open-items.md) item 1).
 
-The source modules take an existing **function role** (`create_function_role = false`,
-`existing_function_role_arn`) and an existing **state machine role**
-(`create_state_machine_role = false`, `existing_state_machine_role_arn`) the same way.
+The source modules take an existing **function role** (`existing_function_role_arn`, with
+`create_function_role` left `false`) and an existing **state machine role**
+(`existing_state_machine_role_arn`, with `create_state_machine_role` left `false`) the same way.
 The module output `grants` lists the S3 prefixes and secrets derived from the config.
 
 An existing function role must trust `lambda.amazonaws.com` and allow:
@@ -262,10 +284,10 @@ An existing function role must trust `lambda.amazonaws.com` and allow:
 
 An existing state machine role (one per source, for the drain loop and the db snapshot and
 backfill state machines) must trust `states.amazonaws.com` and allow `lambda:InvokeFunction`
-on the function's ARN and `<arn>:*`. With `orchestrator = "aws"` the module still creates the
-EventBridge Scheduler role for the schedules.
+on the function's ARN and `<arn>:*`.
 
-`db_pipeline` gives existing roles to both of its functions: the function role's log
+A db source's main and parallel functions share one function role, and all its state
+machines one state machine role (created or brought in): the function role's log
 permissions and the state machine role's `lambda:InvokeFunction` must then also cover the
 parallel function, `<function_name>-parallel`.
 
@@ -285,9 +307,9 @@ maintenance job).
   starts from `initial_value`. Do not delete `_dlt_loads/` objects: silver uses them to
   decide which data files are complete. Never delete bronze data prefixes to do this
   either: dlt also wipes local state when its dataset disappears.
-- **Adding a source:** a pipeline module block (`api_pipeline` / `db_pipeline`) with the
-  config (it becomes `CONFIG_JSON`), the image, a silver config per table and its schedule
-  groups; then create its Airflow pool (1 slot) and attach its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
+- **Adding a source:** a `pipeline` module block (with its `kind`) with the
+  config (it becomes `CONFIG_JSON`), the image (`function.image_uri`), a silver config per table and its schedule
+  groups, in HCL or as a `config_dir` with a folder per table ([terraform/README.md](../terraform/README.md#one-folder-per-table-config_dir)); then create its Airflow pool (1 slot) and attach its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
 - **Upgrading dlt** (pinned at 1.32.0 on purpose): the api envelope relies on
   RESTClient internals (the response hook replacing the default `raise_for_status`,
   and every paginator parsing through `response.json()`), and both packages rely on

@@ -1,4 +1,4 @@
-# Design: relational database bronze with dlt on Lambda (`db_bronze`)
+# Design: relational database bronze with dlt on Lambda (`bronze_db`)
 
 **Status:** implemented and tested (25 November 2026). The operator spec is
 [configuration.md](configuration.md), [modes.md](modes.md), [preflight.md](preflight.md),
@@ -18,7 +18,7 @@ on Oracle Free 23.26 and Db2 12.1 inside the image. *Not verified:* Oracle 19c/2
 11.1/10.5 (the Db2 minimum is a floor from evidence, S9); peak memory on a
 real large table (S7); real S3, real Lambda in a VPC, Glue 6.0; Kerberos (placeholder).
 
-This is the database counterpart of `api_bronze` (see [../api/design.md](../api/design.md)). It records
+This is the database counterpart of `bronze_api` (see [../api/design.md](../api/design.md)). It records
 the requirement, the facts that constrain the design, every decision taken and
 why, and the spikes ([Spikes](#spikes)) with their answers.
 
@@ -40,7 +40,7 @@ Items still unverified are listed under *Not verified* above and in [../open-ite
 
 - Ingest tables from relational databases on **AWS Lambda** (container image)
   using **dlt 1.32.0**, into the same S3 **bronze** layer and path convention
-  as `api_bronze`.
+  as `bronze_api`.
 - Engines that must be covered: **Microsoft SQL Server, MySQL, Db2, Oracle,
   PostgreSQL**. SQLite is supported for tests. Other SQLAlchemy dialects
   work through the traditional backend without special handling.
@@ -142,7 +142,7 @@ anything is extracted:
 Each table becomes a custom `@dlt.resource` rather than dlt's `sql_table`. Three
 things need it: keyset chunking and offset paging control the query loop,
 preflight owns reflection, and ConnectorX errors have to be wrapped. Two rules
-carry over from `api_bronze`:
+carry over from `bronze_api`:
 
 - `dlt.sources.incremental(...)` **must be the resource argument's default value**. Building it in the function body silently disables state and filtering.
 - `write_disposition="append"`, hard-coded. `replace` deletes sibling `mode=` partitions.
@@ -188,7 +188,7 @@ timestamps) is in [types.md](types.md).
 ### Cursor handling
 
 - Cursor state holds values **as the source represents them** (naive timestamps stay naive). Conversion through `naive_timezone` happens only at the boundaries: config `initial_value`, event window bounds, and `plan` output.
-- The WHERE clause is `cursor >= :start [AND cursor < :end]` (half-open, as in `api_bronze`), ANDed with `where`. With `include_null_cursor` it becomes `(... OR cursor IS NULL)`.
+- The WHERE clause is `cursor >= :start [AND cursor < :end]` (half-open, as in `bronze_api`), ANDed with `where`. With `include_null_cursor` it becomes `(... OR cursor IS NULL)`.
 - The query's lower bound is `cursor.start_value`, which dlt already steps back by `lag`.
 - Without `lag`, dlt deduplicates rows at the boundary by `primary_key`. With `lag`, dlt deduplicates nothing, so each run re-lands every row in the lag window (*prototyped*, S4). Bronze accepts these exact re-reads, and silver removes them ([../bronze-contract.md](../bronze-contract.md)). Deduplicating ourselves was rejected because the state would grow with the number of rows in the lag window.
 - Incremental reads are ordered by the cursor (`row_order="asc"`), which is what makes split loading safe.
@@ -211,7 +211,7 @@ timestamps) is in [types.md](types.md).
 - **Time budget** (incremental only). Keyset checks the deadline **itself, between pages**, and never closes a page mid-read, so no query is left running. `add_limit(max_time=...)` is not used for keyset, because it closes the generator mid-page.
   - ConnectorX `stream` tables are **never split-loaded**. Dropping their reader returns at once, but the query runs on to the end in a detached thread with the connection open (*prototyped*, S1). On Lambda the frozen container keeps that DB session open.
   - Validation rejects `max_time_s` alongside such a table ([configuration.md](configuration.md#static-validation-rules)). The Lambda-derived budget skips such tables, and that is logged. A ConnectorX table that does not fit one invocation must use `keyset`.
-  - The traditional backends' `stream` keeps `add_limit(max_time=...)`, as in `api_bronze`, where closing the stream ends the query. *Integration (S1):* on **Postgres** closing psycopg's server-side cursor ends the query at once. On **MySQL** closing PyMySQL's unbuffered cursor reads the rest of the result first, so the close blocks until the query has run to the end: a MySQL `stream` table is treated like a ConnectorX one (never split-loaded; validation rejects `max_time_s`, and the Lambda-derived budget skips it). On **SQL Server** closing pyodbc's cursor ends the query at once, so a traditional `stream` table is split-loaded as on Postgres. On **Oracle** closing oracledb's cursor ends the query at once, likewise.
+  - The traditional backends' `stream` keeps `add_limit(max_time=...)`, as in `bronze_api`, where closing the stream ends the query. *Integration (S1):* on **Postgres** closing psycopg's server-side cursor ends the query at once. On **MySQL** closing PyMySQL's unbuffered cursor reads the rest of the result first, so the close blocks until the query has run to the end: a MySQL `stream` table is treated like a ConnectorX one (never split-loaded; validation rejects `max_time_s`, and the Lambda-derived budget skips it). On **SQL Server** closing pyodbc's cursor ends the query at once, so a traditional `stream` table is split-loaded as on Postgres. On **Oracle** closing oracledb's cursor ends the query at once, likewise.
 
 ### Orchestration (D8)
 
@@ -227,7 +227,7 @@ has no usable key, or when its key is not indexed.
 
 **Parallelism.** Paged snapshots and parallel backfill windows run under a
 **separate function and pipeline name** (e.g. `core_banking_backfill`). That is
-the `api_bronze` rule: these runs still write dlt state rows, so they must
+the `bronze_api` rule: these runs still write dlt state rows, so they must
 never share a pipeline name with a concurrently running incremental.
 
 An example ASL (`config/examples/stepfunctions/db_snapshot.asl.json`) shows the snapshot flow:
@@ -237,9 +237,9 @@ collected `load_ids`.
 ### Failures and observability
 
 The error types, metrics and logs are specified in [errors.md](errors.md). Every
-handler-visible error derives from `DbBronzeError` in `bronze.db.errors` (including the
+handler-visible error derives from `BronzeDbError` in `bronze.db.errors` (including the
 one `PreflightError`), so each emits its metric and the structured error log. The handler
-unwraps them from dlt's `PipelineStepFailed`, as `api_bronze` already does for
+unwraps them from dlt's `PipelineStepFailed`, as `bronze_api` already does for
 `BrokenPageError`.
 
 **Backend change guard (D6).** The resolved backend is written to each
@@ -250,7 +250,7 @@ previous backend, so the guard passes.
 
 ### State
 
-Identical to `api_bronze`:
+Identical to `bronze_api`:
 
 - `pipe.drop()` on every invocation, so state is always restored from the destination.
 - One concurrent run per pipeline name.
@@ -306,9 +306,9 @@ Not implemented. What a project would need is in [kerberos.md](kerberos.md); the
 | S6 | Do Instant Client (Basic) and `libaio` work on AL2023? Can thick-mode oracledb and ConnectorX share `libclntsh` in one process? | Pin an Instant Client version known to work; isolate Oracle in its own image. **First part answered (image smoke test, 24 Nov 2026, linux/amd64 under emulation):** Instant Client Basic 23.26.4.0.0 with `libaio-0.3.111` (AL2023 package) loads. In one process, oracledb 26.1.0 enters thick mode (client 23.26.4) and ConnectorX 0.4.6 then loads `libclntsh` too: an Oracle connection to a closed port fails with `ORA-12541` from OCI, not `DPI-1047`. Same image: unixODBC 2.3.9 (AL2023) with msodbcsql18 18.7.1.1 from the RHEL 9 repo, listed by `pyodbc.drivers()`; ibm_db 3.3.0 imports once `pam` is installed. **Second part answered (integration):** yes. Against Oracle Free 23.26, one invocation lands one table through thick-mode oracledb and another through ConnectorX in the same process, inside the image under the emulator, and the whole Oracle suite runs both backends in one pytest process inside the image. |
 | S7 | What is peak memory for the largest real table under ConnectorX streaming? | Smaller `batch_size`, keyset chunking, or more Lambda memory. **First input (integration, 24 Nov 2026):** the whole Postgres and MySQL scenario suite (tables of tens of rows, so this is the fixed cost of a run, not the data) peaks at **588 MiB** for the image container across the session (cgroup `memory.peak`: emulator plus the warm Python runtime, amd64 under QEMU, where jemalloc cannot return memory, so an overestimate) and **254 MiB** RSS for the host pytest process running the handler in-process. A 1 GB function has room for the fixed cost; the per-table figure still needs a run on the largest real table. The SQL Server suite peaks at **318 MiB** for the image container, amd64 under Rosetta rather than QEMU, and 124 MiB RSS for the host process. |
 | S8 | Is egress to packages.microsoft.com and the Oracle download host allowed from the build pipeline? | Internal mirrors through the build arguments. |
-| S9 | What are the per-dialect minimum server versions? | **Answered for Postgres and MySQL (integration):** the whole integration suite passes on Postgres 11.16, 12.22 and 17.12, and on MySQL 8.0.46 and 8.4.13. Preflight minimums: Postgres 11, MySQL 8.0. Older series were not run (Postgres 10 and MySQL 5.7 are long out of vendor support). **SQL Server (integration):** the whole suite, both backends, passes on 2017 (14.0.3570.2, CU 31), 2019 (15.0.4510.2) and 2022 (16.0.4325.4, CU 28), on the host, and on 2022 inside the image as well. Preflight minimum: SQL Server 2017 (version 14); SQL Server on Linux, and so the compose stack, starts there. **Oracle (integration):** the whole suite passes on Oracle Free 23.26 (`23.26.0.0`), which first set the preflight minimum to Oracle 23. **Review decision (25 Nov 2026):** the minimum is lowered to **Oracle 19**, so 19c (the long-term release) and 21c are accepted, but they are **unverified**: no integration run has proven them. The older series exist only as x86_64 images (`gvenzl/oracle-xe:21-slim-faststart`, `:18-slim-faststart`), and on this arm64 host their PMON does not start under Rosetta (`ORA-00443`). **Still open:** run `DB_BRONZE_IT_ORACLE_IMAGE=gvenzl/oracle-xe:21-slim-faststart DB_BRONZE_IT_ORACLE_SERVICE=XEPDB1 mise run test:integration --inside --engines oracle` (and `:18`) on an x86_64 Docker host, and raise the minimum if they fail; the matrix leaves out the 23ai BOOLEAN and JSON below 23. 19c, the long-term release, has no public image. **Db2 (integration):** the whole Db2 suite (pyarrow) passes inside the image on Db2 Community 12.1.5.0 and on 11.5.5.1, the oldest Community image published (`icr.io/db2_community/db2` has 11.5.5.1 to 12.1.5.0), so the preflight minimum is **Db2 11.5**. Older series (11.1, 10.5) have no Community image and were not run. To repeat the 11.5 run: `DB_BRONZE_IT_DB2_IMAGE=icr.io/db2_community/db2:11.5.5.1 mise run test:integration --inside --engines db2`; under colima's Rosetta the RHEL 7 based 11.5 image does not create the database by itself (its su skips pam_env, so the compose fix does not reach it), so once its log says "Setup has completed" run `su - db2inst1 -c '. ~/sqllib/db2profile; db2start; db2 create db BRONZE'` in the container. |
+| S9 | What are the per-dialect minimum server versions? | **Answered for Postgres and MySQL (integration):** the whole integration suite passes on Postgres 11.16, 12.22 and 17.12, and on MySQL 8.0.46 and 8.4.13. Preflight minimums: Postgres 11, MySQL 8.0. Older series were not run (Postgres 10 and MySQL 5.7 are long out of vendor support). **SQL Server (integration):** the whole suite, both backends, passes on 2017 (14.0.3570.2, CU 31), 2019 (15.0.4510.2) and 2022 (16.0.4325.4, CU 28), on the host, and on 2022 inside the image as well. Preflight minimum: SQL Server 2017 (version 14); SQL Server on Linux, and so the compose stack, starts there. **Oracle (integration):** the whole suite passes on Oracle Free 23.26 (`23.26.0.0`), which first set the preflight minimum to Oracle 23. **Review decision (25 Nov 2026):** the minimum is lowered to **Oracle 19**, so 19c (the long-term release) and 21c are accepted, but they are **unverified**: no integration run has proven them. The older series exist only as x86_64 images (`gvenzl/oracle-xe:21-slim-faststart`, `:18-slim-faststart`), and on this arm64 host their PMON does not start under Rosetta (`ORA-00443`). **Still open:** run `BRONZE_DB_IT_ORACLE_IMAGE=gvenzl/oracle-xe:21-slim-faststart BRONZE_DB_IT_ORACLE_SERVICE=XEPDB1 mise run test:integration --inside --engines oracle` (and `:18`) on an x86_64 Docker host, and raise the minimum if they fail; the matrix leaves out the 23ai BOOLEAN and JSON below 23. 19c, the long-term release, has no public image. **Db2 (integration):** the whole Db2 suite (pyarrow) passes inside the image on Db2 Community 12.1.5.0 and on 11.5.5.1, the oldest Community image published (`icr.io/db2_community/db2` has 11.5.5.1 to 12.1.5.0), so the preflight minimum is **Db2 11.5**. Older series (11.1, 10.5) have no Community image and were not run. To repeat the 11.5 run: `BRONZE_DB_IT_DB2_IMAGE=icr.io/db2_community/db2:11.5.5.1 mise run test:integration --inside --engines db2`; under colima's Rosetta the RHEL 7 based 11.5 image does not create the database by itself (its su skips pam_env, so the compose fix does not reach it), so once its log says "Setup has completed" run `su - db2inst1 -c '. ~/sqllib/db2profile; db2start; db2 create db BRONZE'` in the container. |
 
-Still not validated, as for `api_bronze`: real S3, real Lambda in a VPC
+Still not validated, as for `bronze_api`: real S3, real Lambda in a VPC
 against the production databases, and Glue 6.0 reading typed bronze.
 
 ---

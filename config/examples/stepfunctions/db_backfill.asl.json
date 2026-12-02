@@ -1,5 +1,5 @@
 {
-  "Comment": "db_bronze windowed backfill of one table (docs/db/modes.md): plan -> Map over windows. Execution input: {\"source_id\": \"core_banking_snapshot\", \"table\": \"transactions\", \"windows\": 12, \"partition_date\": \"2026-11-24\"}; partition_date (the run date every window lands under) is optional and defaults to the UTC date the execution started. The source config must use its own pipeline_name (here core_banking_snapshot), never the incremental's: windows run in parallel. Backfill is stateless and appends under mode=backfill. Replace the FunctionName with the function's ARN.",
+  "Comment": "bronze_db windowed backfill of one table (docs/db/modes.md): plan -> Map over windows. Execution input: {\"source_id\": \"core_banking_snapshot\", \"table\": \"transactions\", \"windows\": 12, \"partition_date\": \"2026-11-24\"}; partition_date (the run date every window lands under) is optional and defaults to the UTC date the execution started. The source config must use its own pipeline_name (here core_banking_snapshot), never the incremental's: windows run in parallel. Backfill is stateless and appends under mode=backfill. Replace the FunctionName with the function's ARN.",
   "StartAt": "RunDate",
   "States": {
     "RunDate": {
@@ -29,7 +29,7 @@
       "Comment": "The cursor's MIN/MAX as half-open windows [{table, window_start, window_end}] and the partition_date it was given",
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": {
-        "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",
+        "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-snapshot",
         "Payload": {
           "source_id.$": "$.source_id",
           "mode": "plan",
@@ -80,7 +80,7 @@
             "Comment": "mode=backfill: [window_start, window_end) lands under year/month/day=<partition_date>/mode=backfill. Stateless: a retried window appends again, so re-run only after clearing the partition.",
             "Resource": "arn:aws:states:::lambda:invoke",
             "Parameters": {
-              "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",
+              "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-snapshot",
               "Payload": {
                 "source_id.$": "$.source_id",
                 "mode": "backfill",

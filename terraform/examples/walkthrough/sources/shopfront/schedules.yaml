@@ -1,0 +1,20 @@
+# STEP 2d — when each table runs. Each top-level key is a "schedule group", and every group
+# becomes one Airflow DAG named <source_id>__<group>:
+#   shopfront__incremental   every 15 minutes: orders
+#   shopfront__daily_full    02:00 UTC daily: products
+# plus shopfront__manual (no schedule), made automatically because orders is incremental:
+# trigger it by hand for backfills and re-runs (docs/orchestration/airflow.md).
+#
+# Each DAG: ingest_needed -> ingest (Lambda or state machine) -> one Glue silver task per table.
+
+incremental:
+  mode: incremental        # only tables with an `incremental` cursor may be in an incremental group
+  tables: [orders]
+  schedule: "*/15 * * * *" # Airflow cron, in `timezone` (default UTC)
+  loop: true               # ingest via the drain-loop state machine: re-invoke the Lambda until
+                           # caught up. Needs sorted_ascending on every resource in the group.
+
+daily_full:
+  mode: full               # a full reload; the only mode a table without a cursor can run
+  tables: [products]
+  schedule: "0 2 * * *"

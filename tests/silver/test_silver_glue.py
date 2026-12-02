@@ -101,7 +101,7 @@ def lake(request, spark, iceberg_warehouse, bucket, api, tmp_path, monkeypatch):
     return Lake(spark, bucket, iceberg_warehouse, api, tmp_path, monkeypatch, source_id)
 
 
-def test_scd1_api_bronze_to_typed_iceberg_and_rerun_changes_nothing(lake):
+def test_scd1_bronze_api_to_typed_iceberg_and_rerun_changes_nothing(lake):
     lake.land(
         rec(1, "2026-11-20T10:00:00+02:00"),  # good, offset
         rec(2, "2026-11-20T09:00:00Z", amount='"not money"'),  # cast fails -> rescued

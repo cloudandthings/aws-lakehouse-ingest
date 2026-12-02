@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import time
 
-NAMESPACE = "db_bronze"
+NAMESPACE = "bronze_db"
 
 
 def emit(pipeline: str, table: str, **values: int) -> None:

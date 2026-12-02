@@ -8,9 +8,9 @@ from pathlib import Path
 from bronze.db.config import SourceConfig as DbSourceConfig
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATE = ROOT / "terraform/modules/db_bronze_source/templates/db_snapshot.asl.json.tftpl"
+TEMPLATE = ROOT / "terraform/modules/_internal/bronze_db/templates/db_snapshot.asl.json.tftpl"
 EXAMPLE_ASL = ROOT / "config/examples/stepfunctions/db_snapshot.asl.json"
-EXAMPLE_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot"
+EXAMPLE_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-snapshot"
 
 
 def test_snapshot_template_matches_example_asl():
@@ -23,7 +23,7 @@ def test_snapshot_template_matches_example_asl():
     assert json.loads(rendered) == json.loads(EXAMPLE_ASL.read_text())
 
 
-BACKFILL_TEMPLATE = ROOT / "terraform/modules/db_bronze_source/templates/db_backfill.asl.json.tftpl"
+BACKFILL_TEMPLATE = ROOT / "terraform/modules/_internal/bronze_db/templates/db_backfill.asl.json.tftpl"
 BACKFILL_EXAMPLE = ROOT / "config/examples/stepfunctions/db_backfill.asl.json"
 
 
@@ -49,7 +49,7 @@ def test_template_has_no_other_interpolations():
 
 
 def test_db_example_config_is_valid():
-    """The Terraform db example uploads this config; it must pass db_bronze's strict validation."""
+    """The Terraform db example uploads this config; it must pass bronze_db's strict validation."""
     data = json.loads((ROOT / "config/examples/db/core_banking.json").read_text())
     config = DbSourceConfig.from_dict(data)
     assert config.pipeline_name == "core_banking"

@@ -31,7 +31,9 @@ What has not been validated yet, across both packages.
    preflight minimum (11.5): they fail preflight.
 8. **Kerberos** database auth is a placeholder ([db/kerberos.md](db/kerberos.md)).
 9. **Airflow**: the generated DAGs have only been loaded into a local `DagBag`
-   (`mise run tf:configs`), not run. To run: [SP2](#sp2-airflow-3).
+   (`mise run tf:configs`), not run. Airflow is the only scheduler
+   ([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)), so no
+   source has run on a schedule yet. To run: [SP2](#sp2-airflow-3).
 
 ## Spikes to run
 
@@ -54,7 +56,7 @@ pipeline module; Athena in af-south-1.
 **Steps.**
 
 1. `mise run silver:package` (builds `build/silver/`), then apply
-   [terraform/examples/api_pipeline](../terraform/examples/api_pipeline) (or `db_pipeline`) in
+   [terraform/examples/api](../terraform/examples/api) (or `terraform/examples/db`) in
    af-south-1 with `glue_artifacts_dir` pointing at `build/silver`. This creates the `silver`
    database, the Glue role and the shared silver job with `GlueVersion 6.0`.
    **If the job cannot be created with Glue 6.0**, stop: that is the result (see outcomes).
@@ -116,8 +118,8 @@ The Glue checks need SP1's environment.
 
 **Outcomes.** All pass: mark the SP2 facts in
 [orchestration/design.md](orchestration/design.md) *integration*. If the date renders wrong, fix
-`run_date_expr` in `terraform/modules/pipeline_dags/main.tf` and the expected strings in the
-`api_pipeline` / `db_pipeline` `.tftest.hcl` files, then `mise run tf`. If silver is skipped behind
+`run_date_expr` in `terraform/modules/_internal/dags/main.tf` and the expected strings in the
+`_internal/dags` and `pipeline` `.tftest.hcl` files, then `mise run tf`. If silver is skipped behind
 the short-circuit, check that `ignore_downstream_trigger_rules = false` (set in
-`pipeline_dags/main.tf`) reached the `ShortCircuitOperator`; if it did, O5's trigger rule changes. If no Asset is
-emitted, `outlets` in `pipeline_dags/main.tf` is not reaching the operator through dag-factory.
+`_internal/dags/main.tf`) reached the `ShortCircuitOperator`; if it did, O5's trigger rule changes. If no Asset is
+emitted, `outlets` in `_internal/dags/main.tf` is not reaching the operator through dag-factory.

@@ -9,9 +9,9 @@ is not available.
 Each test gets a fresh database on its engine, dropped afterwards, and runs the
 handler against it into a `file://` bucket, the same seam as the SQLite suite.
 Later engines join by adding a service to compose.yaml and an `Engine` below.
-`DB_BRONZE_IT_ENGINES` (comma-separated, e.g. `mssql`) limits the run to some engines.
+`BRONZE_DB_IT_ENGINES` (comma-separated, e.g. `mssql`) limits the run to some engines.
 
-Image mode: with `DB_BRONZE_IT_IMAGE=<tag>` (`mise run test:integration --image`)
+Image mode: with `BRONZE_DB_IT_IMAGE=<tag>` (`mise run test:integration --image`)
 the same tests invoke the handler inside that built image, through the Lambda
 Runtime Interface Emulator, instead of in-process. The container joins the
 compose network and reaches each engine by its service name; the buckets live
@@ -26,7 +26,7 @@ with ORACLE_CLIENT_LIB_DIR set. Seeding from the host works in thin mode. The
 Oracle service is in the compose profile `oracle`, so it starts only when used.
 
 Inside mode: `mise run test:integration --inside` runs pytest itself inside the
-image, on the compose network (`DB_BRONZE_IT_NETWORK=compose`), so the handler
+image, on the compose network (`BRONZE_DB_IT_NETWORK=compose`), so the handler
 and ConnectorX run in-process with Instant Client. Oracle's spike tests that call
 ConnectorX directly need it.
 
@@ -69,8 +69,8 @@ from bronze.db.extract import prepare_engine
 COMPOSE_FILE = Path(__file__).with_name("compose.yaml")
 PASSWORD = "bronze-it"
 ENGINES_STARTED = False  # an integration test ran: report peak memory at the end
-IMAGE = os.environ.get("DB_BRONZE_IT_IMAGE")  # image mode when set: run the handler inside this image
-IN_NETWORK = os.environ.get("DB_BRONZE_IT_NETWORK") == "compose"  # inside mode: pytest runs on the compose network
+IMAGE = os.environ.get("BRONZE_DB_IT_IMAGE")  # image mode when set: run the handler inside this image
+IN_NETWORK = os.environ.get("BRONZE_DB_IT_NETWORK") == "compose"  # inside mode: pytest runs on the compose network
 # Each engine's port inside the compose network, where Engine.container_port is not set.
 SERVER_PORTS = {"postgres": 5432, "mysql": 3306, "mssql": 1433, "oracle": 1521, "db2": 50000}
 
@@ -180,7 +180,7 @@ class OracleEngine(Engine):
     and stop their own queries (v$session, ALTER SYSTEM CANCEL SQL).
     """
 
-    service_name: str = os.environ.get("DB_BRONZE_IT_ORACLE_SERVICE", "FREEPDB1")
+    service_name: str = os.environ.get("BRONZE_DB_IT_ORACLE_SERVICE", "FREEPDB1")
 
     def unavailable(self) -> str | None:
         if IMAGE or connectorx_in_process("oracle"):
@@ -278,28 +278,28 @@ class Db2Engine(Engine):
 
 ENGINES = {
     "postgres": Engine(
-        "postgres", "postgres", int(os.environ.get("DB_BRONZE_IT_PG_PORT", "55432")), "postgres", "postgres",
+        "postgres", "postgres", int(os.environ.get("BRONZE_DB_IT_PG_PORT", "55432")), "postgres", "postgres",
         "postgresql+psycopg",
     ),
     "mysql": Engine(
-        "mysql", "mysql", int(os.environ.get("DB_BRONZE_IT_MYSQL_PORT", "53306")), "root", "mysql", "mysql+pymysql",
+        "mysql", "mysql", int(os.environ.get("BRONZE_DB_IT_MYSQL_PORT", "53306")), "root", "mysql", "mysql+pymysql",
     ),
     "mssql": Engine(
-        "mssql", "mssql", int(os.environ.get("DB_BRONZE_IT_MSSQL_PORT", "51433")), "sa", "master", "mssql+pyodbc",
+        "mssql", "mssql", int(os.environ.get("BRONZE_DB_IT_MSSQL_PORT", "51433")), "sa", "master", "mssql+pyodbc",
         password="Bronze-it-1",  # SQL Server's password policy rejects the other engines' password
         # The container's certificate is self-signed; ODBC Driver 18 encrypts by default.
         driver_options={"TrustServerCertificate": "yes"},
         url_query={"driver": "ODBC Driver 18 for SQL Server"},
     ),
     "oracle": OracleEngine(
-        "oracle", "oracle", int(os.environ.get("DB_BRONZE_IT_ORACLE_PORT", "51521")), "system", "", "oracle+oracledb",
+        "oracle", "oracle", int(os.environ.get("BRONZE_DB_IT_ORACLE_PORT", "51521")), "system", "", "oracle+oracledb",
     ),
     "db2": Db2Engine(
-        "db2", "db2", int(os.environ.get("DB_BRONZE_IT_DB2_PORT", "55000")), "db2inst1", "BRONZE", "db2+ibm_db",
+        "db2", "db2", int(os.environ.get("BRONZE_DB_IT_DB2_PORT", "55000")), "db2inst1", "BRONZE", "db2+ibm_db",
     ),
 }
-if os.environ.get("DB_BRONZE_IT_ENGINES"):
-    ENGINES = {name: ENGINES[name] for name in os.environ["DB_BRONZE_IT_ENGINES"].split(",")}
+if os.environ.get("BRONZE_DB_IT_ENGINES"):
+    ENGINES = {name: ENGINES[name] for name in os.environ["BRONZE_DB_IT_ENGINES"].split(",")}
 
 
 def skip_reason(name: str) -> str | None:
@@ -341,14 +341,14 @@ class SourceDB:
         self.dialect = engine.dialect
         self.database = database
         self.bucket = bucket
-        self.sa = prepare_engine(sa.create_engine(engine.url(database)))  # set up as db_bronze sets up its own
+        self.sa = prepare_engine(sa.create_engine(engine.url(database)))  # set up as bronze_db sets up its own
         self.metadata = sa.MetaData()
 
     def connection(self, **overrides) -> dict:
         return self.engine.connection(self.database) | overrides
 
     def connectorx_url(self, **overrides) -> str:
-        """The ConnectorX URL db_bronze builds for this database."""
+        """The ConnectorX URL bronze_db builds for this database."""
         from bronze.db.config import ConnectionConfig
         from bronze.db.urls import connectorx_url
 
@@ -476,7 +476,7 @@ def backend(request) -> str:
 
 
 class LambdaImage:
-    """The db_bronze image under the Runtime Interface Emulator, on the compose network, for the whole session."""
+    """The bronze_db image under the Runtime Interface Emulator, on the compose network, for the whole session."""
 
     def __init__(self, image: str) -> None:
         self.image = image
@@ -603,7 +603,7 @@ def pytest_terminal_summary(terminalreporter) -> None:
     # macOS reports ru_maxrss in bytes, Linux in KiB
     rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == "darwin" else 1024)
     PEAK_MEMORY.setdefault("host pytest process (peak RSS)", rss)
-    terminalreporter.section("db_bronze peak memory (spike S7)")
+    terminalreporter.section("bronze_db peak memory (spike S7)")
     for what, size in PEAK_MEMORY.items():
         terminalreporter.write_line(f"{what}: {size / 2**20:.0f} MiB")
 

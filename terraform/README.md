@@ -1,6 +1,6 @@
 # Terraform
 
-Reusable modules and runnable examples that deploy api_bronze and db_bronze as the
+Reusable modules and runnable examples that deploy bronze_api and bronze_db as the
 operator docs describe them ([docs/deployment.md](../docs/deployment.md)). They have
 been planned against a mocked AWS provider only; like the rest of the project, they have
 **not been applied to a real account yet** ([docs/open-items.md](../docs/open-items.md) item 1).
@@ -10,26 +10,38 @@ modules/
   lake_platform/       once per environment: lake bucket (bronze/, silver/, artifacts/), ECR repositories,
                        Glue database silver, Glue role(s), shared silver and iceberg_maintenance jobs,
                        weekly maintenance DAG
-  api_pipeline/        one API pipeline: the source, its silver configs and its Airflow DAGs
-  db_pipeline/         one database pipeline: the same, + a parallel function for paged snapshots/backfills
-  api_bronze_source/   building block: API function (config in CONFIG_JSON) + schedules + alarms
-  db_bronze_source/    building block: same, in a VPC, + optional paged-snapshot/backfill state machines
-  bronze_function/     internal: what the two source modules share
-  pipeline_dags/       internal: what the two pipeline modules share (silver configs, custom job, DAG YAML, policy)
+  pipeline/            once per source (kind api or db): the bronze function(s), silver configs and Airflow DAGs;
+                       wiring only, over the _internal/ components below
+  _internal/           what pipeline is built from: components (one concern of a source) and
+                       building blocks (one AWS resource family with this repo's defaults)
+    bronze_api/        component: API function (config in CONFIG_JSON) + drain loop + states role + alarms
+    bronze_db/         component: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
+    silver/            component: a source's silver configs and its optional custom Glue job (table -> job name map)
+    dags/              component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
+    config_dir/        building block: reads a pipeline's config_dir (below)
+    glue_job/          building block: one Glue job from the lake's glue_job_defaults and common_arguments
+    lambda_function/   building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
+    drain_loop/        building block: one function's drain-loop state machine and its failure alarms (no role)
+    states_role/       building block: the source's Step Functions role, created (invokes its functions only) or brought in
 examples/
-  api_pipeline/        vendor: orders_raw (incremental, drain loop), countries_raw (daily full), silver for both
-  db_pipeline/         core_banking: transactions (incremental loop + weekly paged snapshot), branches (daily full),
+  walkthrough/         start here: two sources (api shopfront, Postgres inventory) as config_dir folders,
+                       commented step by step (docs/terraform.md explains the concepts)
+  api/                 kind api, vendor: orders_raw (incremental, drain loop), countries_raw (daily full), silver for both
+  db/                  kind db, core_banking: transactions (incremental loop + weekly paged snapshot), branches (daily full),
                        silver for both, windowed backfill state machine
 ```
 
-Author a pipeline with `api_pipeline` or `db_pipeline`; the `*_bronze_source` modules are what
-they are built from and still work alone (bronze only, `orchestrator = "aws"`).
+Author a pipeline with `pipeline` (`kind = "api"` or `"db"`); the `_internal/bronze_api` and
+`_internal/bronze_db` components are what it is built from and still work alone (bronze only:
+nothing runs them on a schedule, since Airflow is the only scheduler,
+docs/orchestration/design.md O7).
 
 ## The lake platform
 
 `lake_platform` is instantiated once per environment and its outputs feed the sources
 (`bronze_root` is every source's `bucket_url`; `warehouse`, `database_name`, the job names
-and role ARNs are for silver). Each component is **created or brought in**: a
+and role ARNs are for silver; `glue_job_defaults` and `common_arguments` are what every Glue
+job built from the lake shares, through the `_internal/glue_job` building block). Each component is **created or brought in**: a
 `create_<x>` flag or an `existing_<x>_name`/`_arn`, exactly one of the two (both or neither
 fails `plan`), with the same outputs either way:
 
@@ -38,7 +50,7 @@ fails `plan`), with the same outputs either way:
 | Lake bucket | `create_bucket` | `existing_bucket_name` |
 | ECR repositories | `create_api_repository`, `create_db_repository` | `existing_api_repository_name`, `existing_db_repository_name` |
 | Glue database `silver` | `create_database` | `existing_database_name` (must be `silver`) |
-| Glue role | `create_glue_role` | `existing_glue_role_arn` |
+| Glue role (off by default: pass the ARN) | `create_glue_role` | `existing_glue_role_arn` |
 | Maintenance role (optional: with neither set, the Glue role) | `create_maintenance_role` | `existing_maintenance_role_arn` |
 
 Created resources are named from `name_prefix` (the database is always `silver`). The
@@ -65,7 +77,7 @@ gets nothing attached; what it must allow is in
 
 The examples turn the jobs on: `glue_artifacts_dir` points at `mise run silver:package` output.
 
-## Pipelines: `api_pipeline` and `db_pipeline`
+## Pipelines: `pipeline`
 
 A pipeline is one module block ([docs/orchestration/design.md](../docs/orchestration/design.md)
 O1, O8). Terraform renders every runtime document from it: the bronze config (`CONFIG_JSON`),
@@ -73,12 +85,13 @@ each table's silver config and the DAG YAML.
 
 ```hcl
 module "vendor" {
-  source = "../../modules/api_pipeline"
+  source = "../../modules/pipeline"
+  kind   = "api"                                     # or "db" (then db = { vpc_id, subnet_ids, ... })
 
   source_id = "vendor"                               # ^[a-z][a-z0-9_]*$, no "__"
   config    = jsondecode(file("vendor.json"))        # the bronze config
   lake      = module.platform                        # lake_platform outputs
-  image_uri = "${module.platform.api_repository_url}:${var.image_tag}"
+  function  = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
 
   silver = {                                         # per bronze table; a table without one has no silver
     orders_raw    = { config = jsondecode(file("silver_vendor_orders.json")) }
@@ -94,26 +107,80 @@ module "vendor" {
 
 | Input | Meaning |
 |---|---|
+| `kind` | `api` (bronze_api: the config has `resources`) or `db` (bronze_db: `tables`). Explicit, never inferred; it picks the bronze component and which of `api` / `db` applies |
 | `source_id` | The bronze `dataset_name` (left out or equal), DAG ids `<source_id>__<group>`, silver tables `silver.<source_id>__<table>`. `^[a-z][a-z0-9_]*$` with no `__`, like every table and group name (O2) |
-| `config` | The bronze config. `bucket_url` is always `lake.bronze_root` (a value in the document is replaced) |
+| `config_dir` | A folder per source with a folder per table ([below](#one-folder-per-table-config_dir)); `config`, `silver` and `schedules` merge over it |
+| `config` | The bronze config (`config` or `config_dir`, or both). `bucket_url` is always `lake.bronze_root` (a value in the document is replaced) |
 | `lake` | `module.platform` (the `lake_platform` outputs) |
 | `silver` | `{ <table> = { config, custom } }`. `source_id`, `table` and `kind` are filled in (if given they must match). Each rendered config must stay under 100000 bytes of base64 (Glue's argument limit is 260 KB). Tables on the shared job need the platform's `create_silver_job = true` |
-| `custom_job` | `{ script, name, role_arn, arguments, max_retries }`: the pipeline's own Glue job (default name `silver-<source-id>`, Glue 6.0, the lake's Glue role) for tables with `custom = true`. The script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`; the job gets the shared job's arguments and `silver_glue.zip` (`--extra-py-files`). Relative `script` paths resolve against the directory Terraform runs in |
-| `schedules` | `{ <group> = { mode, tables, schedule, timezone, loop, expression } }`, db also `page_size`. `mode` is `incremental` (only tables with a cursor / `incremental`) or `full`. `schedule` is the Airflow cron or preset (orchestrator `airflow`), `expression` the EventBridge one (orchestrator `aws`); `timezone` defaults to `UTC`. `loop = true` (incremental only): ingest through the drain loop. db `page_size` (mode `full`, one table, no loop, orchestrator `airflow`): a paged snapshot. A group may not be named `manual` |
-| `backfill_state_machine`, `snapshot_max_concurrency`, `backfill_max_concurrency` | db: the windowed-backfill state machine (below), and the pages / windows in flight at once (4 each), which bound the load on the database |
-| `orchestrator` | `airflow` (default): DAGs, no EventBridge schedules. `aws`: each group becomes an EventBridge schedule (ingestion only); no DAG is rendered |
+| `custom_job` | `{ script, name, role_arn, arguments, max_retries }`: the pipeline's own Glue job (default name `silver-<source-id>`, the lake's `glue_job_defaults` and Glue role) for tables with `custom = true`. The script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`; the job gets the lake's `common_arguments` (`silver_glue.zip` as `--extra-py-files`), `--bronze_root`, then `arguments` (which override shared ones). Relative `script` paths resolve against the directory Terraform runs in |
+| `schedules` | `{ <group> = { mode, tables, schedule, timezone, loop } }`, db also `page_size`; any other attribute (and `page_size` on api) is an error. `mode` is `incremental` (only tables with a cursor / `incremental`) or `full`. `schedule` is the Airflow cron or preset; `timezone` defaults to `UTC`. `loop = true` (incremental only; api: every resource of the group `sorted_ascending`): the DAG ingests through the drain loop, else with one Lambda invocation. db `page_size` (mode `full`, one table, no loop): a paged snapshot. A group may not be named `manual` |
+| `function` | The function, both kinds: `image_uri` (required), `function_name`, `memory_mb`, `timeout_s`, `ephemeral_storage_mb`, `safety_margin_s`, `log_level`, `log_retention_days`, `max_loop_iterations` ([defaults below](#what-a-source-module-encodes); `memory_mb` 1536 for api, 1024 for db) |
+| `api` | kind `api` only, optional: `{ architecture }` (`arm64`). Set for `db`, `plan` fails |
+| `db` | kind `db` only, required for it: `{ vpc_id, subnet_ids, port, cidr_blocks, security_group_id, https_egress_cidr_blocks, extra_security_group_ids }` ([network below](#what-a-source-module-encodes)) and `snapshot_max_concurrency`, `backfill_state_machine`, `backfill_max_concurrency`: the windowed-backfill state machine (below), and the pages / windows in flight at once (4 each), which bound the load on the database. Set for `api`, `plan` fails |
 | `dag_bucket`, `dag_prefix` | Where the YAML is written: `s3://<dag_bucket>/<dag_prefix>/<source_id>.yaml` (`dag_prefix` default `dags`). Without `dag_bucket` it is only output (`dag_yaml`) |
 | `airflow` | `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable` (`lake_airflow.ingest_needed`), db `ingest_route_callable` (`lake_airflow.ingest_route`), `pool` (`silver__<source_id>`), `ingest_timeout_min` (720: how long a state machine ingest is waited for), `aws_conn_id` |
 
-The function settings (`image_uri`, memory, timeout, roles, alarms, db networking...) are the
-source modules' and pass through. `db_pipeline` adds a **parallel function**
+The function settings (`function`, `api`, `db`, roles, alarms) pass through to the bronze
+component. kind `db` (through `bronze_db`) adds a **parallel function**
 `<function_name>-parallel` (config `pipeline_name` `<pipeline_name>_parallel`, same dataset,
 no reserved concurrency) when a group has `page_size` (its paged-snapshot state machine) or
-`backfill_state_machine = true` (the windowed-backfill state machine, started by the manual DAG
+`db.backfill_state_machine = true` (the windowed-backfill state machine, started by the manual DAG
 or by hand: output `backfill_state_machine_arn`). It is a second function, not a second state
 machine on the first, because its runs are parallel: they need their own `pipeline_name` (the
 config is the function's `CONFIG_JSON`) and no reserved concurrency, while the incremental
-function keeps a reserved concurrency of 1.
+function keeps a reserved concurrency of 1. It runs under the main function's role, and its
+state machines under the source's one states role.
+
+### One folder per table: `config_dir`
+
+Instead of the documents in HCL, a pipeline can read them from a folder
+([docs/orchestration/design.md](../docs/orchestration/design.md) O14). The module is still
+one per source: the tables of a source share a function, its dlt state, its schedule groups,
+its DAG file and its pool.
+
+```
+sources/vendor/
+  bronze.yaml                    the bronze config without resources (db: tables)
+  schedules.yaml                 optional: the schedule groups, as `schedules`
+  tables/
+    orders_raw/
+      bronze.yaml                one resource (db: one table entry); its name is the folder
+      silver.yaml                optional: the table's silver config
+    countries_raw/
+      bronze.yaml
+```
+
+```hcl
+module "vendor" {
+  source = "../../modules/pipeline"
+  kind   = "api"
+
+  source_id  = "vendor"
+  config_dir = "${path.module}/sources/vendor"
+  lake       = module.platform
+  function   = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
+
+  # Optional, per environment: merged over the folder by key.
+  schedules = { incremental = { schedule = "@hourly" } }  # one attribute of one group
+  silver    = { countries_raw = { custom = true } }       # without repeating its config
+  config    = { client = { base_url = "https://dev.vendor.example/v2/" } }  # a whole top-level key
+}
+```
+
+- **Files.** YAML, so JSON works too (`silver.yaml` can be a copy of a silver `.json`). An
+  empty file is an empty map. Table folders match `^[a-z0-9_]+$`; anything else in the
+  folder except `*.md` and dotfiles fails `plan`, so a misspelt `silver.yml` cannot be
+  skipped silently. The table list is sorted by name; a `name` in a table's `bronze.yaml`
+  must equal its folder. `bronze.yaml` may not hold the table list.
+- **Merging.** `config` replaces `bronze.yaml`'s top-level keys whole (it may not hold the
+  table list); `silver` and `schedules` merge per table / group, attribute by attribute. So
+  an environment can change one schedule without restating the group.
+- **Validation.** Every rule on `config`, `silver` and `schedules` (the table above) applies to
+  the merged result, as preconditions on `terraform_data.inputs` (a `.tftest.hcl` names that
+  in `expect_failures`). Terraform checks shape only: `config.py` judges the rendered
+  `config_json` and `silver_configs` outputs, as with `config` (`tf:configs` does it for the
+  examples).
 
 ### The DAGs (dag-factory 1.1.0)
 
@@ -121,7 +188,7 @@ function keeps a reserved concurrency of 1.
 `<source_id>__manual`. Every DAG has a `run_date` param; every templated field uses
 `params.run_date or dag_run.run_after.strftime('%Y-%m-%d')` (the UTC date of the run when unset).
 Every DAG has `catchup: false` and `max_active_runs: 1` and is tagged `<source_id>` and
-`api_bronze` / `db_bronze`, plus `airflow.tags`. A group's DAG runs on its `schedule` in its
+`bronze_api` / `bronze_db`, plus `airflow.tags`. A group's DAG runs on its `schedule` in its
 `timezone`; the manual DAG has no schedule.
 
 1. `ingest_needed`: a `ShortCircuitOperator` calling `ingest_needed_callable(run_date, force_ingest)`
@@ -140,7 +207,7 @@ The manual DAG has the params `mode` (default `backfill`), `window_start`, `wind
 `tables` (default: the incremental tables, every table for `full`), `run_date` and
 `force_ingest`; it invokes the function directly and runs silver for every table with
 `--mode` = the `mode` param. A past `run_date` skips ingestion and re-runs silver for that
-date's bronze (O5). With `backfill_state_machine = true` (db) it also has `windows`, and an
+date's bronze (O5). With `db.backfill_state_machine = true` it also has `windows`, and an
 `ingest_route` task (`BranchPythonOperator` calling `ingest_route_callable`) after
 `ingest_needed`: `mode=backfill` with `windows` starts the windowed-backfill state machine
 (`ingest_windows`, deferrable, `{"source_id", "table", "windows", "partition_date"}`; exactly one
@@ -149,7 +216,7 @@ table), anything else invokes the function; the silver tasks wait for whichever 
 ### The Airflow role
 
 The Airflow role lives outside this repo. Output `airflow_policy_json` is the policy it needs
-for one pipeline (null with `orchestrator = "aws"`), on exactly that pipeline's resources: `lambda:InvokeFunction` on the
+for one pipeline (null when it has no DAG), on exactly that pipeline's resources: `lambda:InvokeFunction` on the
 function the DAGs invoke, `states:StartExecution` on the state machines they start and
 `states:DescribeExecution` on their executions, and `glue:StartJobRun`, `GetJobRun`,
 `GetJobRuns`, `GetJob`, `BatchStopJobRun` on the silver jobs (what `GlueJobOperator` calls).
@@ -159,15 +226,16 @@ Validate the rendered documents before apply: `config_json` (and db `parallel_co
 `silver_configs` and `dag_yaml` are outputs.
 
 The other outputs: `function_name`, `function_arn`, `role_arn`, `state_machine_role_arn`,
-`loop_state_machine_arn`, `schedule_arns`, `grants`, `silver_jobs` (the Glue job per table),
+`loop_state_machine_arn`, `grants`, `silver_jobs` (the Glue job per table),
 `custom_job`, `dag_ids` and `dag_s3_uri`; db also `security_group_id`,
-`parallel_function_name`, `parallel_security_group_id` and `snapshot_state_machine_arn`. Allow
-both security groups in the database's ingress: the parallel function has its own.
+`parallel_function_name`, `parallel_security_group_id`, `snapshot_state_machine_arn` and
+`backfill_state_machine_arn` (all null for api). Allow both security groups in the database's
+ingress: the parallel function has its own.
 
 ## What a source module encodes
 
-A source is a config document plus a function. Pass the config as decoded JSON; the
-module passes it to the function in the `CONFIG_JSON` environment variable (output
+A source is a config document plus a function. `pipeline` passes the config (decoded JSON)
+to its bronze component (`_internal/bronze_api` or `_internal/bronze_db`), which passes it to the function in the `CONFIG_JSON` environment variable (output
 `config_json`, to validate before apply) and derives from it:
 
 | From the config | Becomes |
@@ -187,71 +255,76 @@ the config does not fit beside `SAFETY_MARGIN_S` and `LOG_LEVEL` (measured conse
 the whole variable map as JSON, in UTF-8 bytes). Shorten the config: drop defaults, keep
 long values in secrets.
 
-**Roles** are created or brought in, like the platform's components: `create_function_role`
+**Roles are off by default**: every `create_*_role` is `false`, so with no role input `plan`
+fails asking for an ARN (the IAM repo owns the roles and their policies, as docs/deployment.md
+explains; the examples set `create_*_role = true` to apply on their own). Roles are created
+or brought in, like the platform's components: `create_function_role`
 or `existing_function_role_arn`, and `create_state_machine_role` or
 `existing_state_machine_role_arn` (one role for all the source's state machines), exactly
-one of each pair. A role the module did not create gets nothing attached: `grants` is then
+one of each pair. A db source's main and parallel functions share the one function role.
+The bronze components own both roles, through two building blocks that create the role or
+pass the ARN through (`_internal/lambda_function`: the function role; `_internal/states_role`:
+the states role); the state machines take the ARN (`_internal/drain_loop` creates no role). A role the module did not create gets nothing attached: `grants` is then
 what it must allow ([docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
 The outputs `role_name`, `role_arn` and `state_machine_role_arn` are the same either way.
 
-Defaults (module variables): `orchestrator = "aws"`, 900 s timeout (`timeout_s`; 60 to 900, and
+Defaults (`pipeline`'s `function` attributes): 900 s timeout (`timeout_s`; 60 to 900, and
 more than `safety_margin_s` + 60), `SAFETY_MARGIN_S` 120
-(`safety_margin_s`), reserved concurrency 1 (override with `null` only for a function
-whose config has its own `pipeline_name`), memory 1536 MB api / 1024 MB db (`memory_mb`),
-2048 MB of `/tmp` (`ephemeral_storage_mb`), api `architecture` `arm64`, `LOG_LEVEL` `INFO`
-(`log_level`), 30 days of logs (`log_retention_days`). Fixed by the modules: container image,
+(`safety_margin_s`), memory 1536 MB api / 1024 MB db (`memory_mb`),
+2048 MB of `/tmp` (`ephemeral_storage_mb`), `LOG_LEVEL` `INFO`
+(`log_level`), 30 days of logs (`log_retention_days`); `api.architecture` `arm64`. Reserved
+concurrency is 1 (the components' `reserved_concurrency`; `null` only for a function whose
+config has its own `pipeline_name`, as the db parallel function). Fixed by the modules: container image,
 Lambda's own async retries off (a failed run lands nothing and holds the
-cursor; the next scheduled run retries), `Errors` alarm, a failure alarm on every state
+cursor; the next run retries), `Errors` alarm, a failure alarm on every state
 machine, and on api sources a `BrokenPageError` log-metric alarm (names in
 [docs/deployment.md](../docs/deployment.md#alarms)). db functions are x86_64 in a VPC; their subnets need a
 path to S3 and Secrets Manager (VPC endpoints or NAT).
 
-**Names**: the function is `api-bronze-<source_id>` or `db-bronze-<source_id>` (underscores
-as dashes) unless `function_name` is set. The rest is named from it: the roles
-`<function_name>-function`, `-states` and `-scheduler`, the state machines
-`<function_name>-loop`, `-snapshot` and `-backfill`, the schedules `<function_name>-<name>`.
+**Names**: the function is `bronze-api-<source_id>` or `bronze-db-<source_id>` (underscores
+as dashes) unless `function.function_name` is set. The rest is named from it: the roles
+`<function_name>-function` and `-states` (one of each per source), the drain loop
+`<function_name>-loop`, and on db the parallel function `<function_name>-parallel` with its
+state machines `<function_name>-parallel-snapshot` and `-parallel-backfill`.
 
-**Network** (db): the function runs in `subnet_ids` of `vpc_id` with a security group of its
-own (output `security_group_id`: allow it in the database's ingress). Its egress is TCP
-`db_port` (default `connection.port`) to `db_cidr_blocks` and/or `db_security_group_id` (at
+**Network** (db, the `db` object): the function runs in `subnet_ids` of `vpc_id` with a security group of its
+own (output `security_group_id`: allow it in the database's ingress; the parallel function
+has its own, `parallel_security_group_id`). Its egress is TCP
+`port` (default `connection.port`) to `cidr_blocks` and/or `security_group_id` (at
 least one), and HTTPS to `https_egress_cidr_blocks` (default `0.0.0.0/0`) for S3, Secrets Manager
 and CloudWatch. `extra_security_group_ids` adds further groups.
 
-**Schedules** (`schedules = { name = { expression, event, loop, timezone, enabled } }`) use EventBridge
-Scheduler. `event` defaults to `{"source_id": ...}`, `timezone` to `UTC`; `enabled = false`
-creates the schedule disabled. `loop = true` runs the event through
-a state machine that re-invokes while `is_empty` is false, capped by
-`max_loop_iterations` (48; reaching it fails the execution, which alarms). Only incremental
-events may loop: a full or backfill run returns `is_empty: false` whenever it lands rows.
-The loop fixes `partition_date` once (the event's own, else the UTC date the execution
-started) and passes it to every invocation. Start it with `{"event": <Lambda event>}`.
+**Drain loop**: a source with at least one incremental table (api: a resource with
+`incremental`; db: a table with a `cursor`) gets a state machine `<function_name>-loop` that
+re-invokes the function while `is_empty` is false, capped by `max_loop_iterations` (48;
+reaching it fails the execution, which alarms). It exists whatever the schedules say; a DAG
+starts it only for a group with `loop = true`. Only incremental events may loop: a full or
+backfill run returns `is_empty: false` whenever it lands rows. The loop fixes
+`partition_date` once (the event's own, else the UTC date the execution started) and passes
+it to every invocation. Start it with `{"event": <Lambda event>}`. db: the parallel function
+has none.
 
-**`orchestrator`**: `"aws"` creates the schedules; `"airflow"` creates none (and no
-scheduler role), so two orchestrators never both run a source. A looping schedule still
-creates the drain-loop state machine, for Airflow to start. Output `schedule_arns` lists
-what was created.
-
-**Paged snapshots** (db, `snapshot_state_machine = true`): the state machine is
+**Paged snapshots** (db, a schedule group with `page_size`): the state machine is
 `config/examples/stepfunctions/db_snapshot.asl.json` rendered with the function ARN and
 `snapshot_max_concurrency` (4) as its `MaxConcurrency`; `tests/repo/test_terraform_examples.py`
-keeps the two identical. Only on a function whose config has its own `pipeline_name`, with
-`reserved_concurrency = null` (or at least `snapshot_max_concurrency`). Start an execution with
+keeps the two identical. It runs on the parallel function (its own `pipeline_name`, no
+reserved concurrency). Start an execution with
 `{"source_id": "...", "table": "...", "page_size": N}` and optionally `"partition_date"`;
 every page lands under the plan's date.
 
-**Windowed backfills** (db, `backfill_state_machine = true`): `config/examples/stepfunctions/db_backfill.asl.json`
+**Windowed backfills** (db, `db.backfill_state_machine = true`): `config/examples/stepfunctions/db_backfill.asl.json`
 rendered with the function ARN (same identity test). The manual DAG starts it (`mode=backfill`
 with `windows`), or start an execution with
 `{"source_id": "...", "table": "...", "windows": N}` and optionally `"partition_date"`;
-every window lands under that one date. Same rules as snapshots: a function with its own
-`pipeline_name` and `reserved_concurrency = null`; `backfill_max_concurrency` bounds the load.
+every window lands under that one date. Like snapshots it runs on the parallel function;
+`backfill_max_concurrency` bounds the load.
 
 ## Deploying an example
 
 A function cannot be created before its image exists in ECR, so the first apply is two-phase:
 
 ```sh
-cd terraform/examples/api_pipeline
+cd terraform/examples/api
 cp terraform.tfvars.example terraform.tfvars        # edit; uncomment the backend in versions.tf
 mise run silver:package                             # build/silver: glue_artifacts_dir
 terraform init

@@ -1,4 +1,4 @@
-"""db_bronze: preflight and mode=validate through the handler, on SQLite."""
+"""bronze_db: preflight and mode=validate through the handler, on SQLite."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from bronze.db.errors import DbBronzeError
+from bronze.db.errors import BronzeDbError
 from bronze.db.handler import handler
 
 
@@ -77,7 +77,7 @@ def emf(out: str) -> list[dict]:
 
 def test_a_preflight_failure_emits_the_preflight_failed_metric_and_logs_the_error(invoke, capsys, caplog):
     capsys.readouterr()
-    with caplog.at_level(logging.ERROR, logger="db_bronze"), pytest.raises(DbBronzeError) as failure:
+    with caplog.at_level(logging.ERROR, logger="bronze_db"), pytest.raises(BronzeDbError) as failure:
         invoke()
     assert type(failure.value).__name__ == "PreflightError"
     metrics = [r for r in emf(capsys.readouterr().out) if "PreflightFailed" in r]

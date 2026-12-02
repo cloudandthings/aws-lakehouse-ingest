@@ -1,5 +1,5 @@
 {
-  "Comment": "db_bronze paged snapshot of one table (docs/db/design.md D8; docs/db/modes.md): plan -> Map over pages -> finalize. Execution input: {\"source_id\": \"core_banking_snapshot\", \"table\": \"transactions\", \"page_size\": 500000, \"partition_date\": \"2026-11-24\"}; partition_date (the run date every page lands under) is optional and defaults to the UTC date the execution started. The source config must use its own pipeline_name (here core_banking_snapshot), never the incremental's: pages write dlt state rows and run in parallel. Replace the FunctionName with the snapshot function's ARN.",
+  "Comment": "bronze_db paged snapshot of one table (docs/db/design.md D8; docs/db/modes.md): plan -> Map over pages -> finalize. Execution input: {\"source_id\": \"core_banking_snapshot\", \"table\": \"transactions\", \"page_size\": 500000, \"partition_date\": \"2026-11-24\"}; partition_date (the run date every page lands under) is optional and defaults to the UTC date the execution started. The source config must use its own pipeline_name (here core_banking_snapshot), never the incremental's: pages write dlt state rows and run in parallel. Replace the FunctionName with the snapshot function's ARN.",
   "StartAt": "RunDate",
   "States": {
     "RunDate": {
@@ -25,7 +25,7 @@
       "Comment": "COUNT(*), then pages [{table, offset, limit}] (the last one open-ended), a snapshot_id and the partition_date it was given",
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": {
-        "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",
+        "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-snapshot",
         "Payload": {
           "source_id.$": "$.source_id",
           "mode": "plan",
@@ -71,7 +71,7 @@
             "Comment": "mode=full with page: lands under year/month/day=<partition_date>/mode=full, returns its load ids. A retried page lands again under a new load id; only the returned one is listed in the manifest, so the other is ignored by silver.",
             "Resource": "arn:aws:states:::lambda:invoke",
             "Parameters": {
-              "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",
+              "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-snapshot",
               "Payload": {
                 "source_id.$": "$.source_id",
                 "mode": "full",
@@ -107,7 +107,7 @@
       "Comment": "Writes _manifests/<table>/<snapshot_id>.json. Until it exists, silver ignores the snapshot's loads.",
       "Resource": "arn:aws:states:::lambda:invoke",
       "Parameters": {
-        "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:db-bronze-core-banking-snapshot",
+        "FunctionName": "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-snapshot",
         "Payload": {
           "source_id.$": "$.source_id",
           "mode": "finalize",

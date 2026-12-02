@@ -1,4 +1,4 @@
-"""db_bronze: config schema and static validation (docs/db/configuration.md). Offline: no database."""
+"""bronze_db: config schema and static validation (docs/db/configuration.md). Offline: no database."""
 
 from __future__ import annotations
 

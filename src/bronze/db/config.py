@@ -3,7 +3,7 @@
 One config document = one database connection = one dlt pipeline = one Lambda
 function. Unknown keys are rejected, so a typo fails loudly instead of silently
 falling back to a default. Every static rule fails with `ConfigError` and a
-message that says how to fix it. Strict building is shared with `api_bronze` (`bronze.common`, D1).
+message that says how to fix it. Strict building is shared with `bronze_api` (`bronze.common`, D1).
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from bronze.common.config import partition_date, strict_builder, today_utc
 
 from . import dialects, secrets
 from .dialects import CONNECTORX_DIALECTS, ISOLATION_LEVELS, Dialect
-from .errors import DbBronzeError
+from .errors import BronzeDbError
 from .extract import EXTRACTED_AT
 
 MODES = ("incremental", "full", "backfill", "validate", "plan", "finalize")
@@ -43,7 +43,7 @@ _NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _DIALECT = re.compile(r"^[a-z][a-z0-9_]*(\+[a-z0-9_]+)?$")
 
 
-class ConfigError(DbBronzeError, ValueError):
+class ConfigError(BronzeDbError, ValueError):
     pass
 
 
@@ -324,7 +324,7 @@ class TableConfig:
         }
         if EXTRACTED_AT in named:
             raise ConfigError(
-                f'table {self.name}: a source column is named "{EXTRACTED_AT}", which db_bronze adds to every row; '
+                f'table {self.name}: a source column is named "{EXTRACTED_AT}", which bronze_db adds to every row; '
                 f'leave it out of "columns", or rename it in a "query" (SELECT "{EXTRACTED_AT}" AS ...)'
             )
         if self.cursor and self.cursor.lag and not self.primary_key:

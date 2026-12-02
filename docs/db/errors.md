@@ -1,4 +1,4 @@
-# Errors, metrics and logs (`db_bronze`)
+# Errors, metrics and logs (`bronze_db`)
 
 ## Errors
 
@@ -21,11 +21,11 @@ persists with a successful load).
 
 ## Metrics and logs
 
-EMF metrics (namespace `db_bronze`, dimensions `pipeline` and `table`): `RowsExtracted`
+EMF metrics (namespace `bronze_db`, dimensions `pipeline` and `table`): `RowsExtracted`
 and `NullCursorRows` after each successful `incremental`, `full` or `backfill` run, and one
 of `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` (value 1) when that error ends a
 run (`table` is empty when the error is about more than one table). Logs are
 JSON: one `run start`, one `run done` carrying rows and the backend per table, or, when one
-of the db_bronze errors above (`PreflightError`, `ConnectorXFailed`, `BackendChanged`, or a
+of the bronze_db errors above (`PreflightError`, `ConnectorXFailed`, `BackendChanged`, or a
 `ConfigError` found after `run start`) ends the run, one `run failed` carrying the `error`
 type and its `message`.

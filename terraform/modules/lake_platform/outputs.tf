@@ -1,20 +1,20 @@
 output "api_repository_url" {
-  description = "ECR repository URL for the api_bronze image."
+  description = "ECR repository URL for the bronze_api image."
   value       = local.repository_url["api"]
 }
 
 output "api_repository_arn" {
-  description = "ECR repository ARN for the api_bronze image."
+  description = "ECR repository ARN for the bronze_api image."
   value       = local.repository_arn["api"]
 }
 
 output "db_repository_url" {
-  description = "ECR repository URL for the db_bronze image."
+  description = "ECR repository URL for the bronze_db image."
   value       = local.repository_url["db"]
 }
 
 output "db_repository_arn" {
-  description = "ECR repository ARN for the db_bronze image."
+  description = "ECR repository ARN for the bronze_db image."
   value       = local.repository_arn["db"]
 }
 
@@ -60,17 +60,27 @@ output "maintenance_role_arn" {
 
 output "silver_job_name" {
   description = "Shared silver Glue job (null when create_silver_job is false)."
-  value       = one(aws_glue_job.silver[*].name)
+  value       = one(module.silver_job[*].name)
 }
 
 output "maintenance_job_name" {
   description = "iceberg_maintenance Glue job (null when create_maintenance_job is false)."
-  value       = one(aws_glue_job.maintenance[*].name)
+  value       = one(module.maintenance_job[*].name)
 }
 
 output "glue_security_configuration" {
-  description = "Glue security configuration using kms_key_arn, for custom silver jobs (null without a key)."
+  description = "Glue security configuration using kms_key_arn, for every Glue job built from the lake (null without a key)."
   value       = local.security_configuration
+}
+
+output "glue_job_defaults" {
+  description = "Settings every Glue job built from the lake shares (_internal/glue_job): glue_version, worker_type, number_of_workers, command, python_version."
+  value       = local.glue_job_defaults
+}
+
+output "common_arguments" {
+  description = "Default arguments every silver-reading Glue job shares (--extra-py-files silver_glue.zip, Iceberg, --conf, --warehouse, logging); each job adds its own (--bronze_root, --database...)."
+  value       = local.common_arguments
 }
 
 output "spark_conf" {

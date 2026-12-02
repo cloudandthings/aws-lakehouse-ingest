@@ -9,7 +9,7 @@ literal, so config documents never hold credentials:
     {"secret_id": "...", "key": "token", "format": "Bearer {}"}   wrap the value
 
 The lookup and its Secrets Manager cache are `bronze.common.secrets`, shared with
-`db_bronze`. Values are cached for the container's lifetime. Rotation is picked up
+`bronze_db`. Values are cached for the container's lifetime. Rotation is picked up
 on the next cold start, or call `clear_cache()`.
 """
 

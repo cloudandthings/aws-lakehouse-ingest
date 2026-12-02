@@ -1,0 +1,9 @@
+incremental:
+  mode: incremental
+  tables: [orders_raw]
+  schedule: "*/15 * * * *"
+  loop: true
+snapshot:
+  mode: full
+  tables: [countries_raw]
+  schedule: "0 2 * * *"

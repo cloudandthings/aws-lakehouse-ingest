@@ -68,7 +68,7 @@ state. Changing any of them silently restarts every cursor from its `initial_val
 One concurrent run per pipeline name: two concurrent runs both read state, and the last
 writer wins (see [deployment.md](deployment.md#orchestration)).
 
-## API rows (`api_bronze`)
+## API rows (`bronze_api`)
 
 One row per API record.
 
@@ -97,7 +97,7 @@ Bronze is verbatim per *record*, not per *response*: top-level response fields
 (`pagination`, totals) and the whitespace between records are not kept
 ([api/design.md](api/design.md#8-limitations-and-risks)).
 
-## Database rows (`db_bronze`)
+## Database rows (`bronze_db`)
 
 The source columns, with their source names (case, spaces and dashes kept) and the
 backend's types, plus `_extracted_at` (`timestamp[us, UTC]`, the run start). A source

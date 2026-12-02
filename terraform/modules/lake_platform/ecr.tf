@@ -1,4 +1,4 @@
-# ECR repositories for the api_bronze and db_bronze images.
+# ECR repositories for the bronze_api and bronze_db images.
 
 locals {
   repositories = merge(

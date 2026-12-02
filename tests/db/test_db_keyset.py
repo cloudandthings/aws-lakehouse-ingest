@@ -1,4 +1,4 @@
-"""db_bronze: keyset chunking and the time budget, handler-level against SQLite (docs/db/design.md Chunking)."""
+"""bronze_db: keyset chunking and the time budget, handler-level against SQLite (docs/db/design.md Chunking)."""
 
 from __future__ import annotations
 
@@ -171,7 +171,7 @@ def test_a_connectorx_stream_table_is_not_time_limited_under_the_lambda_budget_a
     db, bucket, invoke, caplog
 ):
     expected = insert_with_ties(db, 1, 53)
-    with caplog.at_level("WARNING", logger="db_bronze"):
+    with caplog.at_level("WARNING", logger="bronze_db"):
         result = invoke(context=LambdaContext(900), **STREAM)
     assert not result["time_limited"]
     assert ids(landed(bucket)) == expected

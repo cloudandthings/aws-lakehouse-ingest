@@ -40,7 +40,7 @@ from .envelope import BrokenPageError
 from .pipeline import run_pipeline
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), force=True)
-log = logging.getLogger("api_bronze")
+log = logging.getLogger("bronze_api")
 
 def handler(event: dict, context) -> dict:
     cfg = load_config(event, SourceConfig, ConfigError)

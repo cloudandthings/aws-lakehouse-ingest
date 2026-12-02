@@ -1,0 +1,14 @@
+{
+  "source_id": "core_banking",
+  "table": "transactions",
+  "kind": "db",
+  "columns": [
+    {"name": "transaction_id", "source": "TransactionId"},
+    {"name": "branch_code", "source": "BranchCode"},
+    {"name": "amount", "source": "Amount", "type": "decimal(18,2)"},
+    {"name": "updated_at", "source": "UpdatedAt"}
+  ],
+  "key": ["transaction_id"],
+  "cursor": "updated_at",
+  "glue": {"worker_type": "G.2X", "workers": 4, "timeout_min": 120}
+}

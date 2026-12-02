@@ -153,7 +153,7 @@ def outputs(**changes) -> dict:
             "vendor": {"orders_raw": example("silver_vendor_orders.json")},
             "core_banking": {"transactions": example("silver_core_banking_transactions.json")},
         },
-        "dags": {"vendor": None},  # orchestrator = "aws" renders no DAG
+        "dags": {"vendor": None},  # a pipeline with no DAG (no group, no incremental table) renders none
     }
     return out | changes
 
@@ -196,17 +196,17 @@ def terraform_test_json(path: Path, outputs: dict | None, status: str = "pass") 
 
 
 def test_main_passes_valid_examples(tmp_path):
-    api = terraform_test_json(tmp_path / "api_pipeline.jsonl", outputs())
+    api = terraform_test_json(tmp_path / "api.jsonl", outputs())
     assert tf_configs.main([str(api)]) == 0
 
 
 def test_main_fails_on_an_invalid_config(tmp_path, capsys):
     bad = outputs(configs={"vendor": json.dumps(json.loads(example("vendor.json")) | {"surprise": 1})})
-    api = terraform_test_json(tmp_path / "api_pipeline.jsonl", outputs())
-    db = terraform_test_json(tmp_path / "db_pipeline.jsonl", bad)
+    api = terraform_test_json(tmp_path / "api.jsonl", outputs())
+    db = terraform_test_json(tmp_path / "db.jsonl", bad)
 
     assert tf_configs.main([str(api), str(db)]) == 1
-    assert "db_pipeline: configs.vendor: " in capsys.readouterr().out
+    assert "db: configs.vendor: " in capsys.readouterr().out
 
 
 @pytest.mark.parametrize(("rendered", "status"), [(None, "pass"), (outputs(), "fail")])

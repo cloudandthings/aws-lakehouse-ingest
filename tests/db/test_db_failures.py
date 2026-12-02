@@ -1,4 +1,4 @@
-"""db_bronze: failure types, the backend-change guard, run logs and EMF metrics (docs/db/errors.md, D6)."""
+"""bronze_db: failure types, the backend-change guard, run logs and EMF metrics (docs/db/errors.md, D6)."""
 
 from __future__ import annotations
 
@@ -165,7 +165,7 @@ def test_a_backend_change_fails_before_extraction_and_a_new_name_passes(invoke, 
 
 
 def test_the_run_logs_are_structured_json_with_backend_and_row_counts(invoke, caplog):
-    caplog.set_level(logging.INFO, logger="db_bronze")
+    caplog.set_level(logging.INFO, logger="bronze_db")
     invoke()
     records = [json.loads(r.getMessage()) for r in caplog.records if r.getMessage().startswith("{")]
     starts = [r for r in records if r.get("event") == "run start"]

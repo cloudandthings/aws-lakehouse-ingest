@@ -17,7 +17,7 @@ backends.
 | Image smoke tests | `mise run docker:smoke`, `mise run docker:smoke --db` |
 | Split benchmark | `mise run bench` |
 | Config files against the JSON Schemas | `mise run config:validate config/examples/*/*.json` |
-| Terraform: format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |
+| Terraform (modules, `modules/_internal/*` and examples): format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |
 | The examples' rendered configs through `config.py`, their DAG YAML into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
 | Airflow scaffolding: the `airflow`-marked `DagBag` tests (installs the airflow group). The plain-Python tests in the same file (`ingest_needed`, `ingest_route`, `scripts/tf_configs.py`) run in `test` and `test:unit` | `mise run test:airflow` |
 
@@ -37,8 +37,8 @@ same command:
 | Spark (silver) tests | `mise run test:spark` |
 | Airflow scaffolding tests | `mise run test:airflow` |
 | Terraform | `mise run tf` |
-| api_bronze image | `mise run docker:build` on an arm64 runner (no smoke test: `scripts/smoke_image.py` serves the fake API on 127.0.0.1, which a container on a Linux host can't reach; run `mise run docker:smoke` locally) |
-| db_bronze image | `mise run docker:smoke --db` |
+| bronze_api image | `mise run docker:build` on an arm64 runner (no smoke test: `scripts/smoke_image.py` serves the fake API on 127.0.0.1, which a container on a Linux host can't reach; run `mise run docker:smoke` locally) |
+| bronze_db image | `mise run docker:smoke --db` |
 
 `UV_LOCKED=1` makes every `uv run`/`uv sync` fail on a stale `uv.lock`. The integration suite
 (`test:integration`) does not run in CI.
@@ -65,7 +65,7 @@ manual because every bump must regenerate the image lock files.
 
 ## Config schemas
 
-`config/schemas/api_bronze.config.schema.json`, `config/schemas/db_bronze.config.schema.json` and
+`config/schemas/bronze_api.config.schema.json`, `config/schemas/bronze_db.config.schema.json` and
 `config/schemas/silver.config.schema.json` (JSON Schema draft 2020-12) describe the config
 documents for editors and CI. `mise run config:validate <file>...` checks files against
 them, picking the schema by the document's `client` (API), `connection` (database) or
@@ -129,8 +129,8 @@ Kerberos is not tested ([db/design.md](db/design.md#decisions) D11). The db laye
 ## db integration harness
 
 The integration harness lives in `tests/integration/`: `compose.yaml` (project
-`db-bronze-it`; host ports and images overridable through `DB_BRONZE_IT_*`
-variables, e.g. `DB_BRONZE_IT_PG_IMAGE=postgres:11` for a version floor run) and
+`bronze-db-it`; host ports and images overridable through `BRONZE_DB_IT_*`
+variables, e.g. `BRONZE_DB_IT_PG_IMAGE=postgres:11` for a version floor run) and
 a `conftest.py` that gives every test a fresh database per engine and runs the
 handler into a `file://` bucket. The tests carry the `integration` marker, which
 the default pytest run deselects, so `mise run test` never needs Docker.
@@ -141,10 +141,10 @@ after `--` go to pytest. Later engines join by adding a service and
 an `Engine` entry, plus their entry in the per-engine tables of the scenario
 modules (the type matrix, `UNREADABLE`, `TRADITIONAL_STREAM_STOPS_EARLY`).
 `COMPOSE_PROJECT_NAME` and the port variables run a second stack beside the first.
-`DB_BRONZE_IT_ENGINES` (e.g. `mssql`) limits a run, and the services it brings up,
+`BRONZE_DB_IT_ENGINES` (e.g. `mssql`) limits a run, and the services it brings up,
 to some engines.
 
-SQL Server (`mssql`, 2022 by default, `DB_BRONZE_IT_MSSQL_IMAGE` to change it) is
+SQL Server (`mssql`, 2022 by default, `BRONZE_DB_IT_MSSQL_IMAGE` to change it) is
 amd64 only. On an arm64 host it needs Rosetta (Docker Desktop, or colima with
 `--vz-rosetta`): under QEMU user-mode emulation `sqlservr` refuses to start
 ("Invalid mapping of address ... in reserved address space") or segfaults. The
@@ -154,7 +154,7 @@ Microsoft's Homebrew tap on macOS), which loads OpenSSL 1.1 or 3 from Homebrew's
 `DYLD_LIBRARY_PATH=$(brew --prefix openssl@3)/lib`. macOS strips `DYLD_*` variables
 when it starts `/usr/bin/env` or `/bin/bash`, so they do not reach pytest through
 `mise run test:integration`: bring the service up with `docker compose`, then run
-`DB_BRONZE_IT_ENGINES=mssql DYLD_LIBRARY_PATH=... .venv/bin/python -m pytest -m integration`.
+`BRONZE_DB_IT_ENGINES=mssql DYLD_LIBRARY_PATH=... .venv/bin/python -m pytest -m integration`.
 
 The handler-level scenarios of the SQLite suite run against every engine on both
 backends (`test_it_incremental.py`, `test_it_modes.py`, `test_it_keyset.py`,
@@ -179,13 +179,13 @@ fresh user, i.e. a schema, on `FREEPDB1`. Its handler needs thick-mode oracledb
 and Instant Client ([db/design.md](db/design.md#decisions) D10), so on the host its tests skip; seeding works from the
 host in thin mode. `mise run test:integration --image` runs the Oracle scenarios
 through the emulator. `mise run test:integration --inside` runs pytest itself
-inside the image on the compose network (`DB_BRONZE_IT_NETWORK=compose`), so the
+inside the image on the compose network (`BRONZE_DB_IT_NETWORK=compose`), so the
 handler and ConnectorX run in-process with Instant Client: that is what the
 spike tests calling ConnectorX directly need on Oracle. `--engines oracle` sets
-`DB_BRONZE_IT_ENGINES`.
+`BRONZE_DB_IT_ENGINES`.
 
 **Db2** is the compose service `db2` (Db2 Community 12.1.5,
-`DB_BRONZE_IT_DB2_IMAGE` to change it), in the compose profile `db2`, privileged,
+`BRONZE_DB_IT_DB2_IMAGE` to change it), in the compose profile `db2`, privileged,
 x86_64 only. It creates database `BRONZE` on first start (about two minutes under
 Rosetta), and each test gets a fresh schema in it, made current with the
 `CurrentSchema` driver option. Everything a Db2 test does, seeding included, goes

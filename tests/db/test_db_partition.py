@@ -1,4 +1,4 @@
-"""db_bronze: opt-in partitioned ConnectorX reads (docs/db/engines.md; docs/db/configuration.md), against SQLite."""
+"""bronze_db: opt-in partitioned ConnectorX reads (docs/db/engines.md; docs/db/configuration.md), against SQLite."""
 
 from __future__ import annotations
 

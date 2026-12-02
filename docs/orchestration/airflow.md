@@ -1,6 +1,6 @@
 # Airflow: the scaffolding and the generated DAGs
 
-The `api_pipeline` and `db_pipeline` Terraform modules render each pipeline's DAGs as
+The `pipeline` Terraform module renders each pipeline's DAGs as
 dag-factory 1.1.0 YAML ([terraform/README.md](../../terraform/README.md#the-dags-dag-factory-110));
 the files in `deploy/airflow/` turn that YAML into DAGs. Why it is built this way:
 [design.md](design.md) (O4, O5, O8, O10).
@@ -49,7 +49,7 @@ of the run. It reaches ingestion as `partition_date` and every Glue run as `--pa
 | `window_start`, `window_end` | empty | `mode=backfill`: the window, ISO-8601 or an integer cursor (end exclusive) |
 | `tables` | empty | Bronze tables to ingest. Empty: the incremental tables, or every table for `mode=full` |
 | `force_ingest` | `false` | Ingest even though `run_date` is not today |
-| `windows` | empty | Only with a windowed-backfill state machine (db `backfill_state_machine = true`). `mode=backfill`: split one table's whole cursor range into this many windows and run them in parallel through the state machine. Needs exactly one table (`tables`, or the only incremental table) and no `window_start`/`window_end` |
+| `windows` | empty | Only with a windowed-backfill state machine (`db.backfill_state_machine = true` on a db `pipeline`). `mode=backfill`: split one table's whole cursor range into this many windows and run them in parallel through the state machine. Needs exactly one table (`tables`, or the only incremental table) and no `window_start`/`window_end` |
 
 With `windows` available, an `ingest_route` task (`BranchPythonOperator`) follows `ingest_needed`:
 `ingest_route(mode, windows, tables, window_start, window_end)` returns `ingest_windows` (start the
@@ -99,7 +99,7 @@ collides with a pipeline DAG.
 ## Checking before apply
 
 `mise run tf:configs` renders every Terraform example's outputs (a plan against the mocked AWS
-provider), validates each bronze config with `api_bronze` / `db_bronze` `config.py` and each silver
+provider), validates each bronze config with `bronze_api` / `bronze_db` `config.py` and each silver
 config with `silver.config`, and loads every DAG YAML with this scaffolding into an Airflow
 `DagBag`. It fails on an invalid config, a `DagBag` import error, or a DAG the YAML declares that
 dag-factory did not build. It installs the `airflow` uv group and is part of `mise run tf`.

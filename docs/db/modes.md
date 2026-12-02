@@ -1,4 +1,4 @@
-# Database events, modes and chunking (`db_bronze`)
+# Database events, modes and chunking (`bronze_db`)
 
 How a run is selected and what it reads. Config keys are in
 [configuration.md](configuration.md); where each mode's files land, and when they
@@ -58,7 +58,9 @@ that one run date, so the whole backfill is one folder.
 
 An incremental run gets a budget of Lambda's remaining time minus `SAFETY_MARGIN_S`
 (default 120, never under 60 s); `max_time_s` caps it further. The result says
-`time_limited`; the orchestrator re-invokes while `is_empty` is false.
+`time_limited`; the drain-loop state machine re-invokes while `is_empty` is false (the
+Airflow DAG of a schedule group with `loop = true` starts it,
+[../deployment.md](../deployment.md#orchestration)).
 
 | Table | What happens at the budget |
 |---|---|

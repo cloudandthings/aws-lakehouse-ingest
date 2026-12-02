@@ -1,4 +1,4 @@
-# Broken responses and API operations (`api_bronze`)
+# Broken responses and API operations (`bronze_api`)
 
 The rule: **stop when the page is not data; continue when one record is bad.** Why, and
 the evidence, is in [design.md](design.md#54-broken-response-policy).

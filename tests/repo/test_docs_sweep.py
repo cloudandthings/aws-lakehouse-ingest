@@ -43,3 +43,41 @@ def test_terraform_variables_named_in_docs_exist():
     assert mentioned, "found no variables to check"
     missing = sorted(mentioned - declared)
     assert not missing, f"documented but not declared in any module: {missing}"
+
+
+def _local_definition(module_text: str, name: str) -> str:
+    """The text of `name = ...` in a locals block: its first line and every line up to the next
+    attribute at the same indent (or the block's end)."""
+    m = re.search(rf"^([ \t]*){name}\s*=.*$", module_text, re.M)
+    if not m:
+        return ""
+    indent = m.group(1)
+    lines = [m.group(0)]
+    for line in module_text[m.end() + 1 :].splitlines():
+        if re.match(rf"{indent}(\w+\s*=|\}})", line) or not line.startswith(indent):
+            break
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def test_iam_roles_are_gated_by_a_create_input():
+    """IAM roles are off by default (the IAM repo owns them): every aws_iam_role a module declares
+    is created only through a create input. Its count or for_each must read a `var.create*`
+    input, directly (lambda_function's create_function_role, states_role's create) or through a
+    local built from them (lake_platform's glue_roles, from create_glue_role and
+    create_maintenance_role)."""
+    roles = 0
+    for f in (TF / "modules").rglob("*.tf"):
+        if ".terraform" in f.parts:
+            continue
+        module_text = "\n".join(p.read_text() for p in f.parent.glob("*.tf"))
+        for m in re.finditer(r'resource "aws_iam_role" "(\w+)" \{\n(.*?)^\}', f.read_text(), re.M | re.S):
+            roles += 1
+            where = f"{f.relative_to(ROOT)}: aws_iam_role.{m.group(1)}"
+            gate = re.search(r"^\s*(?:count|for_each)\s*=\s*(.+)$", m.group(2), re.M)
+            assert gate, f"{where} has no count or for_each: it is always created"
+            expr = gate.group(1)
+            sources = [expr] + [_local_definition(module_text, n) for n in re.findall(r"\blocal\.(\w+)", expr)]
+            gated = any(re.search(r"\bvar\.create\w*", s) for s in sources)
+            assert gated, f"{where} is not gated by a create input: {expr}"
+    assert roles >= 3, "found too few IAM roles: the pattern no longer matches"

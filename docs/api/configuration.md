@@ -1,4 +1,4 @@
-# API config reference (`api_bronze`)
+# API config reference (`bronze_api`)
 
 One JSON document per source = one dlt pipeline = one Lambda function. Unknown keys are
 rejected, so typos fail loudly. Configs live in the function's env `CONFIG_JSON` (what
@@ -6,9 +6,9 @@ Terraform sets; it wins over the other two), at `${CONFIG_URI}/${source_id}.json
 fsspec URL), or inline in the event as `config` ([runs.md](runs.md),
 [../deployment.md](../deployment.md#environment)). Examples:
 `config/examples/api/vendor_orders.json`, `config/examples/api/vendor_countries.json`, and
-`config/examples/api/vendor.json` (both endpoints in one config, as the `api_pipeline`
+`config/examples/api/vendor.json` (both endpoints in one config, as the `api`
 Terraform example deploys it). JSON Schema:
-`config/schemas/api_bronze.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
+`config/schemas/bronze_api.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
 
 ```jsonc
 {

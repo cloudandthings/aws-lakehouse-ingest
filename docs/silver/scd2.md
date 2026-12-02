@@ -4,7 +4,7 @@ What a run writes. Arguments and config keys are in [configuration.md](configura
 
 ## What a run writes (db)
 
-`kind: db` reads typed db bronze. `table` is the db_bronze table `name` (the folder name).
+`kind: db` reads typed db bronze. `table` is the bronze_db table `name` (the folder name).
 Every silver column is the bronze column `source` renamed to `name` (source names may contain
 spaces or capitals); with `type` it is cast with `try_cast`. Bronze columns not listed (including
 `_extracted_at`) do not reach silver. A value whose cast fails becomes

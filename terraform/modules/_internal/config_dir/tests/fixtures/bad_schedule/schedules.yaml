@@ -1,0 +1,4 @@
+daily:
+  mode: full
+  tables: [a]
+  cron: "@daily"

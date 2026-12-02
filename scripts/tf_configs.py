@@ -3,7 +3,7 @@
 Input: the `terraform test -json -verbose` output of each example's tests/plan.tftest.hcl (its
 `plan` run carries the planned outputs). Checks, per example:
 
-- `configs`: every bronze config through `api_bronze` / `db_bronze` `SourceConfig.from_dict`
+- `configs`: every bronze config through `bronze_api` / `bronze_db` `SourceConfig.from_dict`
 - `silver_configs`: every silver config through `silver.config.SilverConfig.from_dict`
 - `dags`: every DAG YAML, with the deploy/airflow/ scaffolding, into an Airflow `DagBag`: no import
   errors, and every DAG the YAML declares was built (dag-factory only logs one it cannot build)

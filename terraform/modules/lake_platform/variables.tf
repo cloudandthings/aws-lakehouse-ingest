@@ -61,9 +61,9 @@ variable "existing_database_name" {
 }
 
 variable "create_glue_role" {
-  description = "Create the Glue role <name_prefix>-silver-glue for the silver job (and the maintenance job unless it has its own). False: set existing_glue_role_arn."
+  description = "Create the Glue role <name_prefix>-silver-glue for the silver job (and the maintenance job unless it has its own). Default false (roles are owned by the IAM repo): pass existing_glue_role_arn instead."
   type        = bool
-  default     = true
+  default     = false
 
   validation {
     condition     = var.create_glue_role != (var.existing_glue_role_arn != null)
@@ -176,7 +176,7 @@ variable "kms_key_arn" {
 }
 
 variable "create_api_repository" {
-  description = "Create the ECR repository <name_prefix>-bronze-api for the api_bronze image (deploy/docker/Dockerfile.api). False: set existing_api_repository_name."
+  description = "Create the ECR repository <name_prefix>-bronze-api for the bronze_api image (deploy/docker/Dockerfile.api). False: set existing_api_repository_name."
   type        = bool
   default     = true
 
@@ -187,13 +187,13 @@ variable "create_api_repository" {
 }
 
 variable "existing_api_repository_name" {
-  description = "Existing ECR repository for the api_bronze image (with create_api_repository = false)."
+  description = "Existing ECR repository for the bronze_api image (with create_api_repository = false)."
   type        = string
   default     = null
 }
 
 variable "create_db_repository" {
-  description = "Create the ECR repository <name_prefix>-bronze-db for the db_bronze image (deploy/docker/Dockerfile.db). False: set existing_db_repository_name."
+  description = "Create the ECR repository <name_prefix>-bronze-db for the bronze_db image (deploy/docker/Dockerfile.db). False: set existing_db_repository_name."
   type        = bool
   default     = true
 
@@ -204,7 +204,7 @@ variable "create_db_repository" {
 }
 
 variable "existing_db_repository_name" {
-  description = "Existing ECR repository for the db_bronze image (with create_db_repository = false)."
+  description = "Existing ECR repository for the bronze_db image (with create_db_repository = false)."
   type        = string
   default     = null
 }

@@ -33,8 +33,8 @@ def _validator(name: str) -> Draft202012Validator:
     return Draft202012Validator(schema)
 
 
-API = _validator("api_bronze.config.schema.json")
-DB = _validator("db_bronze.config.schema.json")
+API = _validator("bronze_api.config.schema.json")
+DB = _validator("bronze_db.config.schema.json")
 SILVER = _validator("silver.config.schema.json")
 
 
@@ -161,7 +161,7 @@ def test_db_example_valid():
     assert errors(DB, data) == []
 
 
-# --- api_bronze: schema and config.py agree ----------------------------------------------------
+# --- bronze_api: schema and config.py agree ----------------------------------------------------
 
 API_BASE = {
     "pipeline_name": "vendor_orders",
@@ -266,7 +266,7 @@ def test_api_duplicate_resource_names_python_only():
     assert schema_ok(API, data)  # uniqueness by property is beyond JSON Schema
 
 
-# --- db_bronze: schema and config.py agree ----------------------------------------------------
+# --- bronze_db: schema and config.py agree ----------------------------------------------------
 
 DB_BASE = json.loads((EXAMPLES / "db" / "core_banking.json").read_text())
 
@@ -352,7 +352,7 @@ def test_db_null_chunking_is_a_config_error():
 _ADDRESS = {
     "sqlite": {"path": "/tmp/x.db"},
     "oracle": {"host": "h", "service_name": "s"},
-    "snowflake": {},  # a dialect db_bronze has no entry for
+    "snowflake": {},  # a dialect bronze_db has no entry for
 }
 
 

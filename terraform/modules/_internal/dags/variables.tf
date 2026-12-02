@@ -1,0 +1,94 @@
+# Internal component: a source's Airflow DAGs. The pipeline module validates every input; this
+# module renders the DAG YAML and the Airflow role's policy from the ARNs and Glue job names it
+# is given.
+
+variable "source_id" {
+  description = "Source id (validated by the caller): DAG ids <source_id>__<group>, silver Assets silver.<source_id>__<table>, pool silver__<source_id>."
+  type        = string
+}
+
+variable "kind" {
+  description = "api or db: the DAGs' <kind>_bronze tag."
+  type        = string
+}
+
+variable "lake" {
+  description = "lake_platform outputs the silver tasks pass to the Glue job (pass the module's lake object)."
+  type = object({
+    bronze_root = string
+    warehouse   = string
+  })
+}
+
+variable "silver_configs" {
+  description = "Rendered silver config (JSON) per bronze table: the silver component's pipeline_configs. One Glue task per table; its `glue` sizes the run."
+  type        = map(string)
+}
+
+variable "silver_jobs" {
+  description = "Glue job name per silver table (same keys as silver_configs): the silver component's job_names."
+  type        = map(string)
+}
+
+variable "groups" {
+  description = "One scheduled DAG per group. ingest.event is the JSON the target gets (the run date is added); wrap = true nests it as {\"event\": ...} (the drain loop)."
+  type = map(object({
+    mode     = string
+    schedule = string
+    timezone = string
+    tables   = list(string)
+    ingest = object({
+      target = string # lambda | state_machine
+      arn    = string
+      event  = string
+      wrap   = optional(bool, false)
+    })
+  }))
+}
+
+variable "manual" {
+  description = "The <source_id>__manual DAG (null: none): the function it invokes, the tables an incremental or backfill run defaults to, and the windowed-backfill state machine a backfill with `windows` starts (null: none)."
+  type = object({
+    function_arn               = string
+    incremental_tables         = list(string)
+    backfill_state_machine_arn = optional(string)
+  })
+  default = null
+}
+
+variable "lambda_timeout_s" {
+  description = "The function's timeout: the Lambda operator's read timeout waits a minute longer."
+  type        = number
+}
+
+variable "dag_bucket" {
+  description = "Bucket the DAG YAML is written to (null: output only)."
+  type        = string
+  default     = null
+}
+
+variable "dag_prefix" {
+  description = "Key prefix of the DAG YAML: <dag_prefix>/<source_id>.yaml."
+  type        = string
+  default     = "dags"
+}
+
+variable "airflow" {
+  description = "DAG settings."
+  type = object({
+    start_date             = optional(string, "2026-01-01")
+    tags                   = optional(list(string), [])
+    ingest_needed_callable = optional(string, "lake_airflow.ingest_needed")
+    ingest_route_callable  = optional(string, "lake_airflow.ingest_route")
+    pool                   = optional(string)
+    ingest_timeout_min     = optional(number, 720)
+    aws_conn_id            = optional(string)
+  })
+  default = {}
+}
+
+variable "tags" {
+  description = "Tags for every resource."
+  type        = map(string)
+  default     = {}
+}

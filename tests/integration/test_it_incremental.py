@@ -1,4 +1,4 @@
-"""db_bronze integration: the incremental handler scenario against real engines, on both backends."""
+"""bronze_db integration: the incremental handler scenario against real engines, on both backends."""
 
 from __future__ import annotations
 

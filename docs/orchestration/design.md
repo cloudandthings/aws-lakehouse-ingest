@@ -10,8 +10,8 @@ The silver job itself is designed in [../silver/design.md](../silver/design.md).
 
 ## Requirement
 
-Put **Terraform-managed, generated Airflow orchestration** over ingestion (api_bronze,
-db_bronze) and the bronze-to-silver Glue jobs, so that adding a source is one Terraform
+Put **Terraform-managed, generated Airflow orchestration** over ingestion (bronze_api,
+bronze_db) and the bronze-to-silver Glue jobs, so that adding a source is one Terraform
 block. Two constraints shape everything below:
 
 - **Operational logic stays on AWS.** Any ingestion that takes more than one Lambda
@@ -35,8 +35,8 @@ block. Two constraints shape everything below:
 
 ### O1. Terraform is the source of truth
 
-A pipeline is authored once, as a Terraform module block (`api_pipeline` or
-`db_pipeline`, O8). Terraform renders every runtime document from it: the bronze config,
+A pipeline is authored once, as a Terraform module block (`pipeline`, with
+`kind = "api"` or `"db"`, O8). Terraform renders every runtime document from it: the bronze config,
 each table's silver config, and the DAG YAML. Each runtime still validates its own strict
 JSON (`config.py` stays authoritative).
 
@@ -48,7 +48,8 @@ JSON (`config.py` stays authoritative).
   ([silver S9](../silver/design.md#s9-job-arguments)).
 - **Validation before apply:** the modules output every rendered document; `mise run
   tf:configs` validates them with the Python validators and loads the YAML into a
-  `DagBag`. Light Terraform `validation` blocks catch typos at plan time.
+  `DagBag`. Light Terraform checks catch typos at plan time (on `terraform_data.inputs`,
+  O14).
 
 ### O2. Names
 
@@ -72,8 +73,8 @@ so there is no migration.
 
 - Both Lambdas accept **`partition_date`** (`YYYY-MM-DD`) on **every** mode (db already
   accepts it for snapshot pages). Bronze writes `year/month/day` from it through dlt's
-  `current_datetime` (the mode goes through `extra_placeholders`). Absent (console run,
-  EventBridge), it defaults to the UTC date when the invocation starts. Future dates are
+  `current_datetime` (the mode goes through `extra_placeholders`). Absent (console run, a
+  caller's own trigger), it defaults to the UTC date when the invocation starts. Future dates are
   rejected; past dates are allowed.
 - **Backfills are dated by the run date**, no longer by window start.
 - Pages of a planned db snapshot keep the plan's `partition_date`, which is the plan's own
@@ -111,11 +112,12 @@ A state machine wraps **ingestion only**, and only for the three shapes that nee
 than one invocation, so they can run without Airflow:
 
 1. **Drain loop** (split loading): invoke until `is_empty`, capped by `max_loop_iterations`.
-   Exists today in `bronze_function/schedule.tf`.
+   Built in the `_internal/drain_loop` building block, for every source with at least one
+   incremental table (O7).
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
    (`config/examples/stepfunctions/db_snapshot.asl.json`).
 3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now
-   built (`db_bronze_source/backfill.tf`, `config/examples/stepfunctions/db_backfill.asl.json`).
+   built (`bronze_db/backfill.tf`, `config/examples/stepfunctions/db_backfill.asl.json`).
 
 Terraform creates a state machine only when the pipeline's config needs it. Single-
 invocation ingestion is invoked by Airflow directly. Silver and everything after it is
@@ -125,17 +127,37 @@ orchestrated by Airflow, never by a state machine.
 AWS, Airflow only triggers); the plan Lambda starting a state machine. Rejected: silver
 belongs to Airflow; a Lambda starting an orchestrator hides failures.
 
-### O7. Who triggers runs
+### O7. Who triggers runs: Airflow only
 
-Each pipeline module has `orchestrator = "airflow" | "aws"`. With `airflow`, Terraform
-creates **no EventBridge schedules** for it, so two orchestrators can never both run it.
-With `aws`, today's schedules stay (ingestion only, no silver).
+**Airflow is the only scheduler.** The modules create no EventBridge Scheduler schedule and
+no scheduler role; there is no `orchestrator` input and a schedule group has no
+`expression`. A schedule group is an Airflow DAG and nothing else.
+
+The **drain loop exists for every source with at least one incremental table** (api: a
+resource with `incremental`; db: a table with a `cursor`), whatever the schedules say. A
+group's `loop` flag only chooses the DAG's ingest operator: `loop = true` starts the drain
+loop, otherwise the DAG invokes the Lambda once. The state machine therefore does not
+appear or disappear as groups change, and the manual DAG or an operator can start it
+without a looping group. db: the parallel function never drains, so it has none.
+
+*Previously:* each pipeline had `orchestrator = "airflow" | "aws"`. With `aws` every group
+became an EventBridge schedule (its `expression`) on the function or the drain loop, and
+no DAG was rendered; with `airflow` no schedule was created, so two orchestrators never ran
+one source. The drain loop existed only when a group had `loop = true`, which tied a
+bronze resource to the schedules.
+
+*Why dropped:* `orchestrator = "aws"` gave **ingestion only**: no silver and no manual
+DAG. That narrow mode doubled the scheduling surface (two trigger paths, a scheduler role,
+schedule ARNs as outputs, an `expression` beside every `schedule`) and made a bronze
+resource, the drain loop, depend on how the source was scheduled.
+*Consequence:* a source can no longer run on a schedule without Airflow. Without Airflow
+the function and the drain loop still exist and can be invoked or started by hand or by a
+caller's own trigger outside these modules.
 
 ### O8. DAGs
 
-Generated as **dag-factory 1.1.0 YAML** by two Terraform modules, `api_pipeline` and
-`db_pipeline` (the existing `*_bronze_source` modules become their internal building
-blocks). For each source:
+Generated as **dag-factory 1.1.0 YAML** by the Terraform module `pipeline` (for either
+kind; the YAML comes from its `_internal/dags` component). For each source:
 
 - One **scheduled DAG per schedule group** (a mode, a schedule and its tables, declared in
   the module's `schedules`), `<src>__<group>`, e.g. `<src>__incremental`,
@@ -236,6 +258,61 @@ The existing Lambda alarms stay. Each state machine gets a failure alarm, becaus
 machines run without Airflow too. Glue jobs get no CloudWatch alarms: they only run from
 Airflow, which owns failure notification.
 
+### O14. `config_dir`: files by source and table, modules by source
+
+The pipeline modules take their documents from HCL (`config`, `silver`, `schedules`) or from a
+**`config_dir`**: `bronze.yaml` (the bronze config without its table list), an optional
+`schedules.yaml`, and `tables/<table>/bronze.yaml` plus an optional `silver.yaml`. The layout
+is by table so that adding or reviewing a table touches one folder.
+
+- **The module stays one per source.** A per-table module was rejected: a source's tables
+  share one function (reserved concurrency 1 and the drain loop), one dlt state
+  (`pipeline_name`, `dataset_name`, `bucket_url`), schedule groups that span tables, one DAG
+  file, one `<src>__manual` DAG and one pool. Splitting a source into a pipeline per table would
+  give each its own `pipeline_name` but the same `source_id`, and the DAG ids, pool and DAG path
+  would collide.
+- **The table name is the folder.** A `name` in the file must match. Tables are sorted by name.
+  For bronze_api the order is only the order resources are extracted in. Silver is keyed by
+  table anyway.
+- **Variables merge over the folder.** `config` replaces top-level keys. `silver` and
+  `schedules` merge per table or group, attribute by attribute. This lets one folder serve
+  every environment, with an environment's differences (a schedule, a host, `custom`) in its
+  HCL. `config` may not carry the table list beside a `config_dir`: that would make the
+  folder's tables dead files.
+- **Checks move to preconditions.** A variable validation cannot read the merged value: it
+  must reference its own variable, and reading a local derived from that variable is a
+  cycle. So every rule is a precondition on one `terraform_data.inputs`, over a `checks` map.
+  Until all checks hold, `silver` and `schedules` reach the inner modules empty, and `config`
+  gets placeholder `pipeline_name` / `tables`, so a broken input fails in exactly one place.
+  `depends_on` on the inner modules was tried and rejected: it defers their
+  `aws_iam_policy_document` data sources to apply, so the plan loses the Airflow policy.
+- **Strict folder.** Any file other than the four names, `*.md` and dotfiles fails `plan`
+  (`_internal/config_dir`), so a misspelt `silver.yml` cannot quietly drop a table's silver.
+- **YAML, read by `yamldecode`.** YAML allows comments and JSON is valid YAML, so a silver
+  `.json` can be copied in unchanged. An empty file is `{}`. A comment-only file is a
+  `yamldecode` error; that is accepted because no real table entry is empty.
+
+Tested by `tests/fixtures/vendor` (api) and `tests/fixtures/core_banking` (db), which are the
+sample configs split by table and must render the same `config_json`, `silver_configs` and DAG
+YAML as the variables (except table order). Layout errors are tested in `_internal/config_dir`.
+
+### O15. Two public modules: `lake_platform` and `pipeline`
+
+`terraform/modules/` exposes `lake_platform` (once per environment) and `pipeline` (once per
+source, `kind = "api" | "db"`). Everything else lives in `_internal/`: components (one concern
+of a source: bronze Lambda side, silver, DAGs) and building blocks (one AWS resource family
+with this repo's defaults: `lambda_function`, `drain_loop`, `states_role`, `glue_job`, `config_dir`).
+Internal modules are not an interface: they change shape freely and are promoted to public
+only when a real outside caller appears. The db snapshot and backfill state machines stay
+templates until a second caller needs them as blocks.
+
+*Rejected names for the bronze function block:* `bronze_source_*`, `bronze_function`. Both
+read as public source modules and hid that the block is one Lambda; `lambda_function` says
+what it builds. Earlier names `pipeline_api`, `pipeline_db`, `pipeline_dags` and
+`pipeline_config_dir` made the kind a module choice and exposed internals; `kind` is now an
+input of one module. IAM roles follow one rule: no module creates a role unless its
+`create_*_role` input is true.
+
 ## Build order
 
 1. Python 3.13 across the repo
@@ -243,8 +320,8 @@ Airflow, which owns failure notification.
 3. `CONFIG_JSON` (O1)
 4. `silver_glue` ([silver design](../silver/design.md)), then SP1
 5. Maintenance job
-6. Terraform: `lake_platform`, the windowed-backfill state machine, `api_pipeline` /
-   `db_pipeline`
+6. Terraform: `lake_platform`, the windowed-backfill state machine, the pipeline module
+   (first built as `pipeline_api` / `pipeline_db`, now the single `pipeline`, O15)
 7. Airflow scaffolding, SP2
 
 ## Spikes

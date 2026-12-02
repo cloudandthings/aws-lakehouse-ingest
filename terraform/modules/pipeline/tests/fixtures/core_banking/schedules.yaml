@@ -1,0 +1,3 @@
+incremental:   {mode: incremental, tables: [transactions], schedule: "*/30 * * * *", loop: true}
+branches_full: {mode: full, tables: [branches], schedule: "0 3 * * *", timezone: Africa/Johannesburg}
+weekly_full:   {mode: full, tables: [transactions], schedule: "0 4 * * 0", page_size: 500000}

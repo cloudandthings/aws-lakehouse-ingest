@@ -1,0 +1,21 @@
+# STEP 2b — one source table. The folder name ("stock_movements") is the bronze table name;
+# `schema`/`table` say where it lives in the database, spelled exactly as there.
+schema: public
+table: stock_movements
+primary_key: [movement_id]
+
+# A cursor makes this an incremental table: each run reads rows with moved_at past the last
+# run's high-water mark. Without `cursor` it is a snapshot table (mode=full only).
+cursor:
+  column: moved_at
+  type: timestamp
+  initial_value: "2024-01-01T00:00:00Z"
+  lag: 120              # re-read the last 2 minutes each run, for transactions that commit late.
+                        # Bronze gets duplicates; silver deduplicates on key + cursor.
+
+# Read in keyset pages (ORDER BY moved_at, movement_id): a run can stop between pages when its
+# time budget ends and the drain loop continues. The default "stream" cannot stop early.
+chunking:
+  strategy: keyset
+  order_by: [moved_at, movement_id]   # the cursor column first, then the primary key
+  page_size: 100000
