@@ -40,7 +40,8 @@ def test_a_date_pattern_parses_api_text_and_a_failed_parse_is_rescued_raw(lakes)
         record(4, opened=None),
     )
 
-    lake.silver(api_config(lake, {"name": "opened", "path": "$.opened", "type": "date", "trim": True, "format": "dd/MM/yyyy"}))
+    opened = {"name": "opened", "path": "$.opened", "type": "date", "trim": True, "format": "dd/MM/yyyy"}
+    lake.silver(api_config(lake, opened))
 
     rows = {r["id"]: r for r in lake.spark.table(lake.name).collect()}
     assert {k: r["opened"] for k, r in rows.items()} == {
@@ -96,7 +97,9 @@ def test_epoch_milliseconds_keep_their_milliseconds(lakes):  # noqa: F811
     lake.silver(api_config(lake, {"name": "at", "path": "$.at", "type": "timestamp", "format": "epoch_ms"}))
 
     rows = utc(lake, "at")
-    assert {k: r["at"] for k, r in rows.items()} == {"EV-1": "2025-12-01 08:00:00.123", "EV-2": "1969-12-31 23:59:59.000"}
+    assert {k: r["at"] for k, r in rows.items()} == {
+        "EV-1": "2025-12-01 08:00:00.123", "EV-2": "1969-12-31 23:59:59.000",
+    }  # fmt: skip
 
 
 SAST = {"name": "at", "path": "$.at", "type": "timestamp", "source_timezone": "Africa/Johannesburg"}
@@ -160,4 +163,6 @@ def test_a_daylight_saving_zone_gives_different_offsets_in_january_and_july(lake
     lake.silver(api_config(lake, {"name": "at", "path": "$.at", "type": "timestamp", **london}))
 
     rows = utc(lake, "at")
-    assert {k: r["at"] for k, r in rows.items()} == {"EV-1": "2026-01-15 09:30:00.000", "EV-2": "2026-07-15 08:30:00.000"}
+    assert {k: r["at"] for k, r in rows.items()} == {
+        "EV-1": "2026-01-15 09:30:00.000", "EV-2": "2026-07-15 08:30:00.000",
+    }  # fmt: skip

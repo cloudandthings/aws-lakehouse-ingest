@@ -19,12 +19,12 @@ def columns(*extra: dict) -> list[dict]:
     return [{"name": "id", "source": "TransactionId"}, {"name": "updated_at", "source": "UpdatedAt"}, *extra]
 
 
-def utc(lake, *names: str) -> dict[int, dict]:
+def utc(db_lake, *names: str) -> dict[int, dict]:
     """Per id: each timestamp column rendered in UTC (collect() would use the host's zone), plus `_rescued_data`."""
     from pyspark.sql import functions as F
 
     shown = [F.date_format(c, "yyyy-MM-dd HH:mm:ss").alias(c) for c in names]
-    df = lake.spark.table(lake.name())
+    df = db_lake.spark.table(db_lake.name())
     return {r["id"]: r.asDict() for r in df.select("id", *shown, "_rescued_data").collect()}
 
 
