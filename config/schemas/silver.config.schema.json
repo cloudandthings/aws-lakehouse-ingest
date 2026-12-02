@@ -122,6 +122,8 @@
         "type": {"$ref": "#/$defs/sparkType", "description": "Spark SQL type; a value failing the cast is null and goes to _rescued_data."},
         "trim": {"$ref": "#/$defs/trim"},
         "case": {"$ref": "#/$defs/case"},
+        "null_if": {"$ref": "#/$defs/null_if"},
+        "map": {"$ref": "#/$defs/map"},
         "format": {"$ref": "#/$defs/format"},
         "source_timezone": {"$ref": "#/$defs/sourceTimezone"},
         "ignore_stated_offset": {"$ref": "#/$defs/ignoreStatedOffset"}
@@ -136,6 +138,17 @@
     "case": {
       "enum": ["lower", "upper", null],
       "description": "Cleaning (S12): lower or upper case the value's text, after trim and before the cast to type."
+    },
+    "null_if": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string"},
+      "description": "Cleaning (S12): sentinels that become null, compared exactly against the text after trim and case, before the cast. On a db non-string column the text is the column's string form."
+    },
+    "map": {
+      "type": "object",
+      "additionalProperties": {"type": "string"},
+      "description": "Cleaning (S12): exact replacements {from: to}, compared like null_if, after it. Unmapped values pass through."
     },
     "format": {
       "type": ["string", "null"],
@@ -183,6 +196,8 @@
         "type": {"oneOf": [{"$ref": "#/$defs/sparkType"}, {"type": "null"}], "description": "Optional Spark SQL cast."},
         "trim": {"$ref": "#/$defs/trim"},
         "case": {"$ref": "#/$defs/case"},
+        "null_if": {"$ref": "#/$defs/null_if"},
+        "map": {"$ref": "#/$defs/map"},
         "format": {"$ref": "#/$defs/format"},
         "source_timezone": {"$ref": "#/$defs/sourceTimezone"},
         "ignore_stated_offset": {"$ref": "#/$defs/ignoreStatedOffset"}

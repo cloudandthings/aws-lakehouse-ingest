@@ -440,6 +440,15 @@ SILVER_CASES = [
     ("columns.1.case", "title", False),
     ("columns.1.case", None, True),
     ("columns.2.trim", True, True),  # a non-string column: cleaned as text, then cast
+    ("columns.1.null_if", ["", "N/A"], True),
+    ("columns.1.null_if", [], True),
+    ("columns.1.null_if", "N/A", False),
+    ("columns.1.null_if", [1], False),
+    ("columns.1.null_if", ["a", "a"], False),
+    ("columns.1.map", {"Y": "true"}, True),
+    ("columns.1.map", {}, True),
+    ("columns.1.map", {"Y": 1}, False),
+    ("columns.1.map", ["Y"], False),
     ("columns.4.format", "dd/MM/yyyy HH:mm", True),
     ("columns.4.format", "epoch_ms", True),
     ("columns.4.format", "", False),
@@ -517,6 +526,10 @@ SILVER_DB_CASES = [
     ("columns.0.trim", "yes", False),
     ("columns.0.case", "upper", True),
     ("columns.0.case", "title", False),
+    ("columns.0.null_if", ["-1"], True),
+    ("columns.0.null_if", "-1", False),
+    ("columns.0.map", {"a": "b"}, True),
+    ("columns.0.map", {"a": 1}, False),
     ("columns.0.format", "epoch_s", False),  # db without type: only on date and timestamp
     ("columns.0.source_timezone", "UTC", False),  # db without type: only on timestamp
     ("write_mode", "append", False),  # append needs a cursor

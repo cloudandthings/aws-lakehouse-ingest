@@ -45,6 +45,8 @@ class ApiColumn:
     # cleaning (S12), on the value's text before the cast to `type`
     trim: bool = False
     case: str | None = None  # "lower" | "upper"
+    null_if: tuple[str, ...] | list[str] = ()  # sentinels that become null, matched after trim and case
+    map: dict[str, str] = field(default_factory=dict)  # exact replacements, matched like null_if
     format: str | None = None  # Spark datetime pattern, or "epoch_s" | "epoch_ms"; type date or timestamp
     source_timezone: str | None = None  # IANA zone of values without an offset; type timestamp
     ignore_stated_offset: bool = False  # with source_timezone: strip a stated Z / ±hh:mm first
@@ -56,7 +58,14 @@ class ApiColumn:
     @property
     def cleans(self) -> bool:
         """Whether any cleaning is set: such a column is extracted as text, cleaned, then cast."""
-        return self.trim or self.case is not None or self.format is not None or self.source_timezone is not None
+        return (
+            self.trim
+            or self.case is not None
+            or bool(self.null_if)
+            or bool(self.map)
+            or self.format is not None
+            or self.source_timezone is not None
+        )
 
 
 @dataclass(frozen=True)
@@ -67,6 +76,8 @@ class DbColumn:
     # cleaning (S12), on the value's text before the cast; a non-string bronze column fails the run when read
     trim: bool = False
     case: str | None = None  # "lower" | "upper"
+    null_if: tuple[str, ...] | list[str] = ()  # sentinels that become null, matched after trim and case
+    map: dict[str, str] = field(default_factory=dict)  # exact replacements, matched like null_if
     format: str | None = None  # Spark datetime pattern, or "epoch_s" | "epoch_ms"; type date or timestamp
     source_timezone: str | None = None  # IANA zone of values without an offset; type timestamp
     ignore_stated_offset: bool = False  # with source_timezone: strip a stated Z / ±hh:mm first
@@ -74,7 +85,14 @@ class DbColumn:
     @property
     def cleans(self) -> bool:
         """Whether any cleaning is set: such a column is read as text, cleaned, then cast."""
-        return self.trim or self.case is not None or self.format is not None or self.source_timezone is not None
+        return (
+            self.trim
+            or self.case is not None
+            or bool(self.null_if)
+            or bool(self.map)
+            or self.format is not None
+            or self.source_timezone is not None
+        )
 
 
 @dataclass(frozen=True)
@@ -234,6 +252,12 @@ def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:
         raise ConfigError(f"{where}.trim must be true or false, got {c.trim!r}")
     if c.case is not None and c.case not in CASES:
         raise ConfigError(f"{where}.case must be one of {CASES}, got {c.case!r}")
+    if not isinstance(c.null_if, list | tuple) or not all(isinstance(v, str) for v in c.null_if):
+        raise ConfigError(f"{where}.null_if must be a list of strings, got {c.null_if!r}")
+    if len(set(c.null_if)) != len(c.null_if):
+        raise ConfigError(f"{where}.null_if has duplicate entries: {c.null_if!r}")
+    if not isinstance(c.map, dict) or not all(isinstance(v, str) for v in c.map.values()):
+        raise ConfigError(f"{where}.map must be an object with string values, got {c.map!r}")
     if c.format is not None:
         _text(c.format, f"{where}.format")
         if c.type not in FORMAT_TYPES:

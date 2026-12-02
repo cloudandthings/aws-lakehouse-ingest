@@ -66,6 +66,38 @@ def test_bad_cleaning_keys_are_rejected(cleaning, message):
         SilverConfig.from_dict(_api_column(**cleaning))
 
 
+def test_null_if_and_map_are_read_on_both_kinds():
+    cfg = SilverConfig.from_dict(_api_column(null_if=["", "N/A"], map={"Y": "true", "N": "false"}))
+    assert (list(cfg.columns[0].null_if), cfg.columns[0].map) == (["", "N/A"], {"Y": "true", "N": "false"})
+    assert (len(cfg.columns[1].null_if), cfg.columns[1].map) == (0, {})  # none by default
+    db = BASE | {
+        "kind": "db",
+        "columns": [
+            {"name": "id", "source": "Id", "null_if": ["-1"], "map": {"a": "b"}},
+            {"name": "changed", "source": "Changed"},
+        ],
+    }
+    assert SilverConfig.from_dict(db).columns[0].null_if == ["-1"]
+
+
+@pytest.mark.parametrize(
+    ("cleaning", "message"),
+    [
+        ({"null_if": "N/A"}, "null_if"),
+        ({"null_if": [1]}, "null_if"),
+        ({"null_if": [None]}, "null_if"),
+        ({"null_if": ["a", "a"]}, "null_if"),
+        ({"map": ["a"]}, "map"),
+        ({"map": {"Y": True}}, "map"),
+        ({"map": {"Y": 1}}, "map"),
+        ({"map": {"Y": None}}, "map"),
+    ],
+)
+def test_bad_null_if_and_map_are_rejected(cleaning, message):
+    with pytest.raises(ConfigError, match=message):
+        SilverConfig.from_dict(_api_column(**cleaning))
+
+
 def _column(kind: str, type_: str | None, **keys) -> dict:
     """A config whose first column is an api or db column of `type_` with the given cleaning keys."""
     if kind == "api":
