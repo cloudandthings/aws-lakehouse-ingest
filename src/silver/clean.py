@@ -1,7 +1,9 @@
 """Column cleaning (docs/silver/design.md S12): one configured column's cleaning as one Spark `Column`.
 
-The steps run on the value's text in a fixed order: `trim`, then `case`. The reader casts the result to the
-column's `type`. config.py holds the keys and stays free of Spark; this module holds what they mean.
+The steps run on the value's text in a fixed order: `trim`, then `case` (`clean`); then the cast to the column's
+`type`, parsing with `format` when set (`cast`). config.py holds the keys and stays free of Spark; this module
+holds what they mean. Every step here uses `try_*` functions: a value that cannot be cleaned or cast is null, and
+never fails the run.
 """
 
 from __future__ import annotations
@@ -31,3 +33,12 @@ def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
     elif c.case == "upper":
         text = F.upper(text)
     return text
+
+
+def cast(c: ApiColumn | DbColumn, text: Column) -> Column:
+    """The column's typed value from its cleaned text: `try_cast` to `type`, or parsed with `format` when set."""
+    if c.format is None:
+        return text.try_cast(c.type)
+    if c.type == "date":
+        return F.try_to_date(text, c.format)
+    return F.try_to_timestamp(text, F.lit(c.format))

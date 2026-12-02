@@ -13,7 +13,7 @@ from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import DataType, StringType
 
-from .clean import clean
+from .clean import cast, clean
 from .config import ApiColumn, DbColumn, SilverConfig
 
 LOAD_ID_FROM_FILE = r"/([0-9]+\.[0-9]+)\.[^/]+\.parquet$"  # {load_id}.{file_id}.parquet
@@ -158,7 +158,7 @@ def _read_api_column(c: ApiColumn) -> ColumnRead:
     raw = F.variant_get("_v", c.path, "variant")
     if c.cleans:
         cleaned = clean(c, F.try_variant_get("_v", c.path, "string"))
-        typed = cleaned.try_cast(c.type)
+        typed = cast(c, cleaned)
         failed = cleaned.isNotNull() & typed.isNull()
     else:
         typed = F.try_variant_get("_v", c.path, c.type)
@@ -238,7 +238,7 @@ def _read_db_column(c: DbColumn, types: dict[str, DataType]) -> ColumnRead:
         cleaned = clean(c, raw)
         if not c.type:
             return ColumnRead(raw, cleaned.alias(c.name), None)
-        typed = cleaned.try_cast(c.type)
+        typed = cast(c, cleaned)
         failed = cleaned.isNotNull() & typed.isNull()
         return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw)))
     if not c.type:
