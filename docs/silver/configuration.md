@@ -80,8 +80,8 @@ are rejected.
 | `source_id`, `table` | Bronze source and table; the silver table is `silver.<source_id>__<table>` |
 | `kind` | `api` or `db`: which bronze reader |
 | `columns` | Required. api: `[{name, path, type, ...}]`; db: `[{name, source, type?, ...}]`. Only listed columns reach silver. Per column: `name`, `path`, `type`, `source`, and the [cleaning](#column-cleaning) keys `trim`, `case`, `null_if`, `map`, `expr`, `format`, `source_timezone` and `ignore_stated_offset` (api and db) |
-| `key` | Silver column names forming the business key |
-| `cursor` | Column holding the source change time (`_valid_from` for `scd2`) |
+| `key` | Silver column names forming the business key. Its column's cleaning applies first: `" abc"` and `"ABC"` under `trim` and `case: upper` are one entity, and a key that `null_if` nulls is [quarantined](#quarantine). **Changing a key column's cleaning on an existing table splits entities** and every key seen again opens a version ([risks](#column-cleaning)); use a new `table` name and a backfill instead |
+| `cursor` | Column holding the source change time (`_valid_from` for `scd2`, the newer-wins rule for `scd1`). It is read cleaned, so `format` and `source_timezone` on it apply. **Changing its cleaning on an existing table can reorder timelines** and rule changes open versions ([risks](#column-cleaning)); use a new `table` name and a backfill instead |
 | `hash_exclude` | Columns left out of `_row_hash` (`scd2`) |
 | `soft_delete` | Spark SQL boolean marking a row deleted (`scd2` only) |
 | `filter` | Spark SQL boolean; rows failing it are dropped |
