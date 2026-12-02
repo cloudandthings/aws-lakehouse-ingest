@@ -35,10 +35,27 @@ def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
     return text
 
 
+# Spark's timestamp range (0001-01-01 to 9999-12-31) in seconds since the epoch; outside it an epoch is null
+_EPOCH_RANGE_S = (-62135596800, 253402300799)
+_EPOCH_UNIT_S = {"epoch_s": 1, "epoch_ms": 1000}
+
+
+def epoch(text: Column, unit: str) -> Column:
+    """`format: epoch_s` / `epoch_ms`: the number in `text` (fractions allowed) as a UTC timestamp."""
+    per_second = _EPOCH_UNIT_S[unit]
+    number = text.try_cast("decimal(38,9)")
+    low, high = (bound * per_second for bound in _EPOCH_RANGE_S)
+    micros = F.try_multiply(number, F.lit(1_000_000 // per_second)).cast("bigint")
+    return F.when(number.between(low, high), F.timestamp_micros(micros))
+
+
 def cast(c: ApiColumn | DbColumn, text: Column) -> Column:
     """The column's typed value from its cleaned text: `try_cast` to `type`, or parsed with `format` when set."""
     if c.format is None:
         return text.try_cast(c.type)
+    if c.format in _EPOCH_UNIT_S:
+        value = epoch(text, c.format)
+        return value.cast("date") if c.type == "date" else value
     if c.type == "date":
         return F.try_to_date(text, c.format)
     return F.try_to_timestamp(text, F.lit(c.format))

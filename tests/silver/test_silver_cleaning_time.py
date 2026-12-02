@@ -48,3 +48,52 @@ def test_a_date_pattern_parses_api_text_and_a_failed_parse_is_rescued_raw(lakes)
     }  # fmt: skip
     assert json.loads(rows["EV-3"]["_rescued_data"]) == {"opened": '"2026-12-02"'}
     assert rows["EV-2"]["_rescued_data"] is None and rows["EV-4"]["_rescued_data"] is None
+
+
+def epoch_record(i: int, at) -> bytes:
+    return f'{{"id": "EV-{i}", "updatedAt": "2026-11-20T08:00:00Z", "at": {at}}}'.encode()
+
+
+def test_epoch_seconds_and_milliseconds_become_utc_timestamps(lakes):  # noqa: F811
+    lake = lakes()
+    lake.land(
+        epoch_record(1, "1764576000"),  # a JSON number
+        epoch_record(2, '"1764576000"'),  # the same as text
+        epoch_record(3, "1764576000.25"),  # fractional seconds
+        epoch_record(4, "0"),
+        epoch_record(5, '"soon"'),  # not a number: null, rescued
+        epoch_record(6, "100000000000000000000"),  # beyond the timestamp range: null, rescued, the run goes on
+    )
+    cfg = api_config(
+        lake,
+        {"name": "at_s", "path": "$.at", "type": "timestamp", "format": "epoch_s"},
+        {"name": "at_ms", "path": "$.at", "type": "timestamp", "format": "epoch_ms"},
+        {"name": "on", "path": "$.at", "type": "date", "format": "epoch_s"},
+    )
+
+    lake.silver(cfg)
+
+    rows = utc(lake, "at_s", "at_ms")
+    assert {k: (r["at_s"], r["at_ms"]) for k, r in rows.items()} == {
+        "EV-1": ("2025-12-01 08:00:00.000", "1970-01-21 10:09:36.000"),
+        "EV-2": ("2025-12-01 08:00:00.000", "1970-01-21 10:09:36.000"),
+        "EV-3": ("2025-12-01 08:00:00.250", "1970-01-21 10:09:36.000"),
+        "EV-4": ("1970-01-01 00:00:00.000", "1970-01-01 00:00:00.000"),
+        "EV-5": (None, None),
+        "EV-6": (None, None),
+    }
+    assert json.loads(rows["EV-5"]["_rescued_data"]) == {"at_s": '"soon"', "at_ms": '"soon"', "on": '"soon"'}
+    assert json.loads(rows["EV-6"]["_rescued_data"]).keys() == {"at_s", "at_ms", "on"}
+    assert all(rows[k]["_rescued_data"] is None for k in ("EV-1", "EV-2", "EV-3", "EV-4"))
+    days = {r["id"]: r["on"] for r in lake.spark.table(lake.name).collect()}
+    assert days["EV-1"] == date(2025, 12, 1) and days["EV-4"] == date(1970, 1, 1)
+
+
+def test_epoch_milliseconds_keep_their_milliseconds(lakes):  # noqa: F811
+    lake = lakes()
+    lake.land(epoch_record(1, "1764576000123"), epoch_record(2, '"-1000"'))
+
+    lake.silver(api_config(lake, {"name": "at", "path": "$.at", "type": "timestamp", "format": "epoch_ms"}))
+
+    rows = utc(lake, "at")
+    assert {k: r["at"] for k, r in rows.items()} == {"EV-1": "2025-12-01 08:00:00.123", "EV-2": "1969-12-31 23:59:59.000"}
