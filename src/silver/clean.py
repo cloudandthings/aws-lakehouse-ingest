@@ -58,6 +58,8 @@ def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
     """The column's cleaned text: `text` after its cleaning steps, in the fixed order. With `expr`, the text must
     also be staged (see `expr`) and `text` is not read again."""
     return expr(c) if c.expr is not None else before_expr(c, text)
+
+
 # Spark's timestamp range (0001-01-01 to 9999-12-31) in seconds since the epoch; outside it an epoch is null
 _EPOCH_RANGE_S = (-62135596800, 253402300799)
 _EPOCH_UNIT_S = {"epoch_s": 1, "epoch_ms": 1000}
@@ -83,6 +85,10 @@ def cast(c: ApiColumn | DbColumn, text: Column, stated_offset: Column | None = N
 
     `stated_offset` says whether the value states its offset when the text cannot show it (a db bronze timestamp
     column); None reads it from the text. `ignore_stated_offset` strips a stated offset from the text first.
+
+    Needs `spark.sql.session.timeZone` = UTC (job.session sets it): `_parse` reads offset-less text in the session
+    zone, and `to_utc_timestamp` takes the result's UTC wall clock as time in `source_timezone`. A value that
+    states its offset (or an aware db timestamp, whose text round-trips in any zone) keeps its instant.
     """
     if c.source_timezone is None:
         return _parse(c, text)

@@ -168,7 +168,7 @@ source value) when it is not null and the cast fails.
 **db columns.** The source column's text is cleaned and then cast to `type` (if set), so
 `CHAR(n)` padding (`'JHB       '`) is removed by `trim: true`. `trim` and `case` need a bronze
 **string** column: on any other bronze type (integer, decimal, timestamp...) the run fails while
-bronze is read, with an error naming the silver column, its source column and the bronze type
+bronze is read with `CleaningTypeError`, naming the silver column, its source column and the bronze type
 (`silver column 'amount' sets trim or case, which need a string column: bronze column
 'amountCents' is bigint`). The config cannot catch this because it does not know source types.
 On a db column that is not a string, the text that `null_if` and `map` compare against is the
@@ -253,6 +253,11 @@ bronze_db lands for a column without a time zone) never states an offset: `sourc
 converts it. A time-zone-aware bronze timestamp (`timestamp`) always states one, so
 `source_timezone` leaves it alone unless `ignore_stated_offset` is set, which reads its UTC
 wall-clock time as `source_timezone` time.
+A bronze `date` or `timestamp` column needs no `format`: Spark's own cast reads it. With a
+`format`, the pattern parses the column's **string form**, `yyyy-MM-dd` for a date and
+`yyyy-MM-dd HH:mm:ss` for a timestamp, followed by `.` and up to six fraction digits only when
+the value has a fraction (trailing zeros dropped). A pattern that does not match that form
+nulls and rescues every row.
 
 ## Expressions: `derived` and `filter`
 

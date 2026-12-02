@@ -22,6 +22,11 @@ BRONZE_LOAD_ID = "_bronze_load_id"
 LANDED_AT = "_landed_at"
 
 
+class CleaningTypeError(RuntimeError):
+    """A db column sets `trim` or `case` but its bronze column is not a string (S12): the config cannot see
+    bronze types, so the run fails while bronze is read."""
+
+
 @dataclass(frozen=True)
 class Batch:
     rows: DataFrame  # the configured columns plus metadata, one row per bronze record
@@ -34,12 +39,11 @@ class Batch:
 class ColumnRead:
     """One configured column as a reader extracts it: the step that holds cleaning (S12).
 
-    `raw` is the source value, `typed` the silver value (aliased to the column name), and `rescued` the
-    column's `_rescued_data` entry (`struct<k, v>`), null when there is none; None when the column can
-    never be rescued (a db column without `type`).
+    `typed` is the silver value (aliased to the column name), and `rescued` the column's `_rescued_data` entry
+    (`struct<k, v>`), null when there is none; None when the column can never be rescued (a db column without
+    `type`).
     """
 
-    raw: Column
     typed: Column
     rescued: Column | None
 
@@ -166,7 +170,7 @@ def _read_api_column(c: ApiColumn) -> ColumnRead:
     else:
         typed = F.try_variant_get("_v", c.path, c.type)
         failed = raw.isNotNull() & ~F.is_variant_null(raw) & typed.isNull()
-    return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, F.to_json(raw))))
+    return ColumnRead(typed.alias(c.name), F.when(failed, _rescue_entry(c.name, F.to_json(raw))))
 
 
 def _reject_reason(cfg: SilverConfig) -> Column:
@@ -235,7 +239,7 @@ def _text_of(c: DbColumn, types: dict[str, DataType]) -> Column:
     if isinstance(bronze_type, StringType):
         return raw
     if c.trim or c.case is not None:
-        raise ValueError(
+        raise CleaningTypeError(
             f"silver column {c.name!r} sets trim or case, which need a string column: "
             f"bronze column {c.source!r} is {bronze_type.simpleString() if bronze_type else 'missing'}"
         )
@@ -258,16 +262,18 @@ def _read_db_column(c: DbColumn, types: dict[str, DataType]) -> ColumnRead:
         is_text = isinstance(bronze_type, StringType)
         cleaned = clean(c, _text_of(c, types))
         if c.type:
+            # an aware timestamp's text is rendered, and parsed back, in the session zone (UTC, job.session); a
+            # naive one's text is its wall clock, which `cast` reads correctly only under a UTC session
             stated_offset = {TimestampType: F.lit(True), TimestampNTZType: F.lit(False)}.get(type(bronze_type))
             typed = cast(c, cleaned, stated_offset)
         elif is_text or bronze_type is None:
-            return ColumnRead(raw, cleaned.alias(c.name), None)
+            return ColumnRead(cleaned.alias(c.name), None)
         else:
             typed = cleaned.try_cast(bronze_type.simpleString())
         failed = cleaned.isNotNull() & typed.isNull()
-        return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw.cast("string"))))
+        return ColumnRead(typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw.cast("string"))))
     if not c.type:
-        return ColumnRead(raw, raw.alias(c.name), None)
+        return ColumnRead(raw.alias(c.name), None)
     typed = raw.try_cast(c.type)
     failed = raw.isNotNull() & typed.isNull()
-    return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw.cast("string"))))
+    return ColumnRead(typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw.cast("string"))))

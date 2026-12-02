@@ -7,7 +7,7 @@ Needs pyspark 4.1.1, Java 17+ and the Iceberg runtime jar: `mise run test:spark`
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import pytest
 from test_silver_glue_db import lake, silver_config  # noqa: F401  (the `lake` fixture runs on both backends)
@@ -75,3 +75,51 @@ def test_source_timezone_on_a_naive_db_timestamp_column(lake):  # noqa: F811
     row = utc(lake, "updated_at", "raw_at", "stated", "ignored")[1]
     assert (row["raw_at"], row["updated_at"]) == ("2026-11-20 10:00:00", "2026-11-20 08:00:00")
     assert (row["stated"], row["ignored"]) == ("2026-11-20 10:00:00", "2026-11-20 08:00:00")
+
+
+SAST = {"type": "timestamp", "source_timezone": "Africa/Johannesburg"}
+
+
+def test_source_timezone_keeps_an_aware_db_timestamp_unless_ignore_stated_offset(lake):  # noqa: F811
+    lake.db.insert((1, "2026-11-20 10:00:00", "JHB", 1))
+    lake.land()
+    cfg = silver_config(
+        lake.source_id,
+        columns=[
+            *columns(),
+            {"name": "landed", "source": "_extracted_at"},  # timestamp[us, UTC] in bronze: time-zone aware
+            {"name": "kept", "source": "_extracted_at", **SAST},  # states its offset: the instant is kept
+            {"name": "wall", "source": "_extracted_at", **SAST, "ignore_stated_offset": True},
+        ],
+    )
+
+    lake.silver(cfg)
+
+    row = utc(lake, "landed", "kept", "wall")[1]
+    assert row["kept"] == row["landed"]
+    # its UTC wall clock read as Johannesburg time (UTC+2, no daylight saving)
+    assert datetime.fromisoformat(row["wall"]) == datetime.fromisoformat(row["landed"]) - timedelta(hours=2)
+
+
+def test_source_timezone_does_not_depend_on_the_session_time_zone_the_job_starts_with(lake):  # noqa: F811
+    """Offset-less text and naive values are cast in the session time zone, which the job sets to UTC (S12)."""
+    lake.db.insert((1, "2026-11-20 10:00:00", "2026-11-20 10:00:00", 1))
+    lake.land()
+    cfg = silver_config(
+        lake.source_id,
+        columns=[
+            {"name": "id", "source": "TransactionId"},
+            {"name": "updated_at", "source": "UpdatedAt", **SAST},  # naive bronze timestamp
+            {"name": "text_at", "source": "Branch Code", **SAST},  # text without an offset
+        ],
+    )
+    spark = lake.spark
+    before = spark.conf.get("spark.sql.session.timeZone")
+    spark.conf.set("spark.sql.session.timeZone", "America/New_York")
+    try:
+        lake.silver(cfg)
+        spark.conf.set("spark.sql.session.timeZone", "UTC")  # render the result in UTC whatever the job did
+        row = utc(lake, "updated_at", "text_at")[1]
+    finally:
+        spark.conf.set("spark.sql.session.timeZone", before)
+    assert (row["updated_at"], row["text_at"]) == ("2026-11-20 08:00:00", "2026-11-20 08:00:00")

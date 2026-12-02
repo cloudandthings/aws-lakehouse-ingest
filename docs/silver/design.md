@@ -286,9 +286,16 @@ raw value
 | `ignore_stated_offset` | `timestamp` | With `source_timezone`: strip a stated `Z` / `±hh:mm` first, for sources that label local time as UTC |
 
 At table level, **`string_cleaning`** holds `trim`, `case`, `null_if` and `map` for every
-column whose silver value is a string: api `type: string`, and db `type: string` or an
-untyped column whose bronze type is string. A column overrides it key by key
+column whose silver value is a string: api `type: string`, and a db column that is `type:
+string` or untyped **and** whose bronze type is string. A column overrides it key by key
 (`"trim": false`, `"null_if": []`).
+
+The db rule is narrower than first proposed, which also took in a db `type: string` column
+over a non-string bronze column. On such a column `trim` and `case` fail the run
+(`CleaningTypeError`, below), so a table-wide default would turn every `string` cast of a
+number or timestamp into a failed run. Only the reader knows the bronze type, so the config
+keeps the merged column aside and the reader uses it only for a bronze string column
+(`SilverConfig.db_column`). A db column over a non-string column sets its own keys.
 
 **Behaviour.**
 
@@ -299,8 +306,20 @@ untyped column whose bronze type is string. A column overrides it key by key
   cleaned, then cast.
 - For db, the text of a non-string bronze column is `cast(source as string)`, so a
   sentinel on a db timestamp column is written `"9999-12-31 00:00:00"`. `trim` or `case`
-  on a non-string bronze column fails the run at read time, naming the column and its
-  bronze type. The reader has `bronze.schema`, even though the config does not.
+  on a non-string bronze column fails the run at read time with `CleaningTypeError`, naming
+  the column and its bronze type. The reader has `bronze.schema`, even though the config does not.
+- `format` on a db column whose bronze type is `date` or `timestamp` parses that string
+  form (`yyyy-MM-dd`, `yyyy-MM-dd HH:mm:ss` with a fraction only when there is one), so a
+  pattern that does not match it rescues every row. Documented rather than rejected: the
+  string form is what lets `format: epoch_*` read an integer column, and a date or timestamp
+  column needs no `format` at all.
+- **Session time zone.** The cast reads offset-less text and the text of a naive timestamp in
+  the session time zone, and `to_utc_timestamp` then takes the result's UTC wall clock as
+  `source_timezone` time. That is right only under `spark.sql.session.timeZone = UTC`, which
+  `job.session` sets; a Spark test starts the job under another zone and fails if it stops
+  doing so. A value that states its offset keeps its instant in any zone. A time-zone-aware db
+  bronze timestamp (`timestamp`, stored UTC) counts as stating one: `source_timezone` keeps
+  its instant, and `ignore_stated_offset` reads its UTC wall clock as `source_timezone` time.
 - The built-in steps use `try_*` functions and never fail the run. `expr` runs under ANSI
   mode like `derived` (S3): a bad cast fails the run.
 - **Rescue rule**: a column gets a `_rescued_data` entry only when its cleaned pre-cast
