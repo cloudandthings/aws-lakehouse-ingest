@@ -106,6 +106,14 @@ source, instead of code per source.
   reader, the SCD2 merge, the quarantine writer), so it keeps the same guarantees.
   A plug-in hook inside the shared job was rejected.
 
+**Cleaning and conforming in silver.** Cleaning changes one column's value in place (trim,
+case, sentinels to null, value maps, date formats, a source time zone) through config keys, before
+the key and cursor checks, so `" abc"` and `"ABC"` are one entity. Conforming builds a new column
+from fields of the same row (`derived`); business rules and anything reading other rows belong in
+gold or a custom job. Changing a rule changes `_row_hash`, so it opens `scd2` versions.
+See [silver/configuration.md](silver/configuration.md#column-cleaning) and
+[silver/design.md S12](silver/design.md#s12-column-cleaning).
+
 More: [api/configuration.md](api/configuration.md), [db/configuration.md](db/configuration.md),
 [silver/configuration.md](silver/configuration.md), [silver/design.md S1](silver/design.md#s1-one-shared-job-one-custom-job-per-exception).
 

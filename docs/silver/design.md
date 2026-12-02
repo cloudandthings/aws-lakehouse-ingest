@@ -248,8 +248,7 @@ same job with `--database gold` (the job name and role are `lake_platform` outpu
 
 ### S12. Column cleaning
 
-**Status: decided, not built.** Until it is built, [configuration.md](configuration.md)
-does not list these keys and the config rejects them.
+**Status: built.** [configuration.md](configuration.md) documents the keys.
 
 Silver is "cleaned, typed, deduplicated, conformed", but before this decision the config
 could only clean through `derived`. That had three limits:
