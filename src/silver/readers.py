@@ -11,7 +11,7 @@ from datetime import date
 
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
-from pyspark.sql.types import DataType, StringType
+from pyspark.sql.types import DataType, StringType, TimestampNTZType, TimestampType
 
 from .clean import cast, clean
 from .config import ApiColumn, DbColumn, SilverConfig
@@ -223,24 +223,28 @@ def read_db(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str,
 def _read_db_column(c: DbColumn, types: dict[str, DataType]) -> ColumnRead:
     """A db column from its bronze `source`: try_cast to `type` when set, rescued (as text) when the cast fails.
 
-    With cleaning, the source must be a string column (the run fails naming the column and its bronze type
-    otherwise); its text is cleaned and then cast, and rescued when the cleaned text is not null and the cast
-    fails, holding the raw source value (S12).
+    With cleaning, the column's text (a non-string column's `cast(source as string)`) is cleaned and then cast,
+    and rescued when the cleaned text is not null and the cast fails, holding the raw source value (S12).
+    `trim` and `case` need a string column: the run fails naming the column and its bronze type otherwise.
+    A bronze timestamp states its offset when it is time-zone aware (`timestamp`), not when naive
+    (`timestamp_ntz`); `source_timezone` moves only the naive ones.
     """
     raw = F.col(f"`{c.source}`")
     if c.cleans:
         bronze_type = types.get(c.source)
-        if not isinstance(bronze_type, StringType):
+        text = raw if isinstance(bronze_type, StringType) else raw.cast("string")
+        if (c.trim or c.case is not None) and not isinstance(bronze_type, StringType):
             raise ValueError(
                 f"silver column {c.name!r} sets trim or case, which need a string column: "
                 f"bronze column {c.source!r} is {bronze_type.simpleString() if bronze_type else 'missing'}"
             )
-        cleaned = clean(c, raw)
+        cleaned = clean(c, text)
         if not c.type:
             return ColumnRead(raw, cleaned.alias(c.name), None)
-        typed = cast(c, cleaned)
+        stated_offset = {TimestampType: F.lit(True), TimestampNTZType: F.lit(False)}.get(type(bronze_type))
+        typed = cast(c, cleaned, stated_offset)
         failed = cleaned.isNotNull() & typed.isNull()
-        return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, raw)))
+        return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, text)))
     if not c.type:
         return ColumnRead(raw, raw.alias(c.name), None)
     typed = raw.try_cast(c.type)
