@@ -87,7 +87,7 @@ def _props(validator: Draft202012Validator, ref: str) -> set[str]:
     ids=lambda x: x if isinstance(x, str) else getattr(x, "__qualname__", None),
 )
 def test_schema_properties_match_dataclass_fields(validator, ref, cls):
-    assert _props(validator, ref) == {f.name for f in dataclasses.fields(cls)}
+    assert _props(validator, ref) == {f.name for f in dataclasses.fields(cls) if f.init}  # init=False: not a key
 
 
 def _enum(validator: Draft202012Validator, *path: str) -> tuple:

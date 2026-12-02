@@ -19,7 +19,7 @@ CONFIG_CLASSES = (config.SilverConfig, config.ApiColumn, config.DbColumn, config
 
 @pytest.mark.parametrize("cls", CONFIG_CLASSES, ids=lambda c: c.__name__)
 def test_every_config_key_is_documented(cls):
-    missing = [f.name for f in fields(cls) if f"`{f.name}`" not in DOC]
+    missing = [f.name for f in fields(cls) if f.init and f"`{f.name}`" not in DOC]
     assert not missing, f"{cls.__name__} keys missing from docs/silver/configuration.md: {missing}"
 
 

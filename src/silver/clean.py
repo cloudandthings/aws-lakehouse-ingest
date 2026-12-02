@@ -58,6 +58,8 @@ def clean(c: ApiColumn | DbColumn, text: Column) -> Column:
     """The column's cleaned text: `text` after its cleaning steps, in the fixed order. With `expr`, the text must
     also be staged (see `expr`) and `text` is not read again."""
     return expr(c) if c.expr is not None else before_expr(c, text)
+
+
 # Spark's timestamp range (0001-01-01 to 9999-12-31) in seconds since the epoch; outside it an epoch is null
 _EPOCH_RANGE_S = (-62135596800, 253402300799)
 _EPOCH_UNIT_S = {"epoch_s": 1, "epoch_ms": 1000}

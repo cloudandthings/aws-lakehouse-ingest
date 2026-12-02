@@ -50,7 +50,7 @@ def strict_builder(error: type[Exception]) -> Callable[..., Any]:
     def build(cls, data: Any, where: str, **overrides):
         if not isinstance(data, dict):
             raise error(f"{where}: expected an object, got {type(data).__name__}")
-        known = {f.name for f in fields(cls)}
+        known = {f.name for f in fields(cls) if f.init}  # an init=False field is state, not a key
         unknown = sorted(set(data) - known)
         if unknown:
             raise error(f"{where}: unknown keys {unknown}; allowed {sorted(known)}")

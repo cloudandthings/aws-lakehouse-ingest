@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -37,49 +37,23 @@ class ConfigError(ValueError):
 _build = strict_builder(ConfigError)
 
 
-@dataclass(frozen=True)
-class ApiColumn:
-    name: str  # silver column
-    path: str  # JSON path into `payload`, e.g. "$.detail.amount.value"
-    type: str  # Spark SQL type, e.g. "decimal(18,2)"
-    # cleaning (S12), on the value's text before the cast to `type`
+@dataclass(frozen=True, kw_only=True)
+class StringCleaning:
+    """The cleaning keys that also exist at table level (`string_cleaning`), on the value's text (S12)."""
+
     trim: bool = False
     case: str | None = None  # "lower" | "upper"
     null_if: tuple[str, ...] | list[str] = ()  # sentinels that become null, matched after trim and case
     map: dict[str, str] = field(default_factory=dict)  # exact replacements, matched like null_if
-    expr: str | None = None  # Spark SQL over the column's own name (its value after the earlier steps)
-    format: str | None = None  # Spark datetime pattern, or "epoch_s" | "epoch_ms"; type date or timestamp
-    source_timezone: str | None = None  # IANA zone of values without an offset; type timestamp
-    ignore_stated_offset: bool = False  # with source_timezone: strip a stated Z / ±hh:mm first
-
-    @property
-    def top_key(self) -> str:
-        return self.path.removeprefix("$.").split(".")[0].split("[")[0]
-
-    @property
-    def cleans(self) -> bool:
-        """Whether any cleaning is set: such a column is extracted as text, cleaned, then cast."""
-        return (
-            self.trim
-            or self.case is not None
-            or bool(self.null_if)
-            or bool(self.map)
-            or self.expr is not None
-            or self.format is not None
-            or self.source_timezone is not None
-        )
 
 
-@dataclass(frozen=True)
-class DbColumn:
-    name: str  # silver column
-    source: str  # bronze (source) column name
-    type: str | None = None  # optional Spark SQL cast
-    # cleaning (S12), on the value's text before the cast; a non-string bronze column fails the run when read
-    trim: bool = False
-    case: str | None = None  # "lower" | "upper"
-    null_if: tuple[str, ...] | list[str] = ()  # sentinels that become null, matched after trim and case
-    map: dict[str, str] = field(default_factory=dict)  # exact replacements, matched like null_if
+STRING_CLEANING_KEYS = tuple(f.name for f in fields(StringCleaning))
+
+
+@dataclass(frozen=True, kw_only=True)
+class Cleaning(StringCleaning):
+    """A column's cleaning keys (S12), on the value's text before the cast to `type`."""
+
     expr: str | None = None  # Spark SQL over the column's own name (its value after the earlier steps)
     format: str | None = None  # Spark datetime pattern, or "epoch_s" | "epoch_ms"; type date or timestamp
     source_timezone: str | None = None  # IANA zone of values without an offset; type timestamp
@@ -97,6 +71,26 @@ class DbColumn:
             or self.format is not None
             or self.source_timezone is not None
         )
+
+
+@dataclass(frozen=True)
+class ApiColumn(Cleaning):
+    name: str  # silver column
+    path: str  # JSON path into `payload`, e.g. "$.detail.amount.value"
+    type: str  # Spark SQL type, e.g. "decimal(18,2)"
+
+    @property
+    def top_key(self) -> str:
+        return self.path.removeprefix("$.").split(".")[0].split("[")[0]
+
+
+@dataclass(frozen=True)
+class DbColumn(Cleaning):
+    """Cleaning on a db column reads its text; `trim` or `case` on a non-string bronze column fails the run."""
+
+    name: str  # silver column
+    source: str  # bronze (source) column name
+    type: str | None = None  # optional Spark SQL cast
 
 
 @dataclass(frozen=True)
@@ -130,12 +124,15 @@ class SilverConfig:
     snapshot_guard: float = 0.5
     glue: GlueSizing = field(default_factory=GlueSizing)
     quarantine_retention_days: int | None = None
-    string_cleaning: dict[str, Any] = field(default_factory=dict)  # table-level trim/case/null_if/map (S12)
+    string_cleaning: StringCleaning = field(default_factory=StringCleaning)  # table level (S12)
+    # Not a config key: each untyped or `string` db column with `string_cleaning` merged in, by name, for
+    # `db_column`. Set by `from_dict` (build configs with it; `dataclasses.replace` resets it to empty).
+    db_if_string: dict[str, DbColumn] = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def db_column(self, c: DbColumn, bronze_is_string: bool) -> DbColumn:
         """A db column as read: an untyped or `string` one takes `string_cleaning` only when its bronze type is
         string, which only the reader sees."""
-        return self._if_string.get(c.name, c) if bronze_is_string else c
+        return self.db_if_string.get(c.name, c) if bronze_is_string else c
 
     @property
     def silver_table(self) -> str:
@@ -180,14 +177,14 @@ class SilverConfig:
         glue = data.get("glue", {})
         string_cleaning = _string_cleaning(data.get("string_cleaning", {}))
         # table-level keys fill the keys a string column does not set; an untyped db column waits for the reader
-        raw = columns if all(isinstance(c, dict) for c in columns) else []
+        column_dicts = columns if all(isinstance(c, dict) for c in columns) else []
         if kind == "api":
-            columns = [_with_table_cleaning(c, string_cleaning) for c in raw] or columns
-        string_typed = {
-            c["name"]: _build(column_cls, {**string_cleaning, **c}, f"columns[{i}]")
-            for i, c in enumerate(raw)
+            columns = [_with_table_cleaning(c, string_cleaning) for c in column_dicts] or columns
+        db_if_string = {
+            c["name"]: _build(column_cls, {**_keys(string_cleaning), **c}, f"columns[{i}]")
+            for i, c in enumerate(column_dicts)
             if kind == "db"
-            and string_cleaning
+            and string_cleaning != StringCleaning()
             and _is_string_type(c.get("type")) is not False
             and isinstance(c.get("name"), str)
         }
@@ -203,9 +200,9 @@ class SilverConfig:
             partition_by=_names(data.get("partition_by", []), "partition_by"),
             string_cleaning=string_cleaning,
         )
-        object.__setattr__(cfg, "_if_string", string_typed)
+        object.__setattr__(cfg, "db_if_string", db_if_string)  # frozen: the declared field, set once here
         cfg._validate()
-        for c in string_typed.values():
+        for c in db_if_string.values():
             _cleaning(c, f"columns[{c.name}]")
         return cfg
 
@@ -277,23 +274,22 @@ class SilverConfig:
             raise ConfigError(f"quarantine_retention_days must be an integer >= 1, got {days!r}")
 
 
-STRING_CLEANING_KEYS = ("trim", "case", "null_if", "map")
-
-
-def _string_cleaning(value: Any) -> dict[str, Any]:
+def _string_cleaning(value: Any) -> StringCleaning:
     if not isinstance(value, dict):
         raise ConfigError(f"string_cleaning: expected an object, got {value!r}")
-    unknown = sorted(set(value) - set(STRING_CLEANING_KEYS))
-    if unknown:
-        raise ConfigError(f"string_cleaning: unknown keys {unknown}; allowed {sorted(STRING_CLEANING_KEYS)}")
-    _cleaning(_build(DbColumn, {"name": "x", "source": "x", **value}, "string_cleaning"), "string_cleaning")
-    return dict(value)
+    cleaning = _build(StringCleaning, value, "string_cleaning")
+    _string_keys(cleaning, "string_cleaning")
+    return cleaning
 
 
-def _with_table_cleaning(column: dict, string_cleaning: dict[str, Any]) -> dict:
+def _keys(cleaning: StringCleaning) -> dict[str, Any]:
+    return {k: getattr(cleaning, k) for k in STRING_CLEANING_KEYS}
+
+
+def _with_table_cleaning(column: dict, string_cleaning: StringCleaning) -> dict:
     """`column` with the table's `string_cleaning` for the keys it does not set, if its type is string.
     A db column is left alone here (see `SilverConfig.db_column`)."""
-    return {**string_cleaning, **column} if _is_string_type(column.get("type")) else column
+    return {**_keys(string_cleaning), **column} if _is_string_type(column.get("type")) else column
 
 
 def _is_string_type(type_: Any) -> bool | None:
@@ -303,7 +299,7 @@ def _is_string_type(type_: Any) -> bool | None:
     return isinstance(type_, str) and type_.strip().lower() == "string"
 
 
-def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:
+def _string_keys(c: StringCleaning, where: str) -> None:
     if not isinstance(c.trim, bool):
         raise ConfigError(f"{where}.trim must be true or false, got {c.trim!r}")
     if c.case is not None and c.case not in CASES:
@@ -314,6 +310,10 @@ def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:
         raise ConfigError(f"{where}.null_if has duplicate entries: {c.null_if!r}")
     if not isinstance(c.map, dict) or not all(isinstance(v, str) for v in c.map.values()):
         raise ConfigError(f"{where}.map must be an object with string values, got {c.map!r}")
+
+
+def _cleaning(c: ApiColumn | DbColumn, where: str) -> None:
+    _string_keys(c, where)
     if c.expr is not None:
         _text(c.expr, f"{where}.expr")
     if c.format is not None:
