@@ -12,6 +12,7 @@ from datetime import date
 from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 
+from .clean import clean
 from .config import ApiColumn, DbColumn, SilverConfig
 
 LOAD_ID_FROM_FILE = r"/([0-9]+\.[0-9]+)\.[^/]+\.parquet$"  # {load_id}.{file_id}.parquet
@@ -30,7 +31,7 @@ class Batch:
 
 @dataclass(frozen=True)
 class ColumnRead:
-    """One configured column as a reader extracts it: the step cleaning will sit inside (S12).
+    """One configured column as a reader extracts it: the step that holds cleaning (S12).
 
     `raw` is the source value, `typed` the silver value (aliased to the column name), and `rescued` the
     column's `_rescued_data` entry (`struct<k, v>`), null when there is none; None when the column can
@@ -148,10 +149,19 @@ def read_api(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: str
 
 
 def _read_api_column(c: ApiColumn) -> ColumnRead:
-    """An api column from the parsed payload `_v`: rescued when present, not JSON null, and failing its cast."""
+    """An api column from the parsed payload `_v`: rescued when present, not JSON null, and failing its cast.
+
+    Without cleaning, the value is extracted directly as `type`. With cleaning, it is extracted as text, cleaned
+    and then cast, and rescued when the cleaned text is not null and the cast fails (S12).
+    """
     raw = F.variant_get("_v", c.path, "variant")
-    typed = F.try_variant_get("_v", c.path, c.type)
-    failed = raw.isNotNull() & ~F.is_variant_null(raw) & typed.isNull()
+    if c.cleans:
+        cleaned = clean(c, F.try_variant_get("_v", c.path, "string"))
+        typed = cleaned.try_cast(c.type)
+        failed = cleaned.isNotNull() & typed.isNull()
+    else:
+        typed = F.try_variant_get("_v", c.path, c.type)
+        failed = raw.isNotNull() & ~F.is_variant_null(raw) & typed.isNull()
     return ColumnRead(raw, typed.alias(c.name), F.when(failed, _rescue_entry(c.name, F.to_json(raw))))
 
 

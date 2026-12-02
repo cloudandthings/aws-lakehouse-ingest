@@ -39,3 +39,28 @@ def test_bronze_partition_is_the_folder_bronze_writes_for_the_run():
         cfg.bronze_partition("s3://lake/bronze/", "full", date(2026, 1, 5))
         == "s3://lake/bronze/vendor/orders/year=2026/month=01/day=05/mode=full"
     )
+
+
+def _api_column(**cleaning) -> dict:
+    return BASE | {"columns": [{"name": "id", "path": "$.id", "type": "string", **cleaning}, BASE["columns"][1]]}
+
+
+def test_api_column_cleaning_keys_are_read():
+    cfg = SilverConfig.from_dict(_api_column(trim=True, case="upper"))
+    assert (cfg.columns[0].trim, cfg.columns[0].case) == (True, "upper")
+    assert (cfg.columns[1].trim, cfg.columns[1].case) == (False, None)  # no cleaning by default
+
+
+@pytest.mark.parametrize(
+    ("cleaning", "message"),
+    [
+        ({"trim": "yes"}, "trim"),
+        ({"trim": 1}, "trim"),
+        ({"case": "title"}, "case"),
+        ({"case": "LOWER"}, "case"),
+        ({"case": ""}, "case"),
+    ],
+)
+def test_bad_cleaning_keys_are_rejected(cleaning, message):
+    with pytest.raises(ConfigError, match=message):
+        SilverConfig.from_dict(_api_column(**cleaning))
