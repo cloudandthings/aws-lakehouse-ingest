@@ -25,7 +25,9 @@ locals {
     function_name   = local.p.function_arn
     payload         = local.pipeline_event
     botocore_config = local.lambda_botocore
-    dependencies    = ["ingest_needed"]
+    # The data source's budget (O16): every ingestion against it takes a slot.
+    pool         = local.p.pool
+    dependencies = ["ingest_needed"]
   })
 
   pipeline_silver = try(local.p.silver, null) == null ? null : merge(local.aws_conn, {
@@ -52,6 +54,35 @@ locals {
     dependencies = ["ingest"]
   })
 
+  # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.
+  pipeline_params = local.p == null ? null : {
+    run_date = local.run_date_param
+    mode = {
+      __type__    = "airflow.sdk.Param"
+      default     = try(local.p.schedule.mode, local.p.default_mode)
+      enum        = local.p.modes
+      description = "Bronze mode to ingest, and the bronze mode folder silver reads. mode=backfill needs window_start and window_end."
+    }
+    window_start = {
+      __type__    = "airflow.sdk.Param"
+      default     = null
+      type        = ["null", "string", "integer"]
+      description = "mode=backfill: window start (inclusive), ISO-8601 or an integer cursor."
+    }
+    window_end = {
+      __type__    = "airflow.sdk.Param"
+      default     = null
+      type        = ["null", "string", "integer"]
+      description = "mode=backfill: window end (exclusive)."
+    }
+    force_ingest = {
+      __type__    = "airflow.sdk.Param"
+      default     = false
+      type        = "boolean"
+      description = "Ingest even though run_date is not today (re-landing a past date's full snapshot)."
+    }
+  }
+
   pipeline_dags = local.p == null ? {} : {
     "${var.source_id}__${local.p.name}" = {
       start_date      = var.airflow.start_date
@@ -59,6 +90,12 @@ locals {
       max_active_runs = 1
       schedule        = try(local.p.schedule.cron, null)
       timezone        = try(local.p.schedule.timezone, "UTC")
+      description     = "${var.source_id}.${local.p.name}: ${try("${local.p.schedule.mode} on ${local.p.schedule.cron}", "manual runs only")}; manual runs (backfill, ad hoc full reload, silver for a past run_date) through the params."
+      tags = distinct(concat(
+        ["source:${var.source_id}", "source_system:${local.p.source_system_name}", "kind:${var.kind}", "bronze:${local.p.bronze}"],
+        var.airflow.tags,
+      ))
+      params = local.pipeline_params
       tasks = concat(
         [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, force_ingest = "{{ params.force_ingest }}" } })],
         [local.pipeline_ingest],

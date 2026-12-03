@@ -551,3 +551,97 @@ run "main_dag" {
     error_message = "The event carries the pipeline's bronze config inline, the mode and window params, and the run date."
   }
 }
+
+run "main_dag_schedule_params_and_pool" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "0 2 * * *", timezone = "Europe/London", mode = "full" }
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.schedule == "0 2 * * *"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.timezone == "Europe/London"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.max_active_runs == 1
+      && yamldecode(output.dag_yaml).vendor__orders_raw.catchup == false
+    )
+    error_message = "Scheduled by schedule.cron in its timezone; max_active_runs = 1 guards the pipeline's state."
+  }
+
+  assert {
+    condition     = sort(keys(yamldecode(output.dag_yaml).vendor__orders_raw.params)) == tolist(["force_ingest", "mode", "run_date", "window_end", "window_start"])
+    error_message = "Manual runs fold into the main DAG: params run_date, mode, window_start, window_end, force_ingest."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.params.mode.default == "full"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.mode.enum == ["incremental", "full", "backfill"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.force_ingest.default == false
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.window_start.default == null
+    )
+    error_message = "mode defaults to the schedule's; an incremental resource may also run incremental and backfill."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[0].op_kwargs.force_ingest == "{{ params.force_ingest }}"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].script_args["--mode"] == "{{ params.mode }}"
+    )
+    error_message = "ingest_needed honours force_ingest; silver reads the run's mode folder."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].pool == "ingest__vendor"
+    error_message = "The ingest task runs in the data source's pool ingest__<source_id>."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tags == ["source:vendor", "source_system:vendor", "kind:api", "bronze:standard"]
+    error_message = "Tagged with the source, source system, kind and bronze ingestion."
+  }
+}
+
+run "manual_only_dag" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.schedule == null
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.mode.default == "incremental"
+    )
+    error_message = "schedule = null: no schedule; a manual run of an incremental resource defaults to incremental."
+  }
+}
+
+run "snapshot_resource_runs_full_only" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "countries_raw"
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver = null
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__countries_raw.params.mode.enum == ["full"]
+      && yamldecode(output.dag_yaml).vendor__countries_raw.params.mode.default == "full"
+    )
+    error_message = "A snapshot resource runs mode = full only."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__countries_raw.tasks : t.task_id] == ["ingest_needed", "ingest"]
+    error_message = "silver = null: no silver task."
+  }
+}
