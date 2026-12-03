@@ -47,3 +47,13 @@ locals {
   )
   tags = merge(var.data_source.tags, var.tags)
 }
+
+locals {
+  schedule = var.schedule == null ? null : {
+    cron      = tostring(var.schedule.cron)
+    timezone  = try(coalesce(var.schedule.timezone, "UTC"), "UTC")
+    mode      = tostring(var.schedule.mode)
+    loop      = try(coalesce(tobool(var.schedule.loop), false), false)
+    page_size = try(tonumber(var.schedule.page_size), null)
+  }
+}

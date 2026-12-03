@@ -8,6 +8,11 @@ output "silver_config" {
   value       = local.silver_config == null ? null : jsonencode(local.silver_config)
 }
 
+output "schedule" {
+  description = "The main DAG's schedule, defaults filled in (null: manual runs only)."
+  value       = local.schedule
+}
+
 output "dag_bucket" {
   description = "Bucket of the pipeline's DAG file (null: output only), the data source's unless overridden."
   value       = local.dag_bucket

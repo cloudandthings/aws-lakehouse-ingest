@@ -131,6 +131,33 @@ run "no_silver" {
   }
 }
 
+run "schedule_defaults" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = output.schedule == { cron = "*/15 * * * *", timezone = "UTC", mode = "incremental", loop = true, page_size = null }
+    error_message = "A schedule with timezone UTC and no page_size by default."
+  }
+}
+
+run "manual_only" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition     = output.schedule == null
+    error_message = "schedule = null (the default): a manual-only pipeline."
+  }
+}
+
 # --- Delivery and Airflow defaults: the data source's, overridden per pipeline -----------------
 
 run "data_source_with_defaults" {
@@ -389,4 +416,91 @@ run "silver_config_needs_the_shared_job" {
   }
 
   expect_failures = [var.silver]
+}
+
+run "schedule_rejects_unknown_keys" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { schedule = "@daily", mode = "full" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "schedule_needs_a_cron" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { mode = "full" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "schedule_mode_is_incremental_or_full" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "backfill" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "only_incremental_schedules_loop" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "full", loop = true }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "incremental_schedule_needs_an_incremental_resource" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver   = null
+    schedule = { cron = "@daily", mode = "incremental" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "loop_needs_a_sorted_resource" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      standard = merge(
+        { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[0] : k => v if k != "name" },
+        { incremental = merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[0].incremental, { sorted_ascending = false }) },
+      )
+    }
+    schedule = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "page_size_is_db_only" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@weekly", mode = "full", page_size = 100000 }
+  }
+
+  expect_failures = [var.schedule]
 }

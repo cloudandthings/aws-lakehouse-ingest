@@ -100,6 +100,52 @@ variable "silver" {
   }
 }
 
+variable "schedule" {
+  description = "When the main DAG runs, or null (manual runs only): { cron (Airflow cron or preset), timezone (default UTC), mode (incremental | full; backfills are manual runs), loop (incremental only: ingest through the shared drain loop; api needs incremental.sorted_ascending), page_size (kind db only: a paged snapshot) }. Typed any so an unknown attribute fails rather than being dropped."
+  type        = any
+  default     = null
+
+  validation {
+    condition     = var.schedule == null || try(length(setsubtract(keys(var.schedule), ["cron", "timezone", "mode", "loop", "page_size"])) == 0, false)
+    error_message = "schedule's attributes are cron, timezone, mode, loop and page_size."
+  }
+
+  validation {
+    condition     = var.schedule == null || try(tostring(var.schedule.cron) != "", false)
+    error_message = "schedule needs a cron (Airflow cron or preset); null schedule for a manual-only pipeline."
+  }
+
+  validation {
+    condition     = var.schedule == null || contains(["incremental", "full"], try(tostring(var.schedule.mode), "-"))
+    error_message = "schedule.mode must be incremental or full (a backfill is a manual run of the main DAG)."
+  }
+
+  validation {
+    condition     = var.schedule == null || !try(tobool(var.schedule.loop), false) || try(var.schedule.mode, null) == "incremental"
+    error_message = "Only an incremental schedule may loop."
+  }
+
+  # api: a resource with `incremental`; db: a table with a `cursor`. Everything else is a snapshot.
+  validation {
+    condition = var.schedule == null || try(var.schedule.mode, null) != "incremental" || try(var.bronze.standard, null) == null || (
+      try(var.bronze.standard[var.data_source.kind == "db" ? "cursor" : "incremental"], null) != null
+    )
+    error_message = "An incremental schedule needs an incremental entry in bronze.standard (api: incremental; db: cursor): a snapshot runs mode = full only."
+  }
+
+  validation {
+    condition = var.schedule == null || !try(tobool(var.schedule.loop), false) || var.data_source.kind != "api" || try(var.bronze.standard, null) == null || (
+      try(tobool(var.bronze.standard.incremental.sorted_ascending), false)
+    )
+    error_message = "loop = true needs bronze.standard.incremental.sorted_ascending = true: split loading is off otherwise, and one run must finish inside the timeout."
+  }
+
+  validation {
+    condition     = var.schedule == null || try(var.schedule.page_size, null) == null || var.data_source.kind == "db"
+    error_message = "schedule.page_size (a paged snapshot) is for kind = \"db\" only."
+  }
+}
+
 # --- Overrides of the data source's delivery and Airflow defaults ------------------------
 
 variable "dag_bucket" {
