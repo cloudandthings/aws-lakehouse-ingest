@@ -286,3 +286,142 @@ run "airflow_policy_starts_every_state_machine" {
     error_message = "The Airflow role may invoke the shared function and start and watch the drain loop, snapshot and backfill state machines; not invoke the parallel function (only its state machines do)."
   }
 }
+
+run "no_connection_builds_nothing" {
+  command = plan
+
+  variables {
+    connection                = null
+    db                        = null
+    function                  = null
+    create_function_role      = false
+    create_state_machine_role = false
+  }
+
+  assert {
+    condition = (
+      length(module.bronze_db) == 0
+      && output.function == null && output.drain_loop == null && output.parallel_function == null
+      && output.snapshot_state_machine == null && output.backfill_state_machine == null
+      && output.grants == null && length(output.security_group_ids) == 0
+    )
+    error_message = "Without a connection there is no function, drain loop, parallel function or state machine: custom-ingestion pipelines only."
+  }
+
+  assert {
+    condition     = output.airflow_policy_json == null && output.pool.name == "ingest__core_banking" && output.kind == "db" && output.connection == null
+    error_message = "Nothing to call, but the data source still identifies itself and owns the ingest pool."
+  }
+}
+
+# --- Validation failures: each fails on the variable it is about ------------------------------
+
+run "connection_needs_a_function" {
+  command = plan
+
+  variables {
+    function = null
+  }
+
+  expect_failures = [var.function]
+}
+
+run "connection_needs_db_networking" {
+  command = plan
+
+  variables {
+    db = null
+  }
+
+  expect_failures = [var.db]
+}
+
+run "db_networking_needs_a_connection" {
+  command = plan
+
+  variables {
+    connection                = null
+    function                  = null
+    create_function_role      = false
+    create_state_machine_role = false
+  }
+
+  expect_failures = [var.db]
+}
+
+run "db_needs_a_route_to_the_database" {
+  command = plan
+
+  variables {
+    db = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"] }
+  }
+
+  expect_failures = [var.db]
+}
+
+run "db_needs_a_port" {
+  command = plan
+
+  variables {
+    connection = { dialect = "postgres", host = "db.example", port = { env = "DB_PORT" }, database = "app" }
+  }
+
+  expect_failures = [var.db]
+}
+
+run "connection_needs_a_dialect" {
+  command = plan
+
+  variables {
+    connection = { host = "db.example", port = 5432, database = "app" }
+  }
+
+  expect_failures = [var.connection]
+}
+
+run "connection_rejects_unknown_keys" {
+  command = plan
+
+  variables {
+    connection = { dialect = "postgres", host = "db.example", port = 5432, database = "app", pasword = "x" }
+  }
+
+  expect_failures = [var.connection]
+}
+
+run "db_function_is_x86_64" {
+  command = plan
+
+  variables {
+    function = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1", architecture = "arm64" }
+  }
+
+  expect_failures = [var.function]
+}
+
+run "state_machines_need_a_connection" {
+  command = plan
+
+  variables {
+    connection                = null
+    db                        = null
+    function                  = null
+    create_function_role      = false
+    create_state_machine_role = false
+    snapshot_state_machine    = {}
+    backfill_state_machine    = {}
+  }
+
+  expect_failures = [var.snapshot_state_machine, var.backfill_state_machine]
+}
+
+run "state_machine_max_concurrency_is_a_whole_number" {
+  command = plan
+
+  variables {
+    snapshot_state_machine = { max_concurrency = 0 }
+    backfill_state_machine = { max_concurrency = 1.5 }
+  }
+
+  expect_failures = [var.snapshot_state_machine, var.backfill_state_machine]
+}
