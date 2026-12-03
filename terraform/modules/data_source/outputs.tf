@@ -38,3 +38,21 @@ output "function" {
     reserved_concurrency = local.bronze.reserved_concurrency
   }
 }
+
+output "drain_loop" {
+  description = "The shared drain-loop state machine (split loading; a pipeline with loop = true starts it with its event): arn, role_arn. Null without a connection."
+  value = local.bronze == null ? null : {
+    arn      = local.bronze.loop_state_machine_arn
+    role_arn = local.bronze.state_machine_role_arn
+  }
+}
+
+output "state_machine_role_arn" {
+  description = "Role of the data source's state machines, created or brought in (null without a connection)."
+  value       = try(local.bronze.state_machine_role_arn, null)
+}
+
+output "grants" {
+  description = "What the shared function's role was granted, from the data source: S3 prefixes (<bronze_root>/<source_id> and the quarantine folders of its pipelines, <bronze_root>/_quarantine/<source_id>__*) and secret ids. Null without a connection."
+  value       = try(local.bronze.grants, null)
+}
