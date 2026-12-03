@@ -54,4 +54,44 @@ variable "silver" {
   description = "The table's silver, or null (bronze only): exactly one of config (the silver config document, docs/silver/configuration.md; runs on the lake's shared silver job; source_id, table and kind are filled in, and if given must match) or custom (not built yet). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
   default     = null
+
+  validation {
+    condition     = var.silver == null || (can(keys(var.silver)) && length(setsubtract(try(keys(var.silver), []), ["config", "custom"])) == 0)
+    error_message = "silver's keys are config and custom."
+  }
+
+  validation {
+    condition     = var.silver == null || try(length([for k, v in var.silver : k if v != null]) == 1, false)
+    error_message = "silver must set exactly one of config or custom (or be null: no silver)."
+  }
+
+  validation {
+    condition     = try(var.silver.custom, null) == null
+    error_message = "silver.custom (a custom silver Glue job) is not built yet: use silver.config."
+  }
+
+  validation {
+    condition     = try(var.silver.config, null) == null || can(var.silver.config.columns)
+    error_message = "silver.config is a silver config document: columns, key, ... (docs/silver/configuration.md)."
+  }
+
+  validation {
+    condition = try(var.silver.config, null) == null || (
+      try(var.silver.config.source_id, var.data_source.source_id) == var.data_source.source_id
+      && try(var.silver.config.table, var.name) == var.name
+      && try(var.silver.config.kind, var.data_source.kind) == var.data_source.kind
+    )
+    error_message = "silver.config's source_id, table and kind (if given) must be the data source's source_id, the pipeline's name and the data source's kind."
+  }
+
+  # Glue arguments are limited to 260 KB in total (docs/silver/design.md S9); keep the config well under.
+  validation {
+    condition     = try(var.silver.config, null) == null || length(base64encode(jsonencode(var.silver.config))) <= 100000
+    error_message = "silver.config rendered exceeds 100000 bytes of base64 (the Glue arguments limit is 260 KB): shorten it."
+  }
+
+  validation {
+    condition     = try(var.silver.config, null) == null || try(var.data_source.lake.silver_job_name, null) != null
+    error_message = "silver.config runs on the lake's shared silver job: it needs lake.silver_job_name (lake_platform create_silver_job = true)."
+  }
 }

@@ -237,3 +237,82 @@ run "name_has_no_double_underscore" {
 
   expect_failures = [var.name]
 }
+
+run "silver_is_not_both" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = {
+      config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json"))
+      custom = { script = "glue/orders.py" }
+    }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_is_not_neither" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = {}
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "custom_silver_is_not_built_yet" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "glue/orders.py" } }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_config_needs_columns" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { config = { key = ["order_id"] } }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_config_is_about_this_table" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")), { table = "countries_raw" }) }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_config_reads_the_data_sources_kind" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")), { kind = "db" }) }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_config_needs_the_shared_job" {
+  command = plan
+
+  variables {
+    data_source = merge(run.data_source, { lake = merge(run.data_source.lake, { silver_job_name = null }) })
+  }
+
+  expect_failures = [var.silver]
+}
