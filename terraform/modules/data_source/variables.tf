@@ -90,29 +90,6 @@ variable "connection" {
   }
 }
 
-variable "db" {
-  description = "kind db only: networking of the shared function (vpc_id, subnet_ids, port, cidr_blocks or security_group_id, https_egress_cidr_blocks, extra_security_group_ids) and the paged-snapshot / windowed-backfill state machines with their max concurrencies."
-  type = object({
-    vpc_id                   = string
-    subnet_ids               = list(string)
-    port                     = optional(number)
-    cidr_blocks              = optional(list(string), [])
-    security_group_id        = optional(string)
-    https_egress_cidr_blocks = optional(list(string), ["0.0.0.0/0"])
-    extra_security_group_ids = optional(list(string), [])
-    snapshot_state_machine   = optional(bool, false)
-    snapshot_max_concurrency = optional(number, 4)
-    backfill_state_machine   = optional(bool, false)
-    backfill_max_concurrency = optional(number, 4)
-  })
-  default = null
-
-  validation {
-    condition     = var.db == null || var.kind == "db"
-    error_message = "db (vpc_id, subnet_ids, ...) is for kind = \"db\" only: leave it out for kind = \"api\"."
-  }
-}
-
 # --- The shared function -----------------------------------------------------------------
 
 variable "function" {

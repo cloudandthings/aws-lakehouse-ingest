@@ -268,16 +268,6 @@ run "connection_is_db_only" {
   expect_failures = [var.connection]
 }
 
-run "db_networking_is_db_only" {
-  command = plan
-
-  variables {
-    db = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"] }
-  }
-
-  expect_failures = [var.db]
-}
-
 run "client_is_api_only" {
   command = plan
 

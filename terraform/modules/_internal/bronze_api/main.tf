@@ -8,10 +8,10 @@ locals {
 
   shared = var.config == null
 
-  bucket_url     = trimsuffix(local.shared ? var.data_source.bronze_root : var.config.bucket_url, "/")
+  bucket_url     = trimsuffix(local.shared ? try(var.data_source.bronze_root, "") : var.config.bucket_url, "/")
   quarantine_url = local.shared ? local.bucket_url : trimsuffix(coalesce(try(var.config.quarantine_url, null), var.config.bucket_url), "/")
   dataset_name   = local.shared ? var.source_id : var.config.dataset_name
-  client         = local.shared ? var.data_source.client : try(var.config.client, null)
+  client         = local.shared ? try(var.data_source.client, null) : try(var.config.client, null)
 
   # The quarantine folder is the pipeline_name; a data source's pipelines are all named
   # <source_id>__<name> (source ids have no '__', so the prefix is this data source's alone).
