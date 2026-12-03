@@ -56,6 +56,16 @@ locals {
     loop      = try(coalesce(tobool(var.schedule.loop), false), false)
     page_size = try(tonumber(var.schedule.page_size), null)
   }
+
+  extra_schedules = {
+    for k, v in var.extra_schedules : k => {
+      cron      = tostring(v.cron)
+      timezone  = try(coalesce(v.timezone, "UTC"), "UTC")
+      mode      = tostring(v.mode)
+      loop      = try(coalesce(tobool(v.loop), false), false)
+      page_size = try(tonumber(v.page_size), null)
+    }
+  }
 }
 
 locals {
@@ -78,12 +88,13 @@ module "dags" {
     bronze             = "standard"
     config             = jsonencode(local.bronze_config)
     # Without a function, bronze.standard's validation fails the plan: these are never used null.
-    function_arn   = try(var.data_source.function.arn, null)
-    drain_loop_arn = try(var.data_source.drain_loop.arn, null)
-    pool           = var.data_source.pool.name
-    modes          = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
-    default_mode   = local.incremental ? "incremental" : "full"
-    schedule       = local.schedule == null ? null : { for k, v in local.schedule : k => v if k != "page_size" }
+    function_arn    = try(var.data_source.function.arn, null)
+    drain_loop_arn  = try(var.data_source.drain_loop.arn, null)
+    pool            = var.data_source.pool.name
+    modes           = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
+    default_mode    = local.incremental ? "incremental" : "full"
+    schedule        = local.schedule == null ? null : { for k, v in local.schedule : k => v if k != "page_size" }
+    extra_schedules = local.extra_schedules
     silver = local.silver_config != null ? {
       config   = jsonencode(local.silver_config)
       job_name = var.data_source.lake.silver_job_name

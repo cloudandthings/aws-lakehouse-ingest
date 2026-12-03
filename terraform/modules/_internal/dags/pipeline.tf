@@ -19,16 +19,17 @@ locals {
     "}",
   ])
 
-  # A looping schedule drains incremental runs through the data source's drain loop (O6); any
-  # other mode, which a manual run may pick, invokes the function once (ingest_route decides).
-  pipeline_loop  = try(local.p.schedule.loop, false)
+  # A looping schedule, the main one or an extra one, drains incremental runs through the data
+  # source's drain loop (O6); any other mode, which a manual run may pick, invokes the function once
+  # (ingest_route decides, from the run's mode and loop params).
+  pipeline_loop  = try(local.p.schedule.loop, false) || anytrue([for k, e in try(local.p.extra_schedules, {}) : e.loop])
   pipeline_after = local.pipeline_loop ? "ingest_route" : "ingest_needed"
 
   pipeline_route = {
     task_id         = "ingest_route"
     operator        = "airflow.providers.standard.operators.python.BranchPythonOperator"
     python_callable = var.airflow.ingest_route_callable
-    op_kwargs       = { mode = "{{ params.mode }}", loop = true }
+    op_kwargs       = { mode = "{{ params.mode }}", loop = "{{ params.loop }}" }
     dependencies    = ["ingest_needed"]
   }
 
@@ -100,7 +101,7 @@ locals {
   })
 
   # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.
-  pipeline_params = local.p == null ? null : {
+  pipeline_params = local.p == null ? null : merge({
     run_date = local.run_date_param
     mode = {
       __type__    = "airflow.sdk.Param"
@@ -126,9 +127,50 @@ locals {
       type        = "boolean"
       description = "Ingest even though run_date is not today (re-landing a past date's full snapshot)."
     }
+    },
+    # Only a pipeline with a drain loop to choose: an extra schedule's conf sets it per run.
+    local.pipeline_loop ? {
+      loop = {
+        __type__    = "airflow.sdk.Param"
+        default     = try(local.p.schedule.loop, false)
+        type        = "boolean"
+        description = "Drain an incremental run through the drain loop (ignored for any other mode)."
+      }
+    } : {},
+  )
+
+  # One trigger DAG per extra schedule (spec 6.4): it only starts the main DAG with the entry's mode
+  # as conf. max_active_runs = 1 on the main DAG queues the triggered run behind an active one.
+  pipeline_extra_dags = local.p == null ? {} : {
+    for k, e in try(local.p.extra_schedules, {}) : "${var.source_id}__${local.p.name}__${k}" => {
+      start_date      = var.airflow.start_date
+      catchup         = false
+      max_active_runs = 1
+      schedule        = e.cron
+      timezone        = e.timezone
+      description     = "${var.source_id}.${local.p.name}: starts ${var.source_id}__${local.p.name} (${e.mode}) on ${e.cron}; the main DAG queues it behind an active run."
+      tags            = local.pipeline_tags
+      tasks = [merge(local.pipeline_trigger_base, {
+        task_id        = "trigger"
+        trigger_dag_id = "${var.source_id}__${local.p.name}"
+        conf = merge(
+          { mode = e.mode, loop = e.loop },
+          e.page_size == null ? {} : { page_size = e.page_size },
+        )
+      })]
+    }
   }
 
-  pipeline_dags = local.p == null ? {} : {
+  pipeline_trigger_base = {
+    operator = "airflow.providers.standard.operators.trigger_dagrun.TriggerDagRunOperator"
+  }
+
+  pipeline_tags = local.p == null ? [] : distinct(concat(
+    ["source:${var.source_id}", "source_system:${local.p.source_system_name}", "kind:${var.kind}", "bronze:${local.p.bronze}"],
+    var.airflow.tags,
+  ))
+
+  pipeline_dags = merge(local.pipeline_extra_dags, local.p == null ? {} : {
     "${var.source_id}__${local.p.name}" = {
       start_date      = var.airflow.start_date
       catchup         = false
@@ -136,11 +178,8 @@ locals {
       schedule        = try(local.p.schedule.cron, null)
       timezone        = try(local.p.schedule.timezone, "UTC")
       description     = "${var.source_id}.${local.p.name}: ${try("${local.p.schedule.mode} on ${local.p.schedule.cron}", "manual runs only")}; manual runs (backfill, ad hoc full reload, silver for a past run_date) through the params."
-      tags = distinct(concat(
-        ["source:${var.source_id}", "source_system:${local.p.source_system_name}", "kind:${var.kind}", "bronze:${local.p.bronze}"],
-        var.airflow.tags,
-      ))
-      params = local.pipeline_params
+      tags            = local.pipeline_tags
+      params          = local.pipeline_params
       tasks = concat(
         [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, force_ingest = "{{ params.force_ingest }}" } })],
         local.pipeline_loop ? [local.pipeline_route] : [],
@@ -149,7 +188,7 @@ locals {
         local.pipeline_silver == null ? [] : [local.pipeline_silver],
       )
     }
-  }
+  })
 
   pipeline_dag_key = local.p == null ? null : "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}__${local.p.name}.yaml"
 }
