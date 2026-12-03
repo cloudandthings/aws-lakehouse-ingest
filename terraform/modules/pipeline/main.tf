@@ -25,6 +25,11 @@ locals {
     (local.kind.connection_key) = var.data_source[local.kind.connection_key]
     (local.kind.tables_key)     = [merge(var.bronze.standard, { name = var.name })]
   }
+
+  # db: the same config under <source_id>__<name>_parallel, for the data source's paged-snapshot
+  # and windowed-backfill state machines (their executions run many invocations at once and write
+  # dlt state rows: never under the incremental's name). Its DAG sends it in the execution input.
+  parallel_bronze_config = var.data_source.kind == "db" ? merge(local.bronze_config, { pipeline_name = "${local.dlt_pipeline_name}_parallel" }) : null
 }
 
 locals {

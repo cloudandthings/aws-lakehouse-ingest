@@ -3,6 +3,11 @@ output "bronze_config" {
   value       = jsonencode(local.bronze_config)
 }
 
+output "parallel_bronze_config" {
+  description = "kind db: the bronze config (JSON) under the dlt pipeline name <source_id>__<name>_parallel, as the DAG sends it to the paged-snapshot and windowed-backfill state machines (null for api). Validate before apply."
+  value       = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
+}
+
 output "silver_config" {
   description = "The rendered silver config (JSON), as the Glue job gets it base64 in --pipeline_config (null without silver). Validate before apply."
   value       = local.silver_config == null ? null : jsonencode(local.silver_config)
