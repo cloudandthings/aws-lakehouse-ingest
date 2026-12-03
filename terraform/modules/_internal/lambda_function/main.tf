@@ -9,10 +9,10 @@ locals {
 
   # The handler reads CONFIG_JSON before the event's config and CONFIG_URI (docs/deployment.md
   # "Environment"), so a config change is a function update and applies from the next run.
-  config_json = jsonencode(var.config)
+  # Without a config (a data source's shared function) the event carries it.
+  config_json = var.config == null ? null : jsonencode(var.config)
 
-  environment = merge(var.extra_environment, {
-    CONFIG_JSON     = local.config_json
+  environment = merge(var.extra_environment, var.config == null ? {} : { CONFIG_JSON = local.config_json }, {
     SAFETY_MARGIN_S = tostring(var.safety_margin_s)
     LOG_LEVEL       = var.log_level
   })

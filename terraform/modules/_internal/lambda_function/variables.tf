@@ -8,8 +8,9 @@ variable "function_name" {
 }
 
 variable "config" {
-  description = "The source config document (decoded JSON). Passed as-is in CONFIG_JSON; the handler validates it. With the other variables it must fit Lambda's 4 KB environment."
+  description = "The source config document (decoded JSON). Passed as-is in CONFIG_JSON; the handler validates it. With the other variables it must fit Lambda's 4 KB environment. Null: no CONFIG_JSON (a data source's shared function, whose config travels in each event)."
   type        = any
+  default     = null
 }
 
 variable "image_uri" {
