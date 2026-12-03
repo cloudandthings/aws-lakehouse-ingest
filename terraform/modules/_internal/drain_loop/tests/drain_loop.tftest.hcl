@@ -35,8 +35,29 @@ run "loop" {
   }
 
   assert {
-    condition     = jsondecode(aws_sfn_state_machine.this.definition).States.Run.Parameters.FunctionName == var.function_arn
-    error_message = "The loop invokes the function passed in."
+    condition = (
+      jsondecode(aws_sfn_state_machine.this.definition).States.Run.Parameters["FunctionName.$"] == "$.function"
+      && jsondecode(aws_sfn_state_machine.this.definition).States.Target == {
+        Type    = "Choice"
+        Choices = [{ Variable = "$.function", IsPresent = true, Next = "Init" }]
+        Default = "SharedFunction"
+      }
+      && jsondecode(aws_sfn_state_machine.this.definition).States.SharedFunction == {
+        Type       = "Pass"
+        Result     = var.function_arn
+        ResultPath = "$.function"
+        Next       = "Init"
+      }
+    )
+    error_message = "The loop invokes the function passed in, unless the input names another (custom ingestion: {\"function\": <arn>, \"event\": ...})."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_sfn_state_machine.this.definition).States.Init.Parameters["function.$"] == "$.function"
+      && jsondecode(aws_sfn_state_machine.this.definition).States.Again.Parameters["function.$"] == "$.function"
+    )
+    error_message = "Every iteration invokes the same function."
   }
 
   assert {
@@ -69,7 +90,7 @@ run "loop" {
       Type       = "Pass"
       Parameters = { "partition_date.$" = "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)" }
       ResultPath = "$.default"
-      Next       = "Init"
+      Next       = "Target"
     }
     error_message = "The loop's run date defaults to the UTC date the execution started."
   }
