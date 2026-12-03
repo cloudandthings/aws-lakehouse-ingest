@@ -33,7 +33,8 @@ def render(template: str, forward_config: bool = False) -> str:
 
     `forward_config` is the module's switch: the `%{ if forward_config }...%{ endif }` blocks stay or go."""
     text = (TEMPLATES / template).read_text()
-    text = re.sub(r"%\{ if forward_config \}(.*?)%\{ endif \}", (lambda m: m[1]) if forward_config else "", text, flags=re.S)
+    keep = (lambda m: m[1]) if forward_config else ""
+    text = re.sub(r"%\{ if forward_config \}(.*?)%\{ endif \}", keep, text, flags=re.S)
     assert "%{" not in text
     return text.replace("${function_arn}", FUNCTION_ARN).replace("${max_concurrency}", "4")
 
