@@ -1,0 +1,28 @@
+# One pipeline (docs/orchestration/design.md O16): one table of a data source, its bronze
+# ingestion and its optional silver. Every rule on the inputs is a variable validation
+# (variables.tf), so a wrong input fails there alone: nothing that reads it is evaluated.
+
+locals {
+  source_id = var.data_source.source_id
+
+  # The dlt pipeline name: always derived, never configurable (an override would let two
+  # pipelines share state by mistake). Part of the state identity, with dataset_name and bucket_url.
+  dlt_pipeline_name = "${local.source_id}__${var.name}"
+
+  # The bronze config differs by kind in its connection key and its table list; ask the entry.
+  kinds = {
+    api = { connection_key = "client", tables_key = "resources" }
+    db  = { connection_key = "connection", tables_key = "tables" }
+  }
+  kind = local.kinds[var.data_source.kind]
+
+  # The full bronze config of a standard pipeline: the data source's connection (secret
+  # references unresolved) and the pipeline's one table. Its DAG sends it inline in the event.
+  bronze_config = {
+    pipeline_name               = local.dlt_pipeline_name
+    dataset_name                = local.source_id
+    bucket_url                  = var.data_source.lake.bronze_root
+    (local.kind.connection_key) = var.data_source[local.kind.connection_key]
+    (local.kind.tables_key)     = [merge(var.bronze.standard, { name = var.name })]
+  }
+}
