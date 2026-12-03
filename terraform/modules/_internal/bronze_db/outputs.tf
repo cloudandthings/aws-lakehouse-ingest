@@ -54,8 +54,13 @@ output "architecture" {
 }
 
 output "reserved_concurrency" {
-  description = "The main function's reserved concurrency (null: unreserved). The parallel function is always unreserved."
-  value       = var.reserved_concurrency
+  description = "The main function's reserved concurrency (null: unreserved)."
+  value       = module.function.reserved_concurrency
+}
+
+output "parallel_reserved_concurrency" {
+  description = "The parallel function's reserved concurrency: always null (unreserved), as is a function without one."
+  value       = one(module.parallel[*].reserved_concurrency)
 }
 
 output "parallel_function_name" {
@@ -99,6 +104,16 @@ output "grants" {
 output "config_json" {
   description = "The main function's rendered config, as it receives it in CONFIG_JSON (null with data_source: no CONFIG_JSON). Validate before apply."
   value       = module.function.config_json
+}
+
+output "snapshot_definition" {
+  description = "The paged-snapshot state machine's definition (ASL JSON; null unless snapshot_state_machine)."
+  value       = try(aws_sfn_state_machine.snapshot[0].definition, null)
+}
+
+output "backfill_definition" {
+  description = "The windowed-backfill state machine's definition (ASL JSON; null unless backfill_state_machine)."
+  value       = try(aws_sfn_state_machine.backfill[0].definition, null)
 }
 
 output "backfill_state_machine_arn" {

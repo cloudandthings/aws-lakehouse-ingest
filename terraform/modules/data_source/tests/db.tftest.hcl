@@ -114,3 +114,113 @@ run "connection_builds_the_shared_function_in_the_vpc" {
     error_message = "The connection passes through to the pipelines, secret references unresolved."
   }
 }
+
+run "grants_come_from_the_data_source" {
+  command = plan
+
+  assert {
+    condition = jsonencode(output.grants) == jsonencode({
+      s3_data_urls = ["s3://lake/bronze/core_banking"]
+      secret_ids   = ["ingest/core_banking"]
+    })
+    error_message = "S3 on the dataset prefix only (bronze_db has no quarantine); the connection's secret references."
+  }
+
+  assert {
+    condition     = module.bronze_db[0].security_group_id == "sg-0123456789abcdef0" && output.security_group_ids == tolist(["sg-0123456789abcdef0"])
+    error_message = "The shared function's security group is output, to allow in the database's ingress."
+  }
+}
+
+run "connection_builds_the_shared_drain_loop_and_nothing_parallel" {
+  command = plan
+
+  assert {
+    condition     = output.drain_loop.arn == "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-loop" && output.drain_loop.role_arn == "arn:aws:iam::123456789012:role/created"
+    error_message = "A connection builds the shared drain loop, under the data source's states role."
+  }
+
+  assert {
+    condition     = output.parallel_function == null && output.snapshot_state_machine == null && output.backfill_state_machine == null
+    error_message = "No parallel function and no snapshot or backfill state machine unless asked."
+  }
+}
+
+run "state_machines_on_the_parallel_function" {
+  command = plan
+
+  variables {
+    snapshot_state_machine = {}
+    backfill_state_machine = { max_concurrency = 8 }
+  }
+
+  override_resource {
+    target          = module.bronze_db[0].module.parallel[0].aws_lambda_function.this
+    override_during = plan
+    values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel" }
+  }
+
+  override_resource {
+    target          = module.bronze_db[0].aws_sfn_state_machine.snapshot[0]
+    override_during = plan
+    values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot" }
+  }
+
+  override_resource {
+    target          = module.bronze_db[0].aws_sfn_state_machine.backfill[0]
+    override_during = plan
+    values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill" }
+  }
+
+  assert {
+    condition = output.parallel_function == {
+      name = "bronze-db-core-banking-parallel"
+      arn  = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel"
+      vpc_config = {
+        subnet_ids         = tolist(["subnet-1", "subnet-2"])
+        security_group_ids = tolist(["sg-0123456789abcdef0"])
+      }
+    }
+    error_message = "A snapshot or backfill state machine builds the parallel function bronze-db-<source_id>-parallel, in the data source's VPC."
+  }
+
+  assert {
+    condition     = module.bronze_db[0].parallel_config_json == null && module.bronze_db[0].config_json == null
+    error_message = "Neither function has CONFIG_JSON: the pipelines send their _parallel config in the execution input."
+  }
+
+  assert {
+    condition = (
+      output.snapshot_state_machine == { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot", max_concurrency = 4 }
+      && output.backfill_state_machine == { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill", max_concurrency = 8 }
+    )
+    error_message = "The snapshot and backfill state machines, MaxConcurrency 4 by default."
+  }
+
+  assert {
+    condition = (
+      jsondecode(module.bronze_db[0].snapshot_definition).States.Pages.MaxConcurrency == 4
+      && jsondecode(module.bronze_db[0].backfill_definition).States.Windows.MaxConcurrency == 8
+    )
+    error_message = "Each state machine's Map runs at its max_concurrency."
+  }
+
+  assert {
+    condition = (
+      jsondecode(module.bronze_db[0].snapshot_definition).States.Plan.Parameters.Payload["config.$"] == "$.config"
+      && jsondecode(module.bronze_db[0].snapshot_definition).States.Finalize.Parameters.Payload["config.$"] == "$.config"
+      && jsondecode(module.bronze_db[0].backfill_definition).States.Plan.Parameters.Payload["config.$"] == "$.config"
+    )
+    error_message = "Config forwarding is on: every payload the state machines build carries the execution input's config."
+  }
+
+  assert {
+    condition     = output.function.reserved_concurrency == 2 && module.bronze_db[0].parallel_reserved_concurrency == null
+    error_message = "Reserved concurrency only on the shared function: the parallel function is unreserved."
+  }
+
+  assert {
+    condition     = length(output.security_group_ids) == 2
+    error_message = "The shared and the parallel function's security groups, both to allow in the database's ingress."
+  }
+}
