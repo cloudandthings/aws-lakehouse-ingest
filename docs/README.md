@@ -66,7 +66,7 @@ docs/
 | Document | Contents |
 |---|---|
 | [data-engineering-concepts.md](data-engineering-concepts.md) | The data engineering patterns this repo implements (medallion layers, ELT, raw fidelity, cursors, load modes, at-least-once, completeness markers, SCD2, deletes, idempotency, Iceberg maintenance, run dates, re-runs), the choice made for each, and the patterns deliberately not used. A map into the other docs |
-| [glossary.md](glossary.md) | The project's terms (cleaning, sentinel, rescued data, conforming...) and the synonyms to avoid |
+| [glossary.md](glossary.md) | The project's terms (data source, pipeline, cleaning, sentinel, rescued data, conforming...) and the synonyms to avoid |
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
 | [terraform.md](terraform.md) | Orientation to `terraform/`: the module layers, what one source becomes, rendered documents, names, environments, deploying, day-to-day changes. Worked examples: `terraform/examples/api/`, `terraform/examples/db/` |
 | [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lake platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |

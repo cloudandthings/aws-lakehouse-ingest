@@ -3,6 +3,38 @@
 The words this project uses for its data concepts, with the one term to use for each.
 Operator and design docs explain behaviour; this file only fixes the language.
 
+## Sources and pipelines
+
+**Source system**:
+The vendor product or business system the data belongs to (ServiceNow, a core banking
+platform). A label for grouping only: one source system may be reached through several
+data sources.
+_Avoid_: system, source name, vendor
+
+**Data source**:
+One access path to a source system: exactly one kind, one connection, one shared
+ingestion function and one concurrency budget. Identified by its source id.
+_Avoid_: source (alone), connection, connector, source system
+
+**Kind**:
+How a data source is reached: `api` (REST) or `db` (relational database).
+
+**Pipeline**:
+One table's path from one data source through bronze to at most one silver table, on one
+schedule. Identified by its data source's source id and its table name.
+_Avoid_: job, flow, schedule group
+
+**Custom ingestion**:
+A pipeline's bronze landed by a function its operator supplies instead of the standard
+one for its kind. It lands exactly what the standard function would, so silver cannot
+tell them apart.
+_Avoid_: custom bronze, custom job, plugin
+
+**dlt pipeline name**:
+The state identity of an ingestion, together with the dataset name and bucket. Always
+written in full, never shortened to "pipeline".
+_Avoid_: pipeline (in this sense)
+
 ## Silver
 
 **Cleaning**:
