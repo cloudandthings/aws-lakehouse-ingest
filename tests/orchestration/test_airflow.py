@@ -155,6 +155,90 @@ def test_a_dag_dag_factory_cannot_build_is_an_error(with_airflow, tmp_path):
     assert len(errors) == 1 and "demo__incremental" in errors[0]
 
 
+# --- A pipeline's DAG file (docs/orchestration/design.md O16) ---------------------------------
+# tests/fixtures/dags/ holds what terraform/modules/pipeline renders (its tests/api.tftest.hcl
+# asserts it): orders_raw scheduled with loop = true, countries_raw manual-only.
+
+
+def pipeline_dag_file(dag_id: str) -> str:
+    return (ROOT / "tests" / "fixtures" / "dags" / f"{dag_id}.yaml").read_text()
+
+
+def render(dag, template: str, **params) -> str:
+    """A templated field as Airflow renders it for a run with these params (the rest at their defaults)."""
+    run = type("DagRun", (), {"run_after": datetime(2026, 11, 30, 23, 15, tzinfo=UTC)})()
+    values = {name: param.value for name, param in dag.params.items()} | params
+    return dag.get_template_env().from_string(template).render(params=values, dag_run=run)
+
+
+@pytest.mark.airflow
+def test_a_scheduled_pipeline_dag_loads(with_airflow, tmp_path):
+    dags, errors = with_airflow.load_dags({"vendor__orders_raw": pipeline_dag_file("vendor__orders_raw")}, tmp_path / "dags")
+
+    assert errors == []
+    dag = dags["vendor__orders_raw"]
+    assert dag.max_active_runs == 1
+    assert dag.schedule == "*/15 * * * *"
+    assert set(dag.tags) - {"dagfactory"} == {"source:vendor", "source_system:vendor", "kind:api", "bronze:standard"}
+    assert dag.params["mode"] == "incremental"
+    assert dag.get_task("ingest_route").python_callable is ingest_route
+    assert {dag.get_task(t).pool for t in ("ingest", "ingest_loop")} == {"ingest__vendor"}
+    silver = dag.get_task("silver__orders_raw")
+    assert silver.trigger_rule == "none_failed"
+    assert silver.upstream_task_ids == {"ingest", "ingest_loop"}
+    assert silver.pool == "default_pool"
+    assert [a.name for a in silver.outlets] == ["silver.vendor__orders_raw"]
+
+
+@pytest.mark.airflow
+def test_a_manual_only_pipeline_dag_loads(with_airflow, tmp_path):
+    dags, errors = with_airflow.load_dags({"vendor__countries_raw": pipeline_dag_file("vendor__countries_raw")}, tmp_path / "dags")
+
+    assert errors == []
+    dag = dags["vendor__countries_raw"]
+    assert dag.schedule is None
+    assert dag.params["mode"] == "full"
+    assert [t.task_id for t in dag.topological_sort()] == ["ingest_needed", "ingest", "silver__countries_raw"]
+
+
+@pytest.mark.airflow
+@pytest.mark.parametrize("task_id", ["ingest", "ingest_loop"])
+def test_the_ingest_event_carries_the_config_inline(with_airflow, tmp_path, task_id):
+    """The rendered payload is the event the shared function gets: a backfill run's params, the run
+    date, and a config bronze_api accepts (no CONFIG_JSON on the function)."""
+    from bronze.api.config import RunRequest, SourceConfig
+
+    dags, _ = with_airflow.load_dags({"vendor__orders_raw": pipeline_dag_file("vendor__orders_raw")}, tmp_path / "dags")
+    dag = dags["vendor__orders_raw"]
+    task = dag.get_task(task_id)
+    template = task.payload if task_id == "ingest" else task.state_machine_input
+
+    rendered = json.loads(render(dag, template, mode="backfill", window_start="2026-01-01T00:00:00Z", window_end="2026-02-01"))
+    event = rendered if task_id == "ingest" else rendered["event"]
+
+    assert {k: v for k, v in event.items() if k != "config"} == {
+        "source_id": "vendor",
+        "mode": "backfill",
+        "window_start": "2026-01-01T00:00:00Z",
+        "window_end": "2026-02-01",
+        "partition_date": "2026-11-30",
+    }
+    assert event["config"] == json.loads(example("vendor__orders_raw.json"))
+    assert SourceConfig.from_dict(event["config"]).pipeline_name == "vendor__orders_raw"
+    request = RunRequest.from_event(event)
+    assert (request.mode, request.partition_date) == ("backfill", date(2026, 11, 30))
+
+
+@pytest.mark.airflow
+def test_a_scheduled_run_sends_null_windows(with_airflow, tmp_path):
+    dags, _ = with_airflow.load_dags({"vendor__orders_raw": pipeline_dag_file("vendor__orders_raw")}, tmp_path / "dags")
+    dag = dags["vendor__orders_raw"]
+
+    event = json.loads(render(dag, dag.get_task("ingest").payload))
+
+    assert (event["mode"], event["window_start"], event["window_end"]) == ("incremental", None, None)
+
+
 # --- The examples' rendered configs ----------------------------------------------------------
 
 
