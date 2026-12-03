@@ -143,3 +143,86 @@ run "renders_the_parallel_bronze_config" {
     error_message = "Otherwise the _parallel config is the pipeline's bronze config."
   }
 }
+
+# --- page_size: a paged snapshot on the data source's snapshot state machine ---------------------
+
+run "page_size_needs_the_snapshot_state_machine" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_without_state_machines
+    schedule    = { cron = "@weekly", mode = "full", page_size = 500000 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "extra_page_size_needs_the_snapshot_state_machine" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source_without_state_machines
+    extra_schedules = { weekly_full = { cron = "@weekly", mode = "full", page_size = 500000 } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "page_size_is_a_full_snapshot" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@hourly", mode = "incremental", page_size = 500000 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "extra_page_size_is_a_full_snapshot" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { hourly = { cron = "@hourly", mode = "incremental", page_size = 500000 } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "page_size_is_a_positive_whole_number" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@weekly", mode = "full", page_size = 0 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "extra_page_size_is_a_positive_whole_number" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly_full = { cron = "@weekly", mode = "full", page_size = 2.5 } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "page_size_on_a_data_source_with_the_snapshot_state_machine" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    schedule        = { cron = "@weekly", mode = "full", page_size = 500000 }
+    extra_schedules = { monthly = { cron = "@monthly", mode = "full", page_size = 100000 } }
+  }
+
+  assert {
+    condition     = output.schedule.page_size == 500000 && output.extra_schedules.monthly.page_size == 100000
+    error_message = "page_size is accepted on a full schedule of a data source with the snapshot state machine."
+  }
+}
