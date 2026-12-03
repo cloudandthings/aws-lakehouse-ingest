@@ -13,7 +13,8 @@
     "Today": {
       "Type": "Pass",
       "Parameters": {
-        "source_id.$": "$.source_id",
+        "source_id.$": "$.source_id",%{ if forward_config }
+        "config.$": "$.config",%{ endif }
         "table.$": "$.table",
         "page_size.$": "$.page_size",
         "partition_date.$": "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)"
@@ -27,7 +28,8 @@
       "Parameters": {
         "FunctionName": "${function_arn}",
         "Payload": {
-          "source_id.$": "$.source_id",
+          "source_id.$": "$.source_id",%{ if forward_config }
+          "config.$": "$.config",%{ endif }
           "mode": "plan",
           "plan": "snapshot",
           "tables.$": "States.Array($.table)",
@@ -57,7 +59,8 @@
       "ItemsPath": "$.plan.pages",
       "MaxConcurrency": ${max_concurrency},
       "ItemSelector": {
-        "source_id.$": "$.source_id",
+        "source_id.$": "$.source_id",%{ if forward_config }
+        "config.$": "$.config",%{ endif }
         "snapshot_id.$": "$.plan.snapshot_id",
         "partition_date.$": "$.plan.partition_date",
         "page.$": "$$.Map.Item.Value"
@@ -73,7 +76,8 @@
             "Parameters": {
               "FunctionName": "${function_arn}",
               "Payload": {
-                "source_id.$": "$.source_id",
+                "source_id.$": "$.source_id",%{ if forward_config }
+                "config.$": "$.config",%{ endif }
                 "mode": "full",
                 "tables.$": "States.Array($.page.table)",
                 "page": {
@@ -109,7 +113,8 @@
       "Parameters": {
         "FunctionName": "${function_arn}",
         "Payload": {
-          "source_id.$": "$.source_id",
+          "source_id.$": "$.source_id",%{ if forward_config }
+          "config.$": "$.config",%{ endif }
           "mode": "finalize",
           "table.$": "$.table",
           "snapshot_id.$": "$.plan.snapshot_id",
