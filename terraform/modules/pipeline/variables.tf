@@ -1,0 +1,182 @@
+variable "data_source" {
+  description = "The data_source module this pipeline belongs to (pass the module: data_source = module.<source_id>): its source_id, kind, lake, connection, shared function and the defaults of its pipelines."
+  type = object({
+    source_id          = string
+    kind               = string
+    source_system_name = string
+    lake               = any
+    client             = optional(any)
+    connection         = optional(any)
+    dag_bucket         = optional(string)
+    dag_prefix         = optional(string, "dags")
+    airflow            = optional(any, {})
+    tags               = optional(map(string), {})
+  })
+}
+
+variable "name" {
+  description = "The table: the bronze folder <source_id>/<name>/, the dlt pipeline name <source_id>__<name>, the silver table silver.<source_id>__<name>. ^[a-z][a-z0-9_]*$ with no '__'."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[a-z][a-z0-9_]*$", var.name)) && !strcontains(var.name, "__")
+    error_message = "name must match ^[a-z][a-z0-9_]*$ with no '__': <source_id>__<name> must split unambiguously."
+  }
+}
+
+variable "bronze" {
+  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom (not built yet). Typed any so an unknown attribute fails rather than being dropped."
+  type        = any
+
+  validation {
+    condition     = can(keys(var.bronze)) && length(setsubtract(try(keys(var.bronze), []), ["standard", "custom"])) == 0
+    error_message = "bronze's keys are standard and custom."
+  }
+
+  validation {
+    condition     = try(length([for k, v in var.bronze : k if v != null]) == 1, false)
+    error_message = "bronze must set exactly one of standard or custom."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom, null) == null
+    error_message = "bronze.custom (custom ingestion) is not built yet: use bronze.standard."
+  }
+
+  validation {
+    condition     = try(var.bronze.standard, null) == null || var.data_source.client != null || var.data_source.connection != null
+    error_message = "bronze.standard runs on the data source's shared function: the data source needs a connection (client for api, connection for db). Without one, only custom ingestion may use it."
+  }
+
+  validation {
+    condition     = try(var.bronze.standard, null) == null || try(length(setintersection(keys(var.bronze.standard), ["name", "pipeline_name"])) == 0, false)
+    error_message = "bronze.standard is one resource/table entry without name (the pipeline's name is the table) or pipeline_name (always <source_id>__<name>, never configurable: an override would let two pipelines share dlt state)."
+  }
+}
+
+variable "silver" {
+  description = "The table's silver, or null (bronze only): exactly one of config (the silver config document, docs/silver/configuration.md; runs on the lake's shared silver job; source_id, table and kind are filled in, and if given must match) or custom (not built yet). Typed any so an unknown attribute fails rather than being dropped."
+  type        = any
+  default     = null
+
+  validation {
+    condition     = var.silver == null || (can(keys(var.silver)) && length(setsubtract(try(keys(var.silver), []), ["config", "custom"])) == 0)
+    error_message = "silver's keys are config and custom."
+  }
+
+  validation {
+    condition     = var.silver == null || try(length([for k, v in var.silver : k if v != null]) == 1, false)
+    error_message = "silver must set exactly one of config or custom (or be null: no silver)."
+  }
+
+  validation {
+    condition     = try(var.silver.custom, null) == null
+    error_message = "silver.custom (a custom silver Glue job) is not built yet: use silver.config."
+  }
+
+  validation {
+    condition     = try(var.silver.config, null) == null || can(var.silver.config.columns)
+    error_message = "silver.config is a silver config document: columns, key, ... (docs/silver/configuration.md)."
+  }
+
+  validation {
+    condition = try(var.silver.config, null) == null || (
+      try(var.silver.config.source_id, var.data_source.source_id) == var.data_source.source_id
+      && try(var.silver.config.table, var.name) == var.name
+      && try(var.silver.config.kind, var.data_source.kind) == var.data_source.kind
+    )
+    error_message = "silver.config's source_id, table and kind (if given) must be the data source's source_id, the pipeline's name and the data source's kind."
+  }
+
+  # Glue arguments are limited to 260 KB in total (docs/silver/design.md S9); keep the config well under.
+  validation {
+    condition     = try(var.silver.config, null) == null || length(base64encode(jsonencode(var.silver.config))) <= 100000
+    error_message = "silver.config rendered exceeds 100000 bytes of base64 (the Glue arguments limit is 260 KB): shorten it."
+  }
+
+  validation {
+    condition     = try(var.silver.config, null) == null || try(var.data_source.lake.silver_job_name, null) != null
+    error_message = "silver.config runs on the lake's shared silver job: it needs lake.silver_job_name (lake_platform create_silver_job = true)."
+  }
+}
+
+variable "schedule" {
+  description = "When the main DAG runs, or null (manual runs only): { cron (Airflow cron or preset), timezone (default UTC), mode (incremental | full; backfills are manual runs), loop (incremental only: ingest through the shared drain loop; api needs incremental.sorted_ascending), page_size (kind db only: a paged snapshot) }. Typed any so an unknown attribute fails rather than being dropped."
+  type        = any
+  default     = null
+
+  validation {
+    condition     = var.schedule == null || try(length(setsubtract(keys(var.schedule), ["cron", "timezone", "mode", "loop", "page_size"])) == 0, false)
+    error_message = "schedule's attributes are cron, timezone, mode, loop and page_size."
+  }
+
+  validation {
+    condition     = var.schedule == null || try(tostring(var.schedule.cron) != "", false)
+    error_message = "schedule needs a cron (Airflow cron or preset); null schedule for a manual-only pipeline."
+  }
+
+  validation {
+    condition     = var.schedule == null || contains(["incremental", "full"], try(tostring(var.schedule.mode), "-"))
+    error_message = "schedule.mode must be incremental or full (a backfill is a manual run of the main DAG)."
+  }
+
+  validation {
+    condition     = var.schedule == null || !try(tobool(var.schedule.loop), false) || try(var.schedule.mode, null) == "incremental"
+    error_message = "Only an incremental schedule may loop."
+  }
+
+  # api: a resource with `incremental`; db: a table with a `cursor`. Everything else is a snapshot.
+  validation {
+    condition = var.schedule == null || try(var.schedule.mode, null) != "incremental" || try(var.bronze.standard, null) == null || (
+      try(var.bronze.standard[var.data_source.kind == "db" ? "cursor" : "incremental"], null) != null
+    )
+    error_message = "An incremental schedule needs an incremental entry in bronze.standard (api: incremental; db: cursor): a snapshot runs mode = full only."
+  }
+
+  validation {
+    condition = var.schedule == null || !try(tobool(var.schedule.loop), false) || var.data_source.kind != "api" || try(var.bronze.standard, null) == null || (
+      try(tobool(var.bronze.standard.incremental.sorted_ascending), false)
+    )
+    error_message = "loop = true needs bronze.standard.incremental.sorted_ascending = true: split loading is off otherwise, and one run must finish inside the timeout."
+  }
+
+  validation {
+    condition     = var.schedule == null || try(var.schedule.page_size, null) == null || var.data_source.kind == "db"
+    error_message = "schedule.page_size (a paged snapshot) is for kind = \"db\" only."
+  }
+}
+
+# --- Overrides of the data source's delivery and Airflow defaults ------------------------
+
+variable "dag_bucket" {
+  description = "Bucket your Airflow DAG sync reads. Default (null): the data source's."
+  type        = string
+  default     = null
+}
+
+variable "dag_prefix" {
+  description = "Key prefix of the pipeline's DAG file in dag_bucket. Default (null): the data source's."
+  type        = string
+  default     = null
+}
+
+variable "airflow" {
+  description = "Overrides of the data source's DAG settings (see its airflow variable): each attribute given replaces the data source's; tags merge (the data source's, then these)."
+  type = object({
+    start_date             = optional(string)
+    tags                   = optional(list(string), [])
+    ingest_needed_callable = optional(string)
+    ingest_route_callable  = optional(string)
+    ingest_timeout_min     = optional(number)
+    aws_conn_id            = optional(string)
+    silver_pool            = optional(string)
+  })
+  default  = {}
+  nullable = false
+}
+
+variable "tags" {
+  description = "Tags for the pipeline's resources, merged over the data source's."
+  type        = map(string)
+  default     = {}
+}
