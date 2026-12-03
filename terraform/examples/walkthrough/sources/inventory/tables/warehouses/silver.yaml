@@ -1,6 +1,0 @@
-columns:
-  - {name: warehouse_id, source: warehouse_id}
-  - {name: name,         source: name}
-  - {name: region,       source: region}
-key: [warehouse_id]
-# write_mode left out: scd2 (the default), so a renamed warehouse keeps its old name in history.

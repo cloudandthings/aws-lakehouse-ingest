@@ -18,14 +18,8 @@ variable "kind" {
   }
 }
 
-variable "config_dir" {
-  description = "A folder holding the pipeline's documents, one folder per table: bronze.yaml (the bronze config without its resources / tables), schedules.yaml (optional, as `schedules`), tables/<name>/bronze.yaml (one resource or table entry; name = folder) and tables/<name>/silver.yaml (optional, its silver config). config, silver and schedules are merged over it by key. Relative paths resolve against the directory Terraform runs in."
-  type        = string
-  default     = null
-}
-
 variable "config" {
-  description = "The bronze config document (decoded JSON): bronze_api's (docs/api/configuration.md) for kind api, bronze_db's (docs/db/configuration.md) for db; with config_dir, top-level keys that replace bronze.yaml's (no resources / tables). bucket_url is always lake.bronze_root (a value in the document is replaced); dataset_name is the source_id (may be left out). Silver reads <bronze_root>/<source_id>/<table>. Validated in inputs.tf."
+  description = "The bronze config document (decoded JSON): bronze_api's (docs/api/configuration.md) for kind api, bronze_db's (docs/db/configuration.md) for db. bucket_url is always lake.bronze_root (a value in the document is replaced); dataset_name is the source_id (may be left out). Silver reads <bronze_root>/<source_id>/<table>. Validated in inputs.tf."
   type        = any
   default     = null
 }
@@ -53,7 +47,7 @@ variable "lake" {
 }
 
 variable "silver" {
-  description = "Silver per bronze table: { <name> = { config = <silver config, decoded JSON>, custom = <bool> } }; with config_dir, merged over the table's silver.yaml (e.g. { orders_raw = { custom = true } }). source_id, table and kind are filled in (if given they must match). custom = true runs the table through custom_job. A table without an entry has no silver. Validated in inputs.tf."
+  description = "Silver per bronze table: { <name> = { config = <silver config, decoded JSON>, custom = <bool> } }. source_id, table and kind are filled in (if given they must match). custom = true runs the table through custom_job. A table without an entry has no silver. Validated in inputs.tf."
   type        = any
   default     = {}
 }
@@ -76,7 +70,7 @@ variable "custom_job" {
 }
 
 variable "schedules" {
-  description = "One scheduled DAG <source_id>__<name> per group: { <name> = { mode (incremental | full), tables, schedule (Airflow cron or preset), timezone (default UTC), loop (default false), page_size (kind db only) } }; with config_dir, each group's attributes are merged over schedules.yaml's. loop = true ingests through the drain-loop state machine, page_size through the paged-snapshot state machine, else one Lambda invocation. Typed any so an unknown attribute fails rather than being dropped; validated in inputs.tf."
+  description = "One scheduled DAG <source_id>__<name> per group: { <name> = { mode (incremental | full), tables, schedule (Airflow cron or preset), timezone (default UTC), loop (default false), page_size (kind db only) } }. loop = true ingests through the drain-loop state machine, page_size through the paged-snapshot state machine, else one Lambda invocation. Typed any so an unknown attribute fails rather than being dropped; validated in inputs.tf."
   type        = any
   default     = {}
 }

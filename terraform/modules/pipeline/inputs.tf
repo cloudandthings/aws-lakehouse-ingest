@@ -1,7 +1,5 @@
-# The pipeline's documents: config_dir's, with the config, silver and schedules variables merged
-# over them by key. Variable validations cannot see the merged values (a validation that reads a
-# local derived from its own variable is a cycle), so every rule on them is a precondition on
-# terraform_data.inputs, which tests name in expect_failures.
+# The pipeline's documents: the config, silver and schedules variables. Every rule on them is a
+# precondition on terraform_data.inputs, which tests name in expect_failures.
 #
 # The two kinds differ in the config's table list (api: `resources`, an incremental resource has
 # `incremental`; db: `tables`, an incremental table has a `cursor`), in what a loop needs (api:
@@ -44,40 +42,21 @@ locals {
   kind = local.kinds[var.kind]
 }
 
-module "config_dir" {
-  source = "../_internal/config_dir"
-
-  dir        = var.config_dir
-  tables_key = local.tables_key
-  # page_size is read for either kind; terraform_data.inputs rejects it for api with its reason.
-  schedule_keys = concat(local.schedule_keys, ["page_size"])
-}
-
 locals {
   tables_key = local.kind.tables_key
   noun       = local.kind.noun
 
   schedule_keys = concat(["mode", "tables", "schedule", "timezone", "loop"], local.kind.paged_snapshot ? ["page_size"] : [])
 
-  config_in   = merge(module.config_dir.config, var.config)
+  config_in   = merge([for c in [var.config] : c if c != null]...)
   tables      = try(local.config_in[local.tables_key], [])
   table_names = [for t in local.tables : try(t.name, "")]
 
   # api: a resource with `incremental`; db: a table with a `cursor`. Everything else is a snapshot.
   incremental_tables = [for t in local.tables : try(t.name, "") if try(t[local.kind.incremental_key], null) != null]
 
-  silver = {
-    for t in distinct(concat(keys(module.config_dir.silver), keys(var.silver))) : t => merge(
-      [for m in [module.config_dir.silver, var.silver] : m[t] if contains(keys(m), t)]...
-    )
-  }
-
-  schedule_overrides = { for g, s in var.schedules : g => { for k, v in s : k => v if v != null } }
-  schedules_in = {
-    for g in distinct(concat(keys(module.config_dir.schedules), keys(var.schedules))) : g => merge(
-      [for m in [module.config_dir.schedules, local.schedule_overrides] : m[g] if contains(keys(m), g)]...
-    )
-  }
+  silver       = var.silver
+  schedules_in = var.schedules
   schedules = {
     for g, s in local.schedules_in : g => {
       mode      = try(tostring(s.mode), null)
@@ -89,15 +68,14 @@ locals {
     }
   }
 
-  # Every rule on the merged inputs. Each is a precondition below; until all hold, silver and
+  # Every rule on the inputs. Each is a precondition below; until all hold, silver and
   # schedules reach the inner modules empty, so a broken input fails here and nowhere else.
   checks = {
-    config_set         = var.config != null || var.config_dir != null
-    no_tables_with_dir = var.config_dir == null || !can(var.config[local.tables_key])
-    required_keys      = alltrue([for k in local.kind.required_keys : can(local.config_in[k])]) && length(local.tables) > 0
-    dataset_name       = try(local.config_in.dataset_name, var.source_id) == var.source_id
-    table_names        = alltrue([for n in local.table_names : can(regex("^[a-z][a-z0-9_]*$", n)) && !strcontains(n, "__")])
-    silver_tables      = alltrue([for t, s in local.silver : contains(local.table_names, t) && can(s.config.columns)])
+    config_set    = var.config != null
+    required_keys = alltrue([for k in local.kind.required_keys : can(local.config_in[k])]) && length(local.tables) > 0
+    dataset_name  = try(local.config_in.dataset_name, var.source_id) == var.source_id
+    table_names   = alltrue([for n in local.table_names : can(regex("^[a-z][a-z0-9_]*$", n)) && !strcontains(n, "__")])
+    silver_tables = alltrue([for t, s in local.silver : contains(local.table_names, t) && can(s.config.columns)])
     silver_names = alltrue([
       for t, s in local.silver : try(s.config.source_id, var.source_id) == var.source_id && try(s.config.table, t) == t && try(s.config.kind, var.kind) == var.kind
     ])
@@ -135,12 +113,7 @@ resource "terraform_data" "inputs" {
   lifecycle {
     precondition {
       condition     = local.checks.config_set
-      error_message = "Set config or config_dir."
-    }
-
-    precondition {
-      condition     = local.checks.no_tables_with_dir
-      error_message = "With config_dir the ${local.tables_key} are tables/<name>/bronze.yaml: leave ${local.tables_key} out of config."
+      error_message = "config is required: the bronze config document."
     }
 
     precondition {

@@ -2,7 +2,7 @@
 # table's silver config and its Airflow DAGs, from one module block. kind picks the bronze
 # component: _internal/bronze_api (a REST API) or _internal/bronze_db (a database: the main
 # function, and a parallel one for paged snapshots and windowed backfills when needed). The
-# inputs (config_dir and the variables merged over it) are assembled and validated in inputs.tf.
+# inputs are validated in inputs.tf.
 # This module is wiring only: what it builds lives in the _internal/ components.
 
 locals {

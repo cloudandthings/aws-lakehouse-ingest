@@ -1,7 +1,0 @@
-columns:
-  - {name: sku,        path: $.sku,         type: string}
-  - {name: title,      path: $.title,       type: string}
-  - {name: list_price, path: $.price.list,  type: "decimal(18,2)"}
-  - {name: active,     path: $.active,      type: boolean}
-key: [sku]
-write_mode: scd1     # reference data: keep only the latest version of each product

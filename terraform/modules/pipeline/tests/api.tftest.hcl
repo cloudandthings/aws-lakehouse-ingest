@@ -549,87 +549,10 @@ run "expression_is_rejected" {
   expect_failures = [terraform_data.inputs]
 }
 
-# --- config_dir: the same pipeline from one folder per table ------------------------------
-# tests/fixtures/vendor is tests/fixtures/configs/api/vendor.json, the two silver configs and the
-# schedules above, split by table. It must render what the variables render.
-
-run "config_dir" {
-  command = plan
-
-  variables {
-    config     = null
-    silver     = {}
-    schedules  = {}
-    config_dir = "tests/fixtures/vendor"
-  }
-
-  assert {
-    condition = (
-      { for r in jsondecode(output.config_json).resources : r.name => r } == { for r in jsondecode(run.scheduled_dags.config_json).resources : r.name => r }
-      && { for k, v in jsondecode(output.config_json) : k => v if k != "resources" } == { for k, v in jsondecode(run.scheduled_dags.config_json) : k => v if k != "resources" }
-    )
-    error_message = "bronze.yaml plus tables/<name>/bronze.yaml render the same bronze config (resources sorted by name)."
-  }
-
-  assert {
-    condition     = [for r in jsondecode(output.config_json).resources : r.name] == ["countries_raw", "orders_raw"]
-    error_message = "Each table folder is one resource, named after the folder."
-  }
-
-  assert {
-    condition     = output.silver_configs == run.scheduled_dags.silver_configs
-    error_message = "tables/<name>/silver.yaml is the table's silver config."
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml) == yamldecode(run.scheduled_dags.dag_yaml)
-    error_message = "schedules.yaml renders the same DAGs as the schedules variable."
-  }
-}
-
-run "config_dir_with_overrides" {
-  command = plan
-
-  variables {
-    config_dir = "tests/fixtures/vendor"
-    config     = { client = { base_url = "https://dev.vendor.example/v2/" } }
-    silver     = { countries_raw = { custom = true } }
-    schedules  = { incremental = { schedule = "@hourly" } }
-    custom_job = { script = "tests/fixtures/custom_silver.py" }
-  }
-
-  assert {
-    condition     = jsondecode(output.config_json).client == { base_url = "https://dev.vendor.example/v2/" }
-    error_message = "A top-level key of config replaces bronze.yaml's whole (a shallow merge)."
-  }
-
-  assert {
-    condition     = output.silver_jobs == { orders_raw = "acme-silver", countries_raw = "silver-vendor" }
-    error_message = "A silver entry merges over silver.yaml by attribute: custom without repeating config."
-  }
-
-  assert {
-    condition = (
-      yamldecode(output.dag_yaml).vendor__incremental.schedule == "@hourly"
-      && yamldecode(output.dag_yaml).vendor__incremental.tasks[1].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
-      && yamldecode(output.dag_yaml).vendor__snapshot.schedule == "0 2 * * *"
-    )
-    error_message = "A schedules entry merges over schedules.yaml's group by attribute (loop stays true)."
-  }
-}
-
-run "config_or_config_dir" {
+run "config_required" {
   command = plan
   variables {
     config = null
-  }
-  expect_failures = [terraform_data.inputs]
-}
-
-run "config_dir_with_resources_in_config" {
-  command = plan
-  variables {
-    config_dir = "tests/fixtures/vendor"
   }
   expect_failures = [terraform_data.inputs]
 }
