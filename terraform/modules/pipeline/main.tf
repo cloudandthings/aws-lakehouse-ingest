@@ -29,7 +29,7 @@ locals {
 
 locals {
   # Silver reads <bronze_root>/<source_id>/<name> with the data source's reader (kind).
-  silver_config = var.silver == null ? null : merge(var.silver.config, {
+  silver_config = try(var.silver.config, null) == null ? null : merge(var.silver.config, {
     source_id = local.source_id
     table     = var.name
     kind      = var.data_source.kind
@@ -84,10 +84,15 @@ module "dags" {
     modes          = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
     default_mode   = local.incremental ? "incremental" : "full"
     schedule       = local.schedule == null ? null : { for k, v in local.schedule : k => v if k != "page_size" }
-    silver = local.silver_config == null ? null : {
+    silver = local.silver_config != null ? {
       config   = jsonencode(local.silver_config)
       job_name = var.data_source.lake.silver_job_name
-    }
+      custom   = false
+      } : local.custom_silver != null ? {
+      config   = local.custom_silver_config
+      job_name = local.custom_silver_job_name
+      custom   = true
+    } : null
   }
 
   lambda_timeout_s = try(var.data_source.function.timeout_s, 900)

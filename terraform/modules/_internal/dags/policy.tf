@@ -16,8 +16,11 @@ locals {
   ))
   execution_arns = [for a in local.state_machine_arns : "${replace(a, ":stateMachine:", ":execution:")}:*"]
 
+  # A pipeline's custom job is its own; the lake's shared job is the data source's to grant.
+  pipeline_custom_job = try(var.pipeline.silver.custom, false) ? [var.pipeline.silver.job_name] : []
+
   glue_job_arns = [
-    for j in sort(distinct(values(var.silver_jobs))) :
+    for j in sort(distinct(concat(values(var.silver_jobs), local.pipeline_custom_job))) :
     "arn:${data.aws_partition.current.partition}:glue:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:job/${j}"
   ]
 

@@ -160,9 +160,9 @@ def test_a_dag_dag_factory_cannot_build_is_an_error(with_airflow, tmp_path):
 # asserts it): orders_raw scheduled with loop = true, countries_raw manual-only.
 
 
-def load_pipeline_dag(scaffolding, tmp_path: Path, dag_id: str):
-    """The DAG file tests/fixtures/dags/<dag_id>.yaml loaded as Airflow does: (the DAG, the load errors)."""
-    text = (ROOT / "tests" / "fixtures" / "dags" / f"{dag_id}.yaml").read_text()
+def load_pipeline_dag(scaffolding, tmp_path: Path, dag_id: str, fixture: str | None = None):
+    """The DAG file tests/fixtures/dags/<fixture or dag_id>.yaml loaded as Airflow does: (the DAG, the load errors)."""
+    text = (ROOT / "tests" / "fixtures" / "dags" / f"{fixture or dag_id}.yaml").read_text()
     dags, errors = scaffolding.load_dags({dag_id: text}, tmp_path / "dags")
     return dags.get(dag_id), errors
 
@@ -190,6 +190,18 @@ def test_a_scheduled_pipeline_dag_loads(with_airflow, tmp_path):
     assert silver.upstream_task_ids == {"ingest", "ingest_loop"}
     assert silver.pool == "default_pool"
     assert [a.name for a in silver.outlets] == ["silver.vendor__orders_raw"]
+
+
+@pytest.mark.airflow
+def test_a_custom_silver_pipeline_dag_loads(with_airflow, tmp_path):
+    dag, errors = load_pipeline_dag(with_airflow, tmp_path, "vendor__countries_raw", fixture="vendor__countries_custom")
+
+    assert errors == []
+    silver = dag.get_task("silver__countries_raw")
+    assert silver.job_name == "silver-vendor-countries-raw"
+    assert silver.trigger_rule == "none_failed"
+    assert silver.script_args["--bronze_root"] == "s3://example-bronze-bucket/bronze"
+    assert [a.name for a in silver.outlets] == ["silver.vendor__countries_raw"]
 
 
 @pytest.mark.airflow

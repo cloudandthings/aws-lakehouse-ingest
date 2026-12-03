@@ -50,5 +50,23 @@ output "dag_key" {
 
 output "silver_table" {
   description = "The silver table, silver.<source_id>__<name> (null without silver); its main DAG's silver task emits it as an Airflow Asset of the same name."
-  value       = local.silver_config == null ? null : "silver.${local.source_id}__${var.name}"
+  value       = local.silver_config == null && local.custom_silver == null ? null : "silver.${local.source_id}__${var.name}"
+}
+
+output "silver_job" {
+  description = "The pipeline's custom silver Glue job (null unless silver.custom): name, arn, role_arn, script_location, default_arguments, max_retries and max_concurrent_runs."
+  value = one([for j in module.custom_silver_job : {
+    name                = j.name
+    arn                 = j.arn
+    role_arn            = j.role_arn
+    script_location     = j.command.script_location
+    default_arguments   = j.default_arguments
+    max_retries         = j.max_retries
+    max_concurrent_runs = j.max_concurrent_runs
+  }])
+}
+
+output "airflow_policy_json" {
+  description = "IAM policy (JSON) for the Airflow role, which lives outside this repo: the Glue job-run actions on exactly the pipeline's custom silver job (null unless silver.custom)."
+  value       = local.custom_silver == null ? null : module.dags.airflow_policy_json
 }
