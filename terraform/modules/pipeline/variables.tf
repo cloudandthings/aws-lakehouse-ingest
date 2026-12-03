@@ -24,3 +24,9 @@ variable "bronze" {
   description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom (not built yet). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
 }
+
+variable "silver" {
+  description = "The table's silver, or null (bronze only): exactly one of config (the silver config document, docs/silver/configuration.md; runs on the lake's shared silver job; source_id, table and kind are filled in, and if given must match) or custom (not built yet). Typed any so an unknown attribute fails rather than being dropped."
+  type        = any
+  default     = null
+}

@@ -85,3 +85,48 @@ run "renders_the_bronze_config" {
     error_message = "One resource named after the pipeline, dlt pipeline name <source_id>__<name>, the data source's client with its secret references unresolved, bucket_url the lake's bronze root, dataset_name the source_id."
   }
 }
+
+run "renders_the_silver_config" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition     = jsondecode(output.silver_config) == jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json"))
+    error_message = "The silver config as given (its source_id, table and kind match the pipeline)."
+  }
+}
+
+run "silver_config_gets_its_table_filled_in" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = {
+      config = {
+        for k, v in jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) : k => v if !contains(["source_id", "table", "kind"], k)
+      }
+    }
+  }
+
+  assert {
+    condition     = jsondecode(output.silver_config) == jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json"))
+    error_message = "source_id, table and kind are filled in from the data source and the pipeline name."
+  }
+}
+
+run "no_silver" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = null
+  }
+
+  assert {
+    condition     = output.silver_config == null
+    error_message = "silver = null: a bronze-only pipeline."
+  }
+}

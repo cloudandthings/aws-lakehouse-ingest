@@ -26,3 +26,12 @@ locals {
     (local.kind.tables_key)     = [merge(var.bronze.standard, { name = var.name })]
   }
 }
+
+locals {
+  # Silver reads <bronze_root>/<source_id>/<name> with the data source's reader (kind).
+  silver_config = var.silver == null ? null : merge(var.silver.config, {
+    source_id = local.source_id
+    table     = var.name
+    kind      = var.data_source.kind
+  })
+}
