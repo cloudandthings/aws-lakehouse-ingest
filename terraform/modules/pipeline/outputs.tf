@@ -7,3 +7,23 @@ output "silver_config" {
   description = "The rendered silver config (JSON), as the Glue job gets it base64 in --pipeline_config (null without silver). Validate before apply."
   value       = local.silver_config == null ? null : jsonencode(local.silver_config)
 }
+
+output "dag_bucket" {
+  description = "Bucket of the pipeline's DAG file (null: output only), the data source's unless overridden."
+  value       = local.dag_bucket
+}
+
+output "dag_prefix" {
+  description = "Key prefix of the pipeline's DAG file, the data source's unless overridden."
+  value       = local.dag_prefix
+}
+
+output "airflow" {
+  description = "The pipeline's DAG settings: the data source's, with the pipeline's overrides; tags merged."
+  value       = local.airflow
+}
+
+output "tags" {
+  description = "The pipeline's tags: the data source's, with the pipeline's merged over them."
+  value       = local.tags
+}

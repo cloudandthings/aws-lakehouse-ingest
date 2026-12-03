@@ -7,6 +7,10 @@ variable "data_source" {
     lake               = any
     client             = optional(any)
     connection         = optional(any)
+    dag_bucket         = optional(string)
+    dag_prefix         = optional(string, "dags")
+    airflow            = optional(any, {})
+    tags               = optional(map(string), {})
   })
 }
 
@@ -94,4 +98,39 @@ variable "silver" {
     condition     = try(var.silver.config, null) == null || try(var.data_source.lake.silver_job_name, null) != null
     error_message = "silver.config runs on the lake's shared silver job: it needs lake.silver_job_name (lake_platform create_silver_job = true)."
   }
+}
+
+# --- Overrides of the data source's delivery and Airflow defaults ------------------------
+
+variable "dag_bucket" {
+  description = "Bucket your Airflow DAG sync reads. Default (null): the data source's."
+  type        = string
+  default     = null
+}
+
+variable "dag_prefix" {
+  description = "Key prefix of the pipeline's DAG file in dag_bucket. Default (null): the data source's."
+  type        = string
+  default     = null
+}
+
+variable "airflow" {
+  description = "Overrides of the data source's DAG settings (see its airflow variable): each attribute given replaces the data source's; tags merge (the data source's, then these)."
+  type = object({
+    start_date             = optional(string)
+    tags                   = optional(list(string), [])
+    ingest_needed_callable = optional(string)
+    ingest_route_callable  = optional(string)
+    ingest_timeout_min     = optional(number)
+    aws_conn_id            = optional(string)
+    silver_pool            = optional(string)
+  })
+  default  = {}
+  nullable = false
+}
+
+variable "tags" {
+  description = "Tags for the pipeline's resources, merged over the data source's."
+  type        = map(string)
+  default     = {}
 }

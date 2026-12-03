@@ -131,6 +131,80 @@ run "no_silver" {
   }
 }
 
+# --- Delivery and Airflow defaults: the data source's, overridden per pipeline -----------------
+
+run "data_source_with_defaults" {
+  command = plan
+
+  module {
+    source = "../data_source"
+  }
+
+  variables {
+    dag_bucket = "airflow-dags"
+    airflow    = { start_date = "2026-02-01", aws_conn_id = "aws_lake", tags = ["team:x"] }
+    tags       = { team = "x", env = "dev" }
+  }
+}
+
+run "inherits_the_data_sources_defaults" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_with_defaults
+  }
+
+  assert {
+    condition     = output.dag_bucket == "airflow-dags" && output.dag_prefix == "dags"
+    error_message = "DAG delivery defaults to the data source's."
+  }
+
+  assert {
+    condition     = output.airflow == run.data_source_with_defaults.airflow
+    error_message = "Airflow settings default to the data source's."
+  }
+
+  assert {
+    condition     = output.tags == tomap({ team = "x", env = "dev" })
+    error_message = "Tags default to the data source's."
+  }
+}
+
+run "overrides_the_data_sources_defaults" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_with_defaults
+    dag_prefix  = "dags/vendor"
+    airflow     = { silver_pool = "silver", ingest_timeout_min = 60, tags = ["table:orders"] }
+    tags        = { env = "prod", owner = "y" }
+  }
+
+  assert {
+    condition     = output.dag_bucket == "airflow-dags" && output.dag_prefix == "dags/vendor"
+    error_message = "dag_prefix overridden, dag_bucket inherited."
+  }
+
+  assert {
+    condition = (
+      output.airflow.silver_pool == "silver" && output.airflow.ingest_timeout_min == 60
+      && output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake"
+      && output.airflow.ingest_needed_callable == "lake_airflow.ingest_needed"
+    )
+    error_message = "Airflow settings given override the data source's; the others are inherited."
+  }
+
+  assert {
+    condition     = output.airflow.tags == tolist(["team:x", "table:orders"])
+    error_message = "Airflow tags merge: the data source's, then the pipeline's."
+  }
+
+  assert {
+    condition     = output.tags == tomap({ team = "x", env = "prod", owner = "y" })
+    error_message = "Tags merge, the pipeline's over the data source's."
+  }
+}
+
 # --- Validation failures: each fails on the variable it is about ------------------------------
 
 run "data_source_without_client" {

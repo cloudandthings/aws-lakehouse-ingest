@@ -35,3 +35,15 @@ locals {
     kind      = var.data_source.kind
   })
 }
+
+locals {
+  # The data source's delivery and Airflow defaults, overridden per pipeline; tags merge.
+  dag_bucket = var.dag_bucket != null ? var.dag_bucket : var.data_source.dag_bucket
+  dag_prefix = var.dag_prefix != null ? var.dag_prefix : var.data_source.dag_prefix
+  airflow = merge(
+    var.data_source.airflow,
+    { for k, v in var.airflow : k => v if v != null && k != "tags" },
+    { tags = distinct(concat(try(var.data_source.airflow.tags, []), var.airflow.tags)) },
+  )
+  tags = merge(var.data_source.tags, var.tags)
+}
