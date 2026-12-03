@@ -47,3 +47,8 @@ output "dag_key" {
   description = "S3 key of the pipeline's DAG file in dag_bucket: <dag_prefix>/<source_id>__<name>.yaml (written only with a dag_bucket; destroying the pipeline deletes it)."
   value       = module.dags.dag_key
 }
+
+output "silver_table" {
+  description = "The silver table, silver.<source_id>__<name> (null without silver); its main DAG's silver task emits it as an Airflow Asset of the same name."
+  value       = local.silver_config == null ? null : "silver.${local.source_id}__${var.name}"
+}

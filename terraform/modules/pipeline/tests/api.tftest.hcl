@@ -645,3 +645,97 @@ run "snapshot_resource_runs_full_only" {
     error_message = "silver = null: no silver task."
   }
 }
+
+run "silver_task" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "full" }
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].operator == "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].job_name == "acme-silver"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].script_args == {
+        "--pipeline_config" = base64encode(output.silver_config)
+        "--mode"            = "{{ params.mode }}"
+        "--partition_date"  = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+        "--bronze_root"     = "s3://example-bronze-bucket/bronze"
+        "--warehouse"       = "s3://example-bronze-bucket/silver"
+      }
+    )
+    error_message = "silver__<name> runs the lake's shared job on the pipeline's silver config, for the run's mode and date."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].trigger_rule == "none_failed"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].outlets == [{
+        __type__ = "airflow.sdk.Asset"
+        name     = "silver.vendor__orders_raw"
+        uri      = "iceberg://glue_catalog/silver/vendor__orders_raw"
+      }]
+    )
+    error_message = "Silver runs after a skipped ingest (none_failed) and emits the Asset silver.<source_id>__<name>."
+  }
+
+  assert {
+    condition     = !contains(keys(yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2]), "pool")
+    error_message = "No silver pool by default: max_active_runs = 1 already serialises one pipeline's silver."
+  }
+
+  assert {
+    condition     = output.silver_table == "silver.vendor__orders_raw"
+    error_message = "The silver table is silver.<source_id>__<name>."
+  }
+
+  assert {
+    condition     = output.dag_key == "dags/vendor__orders_raw.yaml"
+    error_message = "The DAG file is <dag_prefix>/<source_id>__<name>.yaml."
+  }
+}
+
+run "silver_pool_and_delivery_overrides" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_with_defaults
+    dag_prefix  = "dags/vendor"
+    airflow     = { silver_pool = "silver", tags = ["table:orders"] }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].pool == "silver"
+    error_message = "airflow.silver_pool puts the silver task in that pool."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tags == ["source:vendor", "source_system:vendor", "kind:api", "bronze:standard", "team:x", "table:orders"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.start_date == "2026-02-01"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].aws_conn_id == "aws_lake"
+    )
+    error_message = "The merged Airflow settings apply: tags appended, start_date and aws_conn_id inherited."
+  }
+
+  assert {
+    condition     = output.dag_key == "dags/vendor/vendor__orders_raw.yaml"
+    error_message = "The DAG file goes under the pipeline's dag_prefix."
+  }
+}
+
+run "no_silver_table" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = null
+  }
+
+  assert {
+    condition     = output.silver_table == null
+    error_message = "silver = null: no silver table."
+  }
+}

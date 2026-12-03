@@ -51,7 +51,16 @@ locals {
     deferrable          = true
     # A skipped ingest (a past run_date, O5) still runs silver against that date's bronze.
     trigger_rule = "none_failed"
+    # Airflow 3 Asset, for downstream (gold) DAGs.
+    outlets = [{
+      __type__ = "airflow.sdk.Asset"
+      name     = "silver.${var.source_id}__${local.p.name}"
+      uri      = "iceberg://glue_catalog/silver/${var.source_id}__${local.p.name}"
+    }]
     dependencies = ["ingest"]
+    }, var.airflow.silver_pool == null ? {} : {
+    # No pool by default (O16): max_active_runs = 1 already serialises one pipeline's silver.
+    pool = var.airflow.silver_pool
   })
 
   # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.
