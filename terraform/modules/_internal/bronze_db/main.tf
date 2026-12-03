@@ -14,13 +14,13 @@ locals {
   # loop, and no table list (so no per-table EMF alarms).
   shared        = var.config == null
   pipeline_name = local.shared ? null : var.config.pipeline_name
-  connection    = local.shared ? var.data_source.connection : var.config.connection
+  connection    = try(var.data_source.connection, var.config.connection, {})
 
   # Data, _dlt_loads, _dlt_pipeline_state and _manifests all live under <bucket_url>/<dataset_name>
   # (a data source's: <bronze_root>/<source_id>, every pipeline's dataset_name being the source_id).
   s3_data_urls = [
     local.shared
-    ? "${trimsuffix(var.data_source.bronze_root, "/")}/${var.source_id}"
+    ? "${trimsuffix(try(var.data_source.bronze_root, ""), "/")}/${var.source_id}"
     : "${trimsuffix(var.config.bucket_url, "/")}/${var.config.dataset_name}"
   ]
 
