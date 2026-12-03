@@ -103,7 +103,7 @@ variable "dag_prefix" {
 }
 
 variable "airflow" {
-  description = "DAG settings."
+  description = "DAG settings. pool: the source DAGs' silver pool (default silver__<source_id>); silver_pool: a pipeline's silver task pool (default none)."
   type = object({
     start_date             = optional(string, "2026-01-01")
     tags                   = optional(list(string), [])
