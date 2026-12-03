@@ -9,19 +9,39 @@ variable "source_id" {
 }
 
 variable "config" {
-  description = "The bronze_db config document (decoded JSON, docs/db/configuration.md). bucket_url, dataset_name, connection secrets and tables drive IAM, networking and alarms."
+  description = "The bronze_db config document (decoded JSON, docs/db/configuration.md), passed in CONFIG_JSON. bucket_url, dataset_name, connection secrets and tables drive IAM, networking and alarms. Null with data_source."
   type        = any
+  default     = null
 
   validation {
-    condition = alltrue([
+    condition = var.config == null || alltrue([
       for k in ["pipeline_name", "dataset_name", "bucket_url", "connection", "tables"] : can(var.config[k])
     ])
     error_message = "config must have pipeline_name, dataset_name, bucket_url, connection and tables."
   }
 
   validation {
-    condition     = startswith(try(var.config.bucket_url, ""), "s3://")
+    condition     = var.config == null || startswith(try(var.config.bucket_url, ""), "s3://")
     error_message = "config.bucket_url must be an s3:// URL for a Lambda deployment."
+  }
+
+  validation {
+    condition     = (var.config == null) != (var.data_source == null)
+    error_message = "Set exactly one of config (one source's functions) or data_source (a data source's shared functions)."
+  }
+}
+
+variable "data_source" {
+  description = "Instead of config, a data source's shared functions: no CONFIG_JSON on either (each event carries its pipeline's config, and the snapshot and backfill state machines forward it), and the grants come from the data source: bronze_root (S3 on <bronze_root>/<source_id>/) and connection (its secret references, and port for the egress rule). The drain loop is always built; no per-table EMF alarms (the tables are the pipelines')."
+  type = object({
+    bronze_root = string
+    connection  = any
+  })
+  default = null
+
+  validation {
+    condition     = var.data_source == null || startswith(try(var.data_source.bronze_root, ""), "s3://")
+    error_message = "data_source.bronze_root must be an s3:// URL for a Lambda deployment."
   }
 }
 
@@ -41,7 +61,7 @@ variable "function" {
 }
 
 variable "reserved_concurrency" {
-  description = "The main function's reserved concurrency. Keep 1 for incremental loads (two concurrent runs of one pipeline both read state and the last writer wins). The parallel function is always unreserved."
+  description = "The main function's reserved concurrency. Keep 1 for incremental loads of one config (two concurrent runs of one pipeline both read state and the last writer wins). A data source's shared function takes its max_concurrency. The parallel function is always unreserved."
   type        = number
   default     = 1
   nullable    = true
@@ -60,7 +80,7 @@ variable "subnet_ids" {
 }
 
 variable "db_port" {
-  description = "Database port. Default: connection.port from the config."
+  description = "Database port. Default: connection.port from the config (or the data source)."
   type        = number
   default     = null
 }
@@ -127,7 +147,7 @@ variable "backfill_state_machine" {
 }
 
 variable "forward_config" {
-  description = "Forward the execution input's `config` (the inline bronze config) into every Lambda payload the snapshot and backfill state machines build, for a shared function that has no CONFIG_JSON. Off: the payloads are unchanged."
+  description = "Forward the execution input's `config` (the inline bronze config) into every Lambda payload the snapshot and backfill state machines build, for a shared function that has no CONFIG_JSON. Off: the payloads are unchanged. Always on with data_source."
   type        = bool
   default     = false
 }

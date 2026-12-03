@@ -1,6 +1,7 @@
 # One data source (one access path to a source system): its kind, its optional connection and,
 # with one, the shared bronze function and drain loop every standard pipeline of the data
-# source runs on. Pipelines (modules/pipeline) take this module's outputs as data_source.
+# source runs on (db: in the data source's VPC, plus the parallel function's paged-snapshot and
+# windowed-backfill state machines when asked for). Pipelines (modules/pipeline) take this module's outputs as data_source.
 # Every rule on the inputs is a variable validation (variables.tf). This module is wiring only:
 # what it builds lives in the _internal/ components.
 
@@ -37,7 +38,42 @@ module "bronze_api" {
   tags          = var.tags
 }
 
+# The shared function renders no config and the state machines forward each execution's: each
+# pipeline's DAG sends its config (or its _parallel one) in the event. In the data source's VPC;
+# reserved concurrency = max_concurrency backs the ingest pool up, the parallel function is
+# unreserved (the Map's max_concurrency bounds it per execution).
+module "bronze_db" {
+  source = "../_internal/bronze_db"
+  count  = var.kind == "db" && var.connection != null ? 1 : 0
+
+  source_id            = var.source_id
+  data_source          = { bronze_root = var.lake.bronze_root, connection = var.connection }
+  function             = var.function
+  reserved_concurrency = var.max_concurrency
+  roles                = local.roles
+
+  vpc_id                   = var.db.vpc_id
+  subnet_ids               = var.db.subnet_ids
+  db_port                  = var.db.port
+  db_cidr_blocks           = var.db.cidr_blocks
+  db_security_group_id     = var.db.security_group_id
+  https_egress_cidr_blocks = var.db.https_egress_cidr_blocks
+  extra_security_group_ids = var.db.extra_security_group_ids
+
+  snapshot_state_machine   = var.snapshot_state_machine != null
+  snapshot_max_concurrency = try(var.snapshot_state_machine.max_concurrency, 4)
+  backfill_state_machine   = var.backfill_state_machine != null
+  backfill_max_concurrency = try(var.backfill_state_machine.max_concurrency, 4)
+
+  extra_secret_ids = var.extra_secret_ids
+  kms_key_arns     = var.kms_key_arns
+
+  alarm_actions = var.alarm_actions
+  tags          = var.tags
+}
+
 locals {
   # The shared function's component, whichever kind built it (null without a connection).
-  bronze = one(module.bronze_api)
+  # Outputs only one kind has (db's parallel function, state machines, VPC) are read with try.
+  bronze = one(concat(module.bronze_api, module.bronze_db))
 }

@@ -75,7 +75,7 @@ variable "client" {
 }
 
 variable "connection" {
-  description = "kind db only: the discrete connection fields of the bronze config (docs/db/configuration.md). Not built yet: a db data source serves custom-ingestion pipelines only."
+  description = "kind db only: the discrete connection fields of the bronze config (docs/db/configuration.md): dialect, host, port, database, service_name, path, username, password, auth, driver_options, isolation_level, naive_timezone; values may be {\"env\": ...} / {\"secret_id\": ...} references. Set, it builds the shared function (in db's VPC), its drain loop and, when asked, the parallel function's state machines, and the role may read the referenced secrets. Null: nothing is built, and only custom-ingestion pipelines may use the data source."
   type        = any
   default     = null
 
@@ -85,15 +85,100 @@ variable "connection" {
   }
 
   validation {
-    condition     = var.connection == null || var.kind != "db"
-    error_message = "connection: the db shared function is not built yet; leave it out (custom-ingestion pipelines only)."
+    condition     = var.connection == null || try(tostring(var.connection.dialect) != "", false)
+    error_message = "connection must have a dialect (docs/db/configuration.md)."
+  }
+
+  validation {
+    condition = var.connection == null || try(length(setsubtract(keys(var.connection), [
+      "dialect", "host", "port", "database", "service_name", "path", "username", "password",
+      "auth", "driver_options", "isolation_level", "naive_timezone",
+    ])) == 0, false)
+    error_message = "connection's keys are dialect, host, port, database, service_name, path, username, password, auth, driver_options, isolation_level and naive_timezone (docs/db/configuration.md)."
+  }
+}
+
+# --- db only: networking and the parallel function's state machines -------------------------
+
+variable "db" {
+  description = "kind db only, and required with a connection: the shared functions' networking. vpc_id (a route to the database), subnet_ids (private, with a path to S3 and Secrets Manager: VPC endpoints or NAT), port (default connection.port), cidr_blocks or security_group_id (the database, for the egress rule), https_egress_cidr_blocks (S3, Secrets Manager, CloudWatch), extra_security_group_ids."
+  type = object({
+    vpc_id                   = string
+    subnet_ids               = list(string)
+    port                     = optional(number)
+    cidr_blocks              = optional(list(string), [])
+    security_group_id        = optional(string)
+    https_egress_cidr_blocks = optional(list(string), ["0.0.0.0/0"])
+    extra_security_group_ids = optional(list(string), [])
+  })
+  default = null
+
+  validation {
+    condition     = var.db == null || var.kind == "db"
+    error_message = "db is for kind = \"db\" only: an api function runs outside a VPC."
+  }
+
+  validation {
+    condition     = (var.db != null) == (var.connection != null)
+    error_message = "db (vpc_id, subnet_ids, ...) is required with a connection, and only with one (without a connection no function is built)."
+  }
+
+  validation {
+    condition     = var.db == null || try(length(var.db.subnet_ids) > 0, false)
+    error_message = "db.subnet_ids needs at least one subnet."
+  }
+
+  validation {
+    condition     = var.db == null || try(var.db.security_group_id != null || length(var.db.cidr_blocks) > 0, false)
+    error_message = "Give db.cidr_blocks or db.security_group_id so the function can reach the database."
+  }
+
+  validation {
+    condition     = var.db == null || try(var.db.port != null || can(tonumber(var.connection.port)), false)
+    error_message = "The egress rule needs the database port: set db.port, or a literal connection.port."
+  }
+}
+
+variable "snapshot_state_machine" {
+  description = "kind db only, with a connection: build the paged-snapshot state machine (plan -> Map over pages -> finalize) on the parallel function bronze-db-<source_id>-parallel (unreserved, outside the reserved concurrency of the shared function). A pipeline's page_size starts it with its <source_id>__<name>_parallel config, which every page's payload carries. max_concurrency: pages in flight at once, which bounds the load on the database (deep OFFSETs get slower). Null: not built."
+  type = object({
+    max_concurrency = optional(number, 4)
+  })
+  default = null
+
+  validation {
+    condition     = var.snapshot_state_machine == null || (var.kind == "db" && var.connection != null)
+    error_message = "snapshot_state_machine is for kind = \"db\" with a connection: it runs the shared function's plan and finalize modes."
+  }
+
+  validation {
+    condition     = var.snapshot_state_machine == null || try(var.snapshot_state_machine.max_concurrency >= 1 && floor(var.snapshot_state_machine.max_concurrency) == var.snapshot_state_machine.max_concurrency, false)
+    error_message = "snapshot_state_machine.max_concurrency must be a whole number >= 1."
+  }
+}
+
+variable "backfill_state_machine" {
+  description = "kind db only, with a connection: build the windowed-backfill state machine (plan -> Map over windows) on the parallel function (see snapshot_state_machine). A pipeline's manual backfill with windows starts it with its <source_id>__<name>_parallel config. max_concurrency: windows in flight at once, which bounds the load on the database. Null: not built."
+  type = object({
+    max_concurrency = optional(number, 4)
+  })
+  default = null
+
+  validation {
+    condition     = var.backfill_state_machine == null || (var.kind == "db" && var.connection != null)
+    error_message = "backfill_state_machine is for kind = \"db\" with a connection: it runs the shared function's plan mode."
+  }
+
+  validation {
+    condition     = var.backfill_state_machine == null || try(var.backfill_state_machine.max_concurrency >= 1 && floor(var.backfill_state_machine.max_concurrency) == var.backfill_state_machine.max_concurrency, false)
+    error_message = "backfill_state_machine.max_concurrency must be a whole number >= 1."
   }
 }
 
 # --- The shared function -----------------------------------------------------------------
 
 variable "function" {
-  description = "The shared bronze function, required with a client or connection: image_uri (bronze_api image, deploy/docker/Dockerfile.api, for kind api), function_name (default bronze-<kind>-<source_id>, underscores as dashes), architecture (default arm64 for api; must match the image's platform), memory_mb (default 1536 for api: size to the largest page), timeout_s (the DAG's invoke read timeout follows it), ephemeral_storage_mb (/tmp), safety_margin_s (SAFETY_MARGIN_S), log_level (LOG_LEVEL), log_retention_days, max_loop_iterations (the drain loop's cap)."
+  description = "The shared bronze function, required with a client or connection: image_uri (bronze_api image, deploy/docker/Dockerfile.api, for kind api; bronze_db image, Dockerfile.db, linux/amd64, for db), function_name (default bronze-<kind>-<source_id>, underscores as dashes; db's parallel function is <function_name>-parallel, otherwise the same), architecture (api: default arm64, must match the image's platform; db: x86_64 only), memory_mb (default 1536 for api, size to the largest page; 1024 for db, docs/deployment.md \"Memory sizing\"), timeout_s (the DAG's invoke read timeout follows it), ephemeral_storage_mb (/tmp), safety_margin_s (SAFETY_MARGIN_S), log_level (LOG_LEVEL), log_retention_days, max_loop_iterations (the drain loop's cap)."
   type = object({
     image_uri            = string
     function_name        = optional(string)
@@ -117,6 +202,11 @@ variable "function" {
     condition     = var.function == null || contains(["arm64", "x86_64"], coalesce(try(var.function.architecture, null), "arm64"))
     error_message = "function.architecture must be arm64 or x86_64."
   }
+
+  validation {
+    condition     = var.function == null || var.kind != "db" || try(var.function.architecture, null) == null || try(var.function.architecture, null) == "x86_64"
+    error_message = "function.architecture: the db function is x86_64 only (the bronze_db image is linux/amd64: ibm_db has no aarch64 wheel)."
+  }
 }
 
 variable "max_concurrency" {
@@ -132,7 +222,7 @@ variable "max_concurrency" {
 }
 
 variable "extra_secret_ids" {
-  description = "Secrets beyond the {\"secret_id\": ...} references found directly under client.auth and client.headers."
+  description = "Secrets beyond the {\"secret_id\": ...} references found directly under client.auth and client.headers (api) or connection (db)."
   type        = list(string)
   default     = []
 }
@@ -194,7 +284,7 @@ variable "existing_function_role_arn" {
 }
 
 variable "create_state_machine_role" {
-  description = "Create the one role of the data source's state machines (the drain loop). Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead. Neither without a client or connection (no state machine)."
+  description = "Create the one role of the data source's state machines (the drain loop; db also the paged snapshot and windowed backfill). Default false (roles are owned by the IAM repo): pass existing_state_machine_role_arn instead. Neither without a client or connection (no state machine)."
   type        = bool
   default     = false
 

@@ -33,6 +33,31 @@ output "security_group_id" {
   value       = aws_security_group.function["main"].id
 }
 
+output "vpc_config" {
+  description = "The function's subnets and security groups."
+  value       = module.function.vpc_config
+}
+
+output "parallel_vpc_config" {
+  description = "The parallel function's subnets and security groups (null without one)."
+  value       = one(module.parallel[*].vpc_config)
+}
+
+output "timeout_s" {
+  description = "Function timeout (s), both functions."
+  value       = var.function.timeout_s
+}
+
+output "architecture" {
+  description = "Instruction set the functions run on (x86_64: the db image is amd64 only)."
+  value       = module.function.architecture
+}
+
+output "reserved_concurrency" {
+  description = "The main function's reserved concurrency (null: unreserved). The parallel function is always unreserved."
+  value       = var.reserved_concurrency
+}
+
 output "parallel_function_name" {
   description = "The parallel function (paged snapshots, windowed backfills; null when neither is configured)."
   value       = one(module.parallel[*].function_name)
@@ -49,7 +74,7 @@ output "parallel_security_group_id" {
 }
 
 output "parallel_config_json" {
-  description = "The parallel function's rendered config (its own pipeline_name, <pipeline_name>_parallel). Validate before apply."
+  description = "The parallel function's rendered config (its own pipeline_name, <pipeline_name>_parallel; null with data_source: no CONFIG_JSON). Validate before apply."
   value       = one(module.parallel[*].config_json)
 }
 
@@ -64,7 +89,7 @@ output "snapshot_state_machine_arn" {
 }
 
 output "grants" {
-  description = "What the function role was granted, derived from the config: S3 prefixes (list/read/write/delete) and secret ids."
+  description = "What the function role was granted, derived from the config (or the data source): S3 prefixes (list/read/write/delete) and secret ids."
   value = {
     s3_data_urls = local.s3_data_urls
     secret_ids   = local.secret_ids
@@ -72,7 +97,7 @@ output "grants" {
 }
 
 output "config_json" {
-  description = "The main function's rendered config, as it receives it in CONFIG_JSON. Validate before apply."
+  description = "The main function's rendered config, as it receives it in CONFIG_JSON (null with data_source: no CONFIG_JSON). Validate before apply."
   value       = module.function.config_json
 }
 
