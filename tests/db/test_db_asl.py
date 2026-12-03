@@ -28,9 +28,14 @@ TEMPLATES = Path(__file__).resolve().parents[2] / "terraform" / "modules" / "_in
 FUNCTION_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel"
 
 
-def render(template: str) -> str:
-    """The template as Terraform's templatefile renders it, with the module's default MaxConcurrency."""
+def render(template: str, forward_config: bool = False) -> str:
+    """The template as Terraform's templatefile renders it, with the module's default MaxConcurrency.
+
+    `forward_config` is the module's switch: the `%{ if forward_config }...%{ endif }` blocks stay or go."""
     text = (TEMPLATES / template).read_text()
+    keep = (lambda m: m[1]) if forward_config else ""
+    text = re.sub(r"%\{ if forward_config \}(.*?)%\{ endif \}", keep, text, flags=re.S)
+    assert "%{" not in text
     return text.replace("${function_arn}", FUNCTION_ARN).replace("${max_concurrency}", "4")
 
 
@@ -265,3 +270,86 @@ def test_backfill_asl_without_a_partition_date_dates_the_run_by_the_execution_st
     run_states(machine, execution_input, lambda_invoke, execution_context("2026-11-03T23:59:59.123Z"))
     assert {e["partition_date"] for e in lambda_invoke.events} == {"2026-11-03"}
     assert partitions(bucket) == {"year=2026/month=11/day=03/mode=backfill"}
+
+
+@pytest.fixture
+def inline_invoke(tmp_path: Path, bucket: Path, pipelines_dir: str, monkeypatch):
+    """The shared function with no CONFIG_JSON and no CONFIG_URI: the config arrives in each event."""
+    monkeypatch.setenv("DLT_DATA_DIR", pipelines_dir)
+    monkeypatch.delenv("CONFIG_JSON", raising=False)
+    monkeypatch.delenv("CONFIG_URI", raising=False)
+    db = SourceDB(tmp_path / "source.sqlite")
+    db.insert(*[(i, f"2026-11-20 08:00:{i:02d}", "JHB", i) for i in range(1, 8)])
+    events = []
+
+    def invoke(event: dict) -> dict:
+        events.append(event)
+        return json.loads(json.dumps(handler(event, None)))
+
+    invoke.events = events
+    invoke.config = {
+        "pipeline_name": "core_banking__transactions_parallel",
+        "dataset_name": "core_banking",
+        "bucket_url": bucket.as_uri(),
+        "connection": {"dialect": "sqlite", "path": str(db.path)},
+        "tables": [{"name": "transactions", "table": "Transactions", "primary_key": ["TransactionId"],
+                    "cursor": {"column": "TransactionId", "type": "integer", "initial_value": 1}}],
+    }
+    return invoke
+
+
+def test_forwarding_off_renders_the_templates_unchanged():
+    for name in ("db_snapshot.asl.json.tftpl", "db_backfill.asl.json.tftpl"):
+        assert "config" not in json.dumps(json.loads(render(name))["States"])
+
+
+def test_forwarding_on_puts_config_in_every_lambda_payload():
+    for name in ("db_snapshot.asl.json.tftpl", "db_backfill.asl.json.tftpl"):
+        text = render(name, forward_config=True)
+        machine = json.loads(text)
+
+        def payloads(states):
+            for state in states.values():
+                if state["Type"] == "Task":
+                    yield state["Parameters"]["Payload"]
+                if state["Type"] == "Map":
+                    yield from payloads(state["ItemProcessor"]["States"])
+
+        found = list(payloads(machine["States"]))
+        assert len(found) >= 2
+        assert all(p["config.$"] == "$.config" for p in found), name
+
+
+def test_snapshot_asl_runs_on_inline_config_alone(bucket, inline_invoke):
+    machine = json.loads(render("db_snapshot.asl.json.tftpl", forward_config=True))
+    execution_input = {"source_id": "core_banking", "table": "transactions", "page_size": 3,
+                       "config": inline_invoke.config}
+    run_states(machine, execution_input, inline_invoke)
+
+    assert [e["mode"] for e in inline_invoke.events] == ["plan", "full", "full", "full", "finalize"]
+    assert all(e["config"] == inline_invoke.config for e in inline_invoke.events)
+    landed = [r for f in files(bucket) for r in pq.read_table(f).to_pylist()]
+    assert ids(landed) == [1, 2, 3, 4, 5, 6, 7]
+    assert list((bucket / "core_banking" / "_manifests" / "transactions").glob("*.json"))
+
+
+def test_snapshot_asl_with_a_partition_date_keeps_config_too(bucket, inline_invoke):
+    machine = json.loads(render("db_snapshot.asl.json.tftpl", forward_config=True))
+    execution_input = {"source_id": "core_banking", "table": "transactions", "page_size": 4,
+                       "partition_date": "2026-11-02", "config": inline_invoke.config}
+    run_states(machine, execution_input, inline_invoke)
+    assert all("config" in e for e in inline_invoke.events)
+    assert partitions(bucket) == {"year=2026/month=11/day=02/mode=full"}
+
+
+def test_backfill_asl_runs_on_inline_config_alone(bucket, inline_invoke):
+    machine = json.loads(render("db_backfill.asl.json.tftpl", forward_config=True))
+    execution_input = {"source_id": "core_banking", "table": "transactions", "windows": 3,
+                       "partition_date": "2026-11-02", "config": inline_invoke.config}
+    run_states(machine, execution_input, inline_invoke)
+
+    assert [e["mode"] for e in inline_invoke.events] == ["plan", "backfill", "backfill", "backfill"]
+    assert all(e["config"] == inline_invoke.config for e in inline_invoke.events)
+    landed = [r for f in files(bucket) for r in pq.read_table(f).to_pylist()]
+    assert ids(landed) == [1, 2, 3, 4, 5, 6, 7]
+    assert partitions(bucket) == {"year=2026/month=11/day=02/mode=backfill"}
