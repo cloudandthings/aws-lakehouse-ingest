@@ -8,6 +8,11 @@ output "dag_ids" {
   value       = local.render ? sort(keys(local.dags)) : []
 }
 
+output "dag_key" {
+  description = "S3 key of the DAG YAML: <dag_prefix>/<source_id>.yaml, or a pipeline's <dag_prefix>/<source_id>__<name>.yaml (null without a DAG)."
+  value       = local.render ? local.dag_key : null
+}
+
 output "dag_s3_uri" {
   description = "Where the YAML was written (null without dag_bucket or without a DAG)."
   value       = length(aws_s3_object.dag) == 0 ? null : "s3://${var.dag_bucket}/${local.dag_key}"

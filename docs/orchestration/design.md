@@ -345,8 +345,9 @@ input of one module. IAM roles follow one rule: no module creates a role unless 
 
 ### O16. One pipeline per table, grouped by data source
 
-**Status:** decided 2026-12-03, not yet built. Until it is, O1, O8, O10, O14 and O15 describe
-the code; each carries a pointer here for the part this decision replaces. Terms are the
+**Status:** decided 2026-12-03, being built: the `data_source` module (api) and the `pipeline`
+module's configs and main DAG so far. Until it is complete, O1, O8, O10, O14 and O15 describe
+the examples and `legacy_pipeline`; each carries a pointer here for the part this decision replaces. Terms are the
 [glossary](../glossary.md)'s: source system, data source, kind, pipeline, custom ingestion, dlt
 pipeline name.
 
@@ -463,8 +464,14 @@ references, never values, so it is safe to show in the Airflow UI.
 #### DAGs
 
 - **One main DAG per pipeline**, `<source_id>__<name>`, scheduled by `schedule`:
-  `ingest_needed → [ingest_route] → ingest | ingest_windows → silver__<name>`, with
-  `max_active_runs = 1`.
+  `ingest_needed → [ingest_route] → ingest | ingest_loop | ingest_windows → silver__<name>`, with
+  `max_active_runs = 1`. `ingest` invokes the function once; `ingest_loop` starts the drain loop
+  and exists when the schedule has `loop = true`. It is a task of its own, picked by
+  `ingest_route` for an incremental run only, because the mode param lets a manual run pick
+  `full` or `backfill`, and the drain loop re-invokes until a run lands nothing, which a full or
+  backfill run never stops doing. Both get the same event: the mode and window params, the run
+  date and the bronze config inline (in a Jinja `raw` block, so nothing in the config is read as
+  a template).
 - **Manual runs fold into the main DAG**: its params are `run_date`, `mode`, `window_start`,
   `window_end`, `windows` (db with the backfill state machine), `page_size` and `force_ingest`. A
   backfill is a manual trigger with `mode = backfill`. *Considered:* a manual DAG per pipeline (or

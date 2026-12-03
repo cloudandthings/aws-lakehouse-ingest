@@ -1,5 +1,6 @@
-# Renders a pipeline's dag-factory 1.1.0 YAML (docs/orchestration/design.md
+# Renders a source's dag-factory 1.1.0 YAML (docs/orchestration/design.md
 # O4, O5, O8): per group ingest_needed -> ingest -> one GlueJobOperator per silver table.
+# With var.pipeline, one pipeline's DAG file instead (O16, pipeline.tf).
 
 locals {
   # The run date (O4): the run_date param, else the UTC date of dag_run.run_after (always set in
@@ -251,11 +252,12 @@ locals {
     })
   }
 
-  dags = merge(local.scheduled_dags, local.manual_dag)
+  # A pipeline's DAG file (pipeline.tf), or a source's: the caller gives one or the other.
+  dags = merge(local.pipeline_dags, local.scheduled_dags, local.manual_dag)
   # Known at plan (the YAML itself holds ARNs that may not be).
-  render   = length(var.groups) > 0 || var.manual != null
+  render   = var.pipeline != null || length(var.groups) > 0 || var.manual != null
   dag_yaml = local.render ? yamlencode(local.dags) : null
-  dag_key  = "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}.yaml"
+  dag_key  = var.pipeline != null ? local.pipeline_dag_key : "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}.yaml"
 }
 
 resource "aws_s3_object" "dag" {
