@@ -52,9 +52,13 @@ create the `silver` database.
 
 ## Config
 
-One JSON document per silver table, validated by `src/silver/config.py` (authoritative) and
-mirrored by `config/schemas/silver.config.schema.json` (`mise run config:validate` picks it by the
-`kind` key). Example: [config/examples/silver/silver_vendor_orders.json](../../config/examples/silver/silver_vendor_orders.json).
+One JSON document per silver table, validated by `src/silver/config.py`. In a deployment it is
+the table's `silver` entry in the source's `pipeline` module block, written in HCL; Terraform
+fills in `source_id`, `table` and `kind` and renders the JSON
+([terraform/examples/api/shopfront.tf](../../terraform/examples/api/shopfront.tf),
+[terraform/examples/db/inventory.tf](../../terraform/examples/db/inventory.tf)). Test samples
+(test data, not deployment config):
+[tests/fixtures/configs/silver/](../../tests/fixtures/configs/silver/silver_vendor_orders.json).
 The keys are the table in [silver/design.md S3](design.md#s3-the-config); unknown keys
 are rejected.
 

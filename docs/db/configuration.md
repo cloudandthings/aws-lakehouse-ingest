@@ -5,8 +5,10 @@ Unknown keys are rejected, and every static rule fails with `ConfigError` and a 
 that says how to fix it. The config is read from the environment variable `CONFIG_JSON`
 (what the Terraform modules set; it wins), else inline in the event as `config`, else from
 `${CONFIG_URI}/${source_id}.json` (any fsspec URL; see [../deployment.md](../deployment.md#environment)).
-Example: `config/examples/db/core_banking.json`.
-JSON Schema: `config/schemas/bronze_db.config.schema.json` (see [../testing.md](../testing.md#config-schemas)).
+In a deployment the config is the `config` of the source's `pipeline` module block, written in
+HCL ([terraform/examples/db/inventory.tf](../../terraform/examples/db/inventory.tf)); Terraform
+renders it into `CONFIG_JSON`. Test sample (test data, not deployment config):
+`tests/fixtures/configs/db/core_banking.json` ([../testing.md](../testing.md#test-configs)).
 
 ```json
 {

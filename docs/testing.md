@@ -16,7 +16,6 @@ backends.
 | pytest inside the db image (Oracle ConnectorX spikes, Db2 off x86_64) | `mise run test:integration --inside` |
 | Image smoke tests | `mise run docker:smoke`, `mise run docker:smoke --db` |
 | Split benchmark | `mise run bench` |
-| Config files against the JSON Schemas | `mise run config:validate config/examples/*/*.json` |
 | Terraform (modules, `modules/_internal/*` and examples): format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |
 | The examples' rendered configs through `config.py`, their DAG YAML into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
 | Airflow scaffolding: the `airflow`-marked `DagBag` tests (installs the airflow group). The plain-Python tests in the same file (`ingest_needed`, `ingest_route`, `scripts/tf_configs.py`) run in `test` and `test:unit` | `mise run test:airflow` |
@@ -32,7 +31,7 @@ same command:
 
 | Job | Tasks |
 |---|---|
-| Lint, locks, config schemas | `mise run lint`, `mise run lock:check` (stale `uv.lock` or `deploy/docker/*.lock`), `mise run config:validate config/examples/*/*.json` |
+| Lint, locks | `mise run lint`, `mise run lock:check` (stale `uv.lock` or `deploy/docker/*.lock`) |
 | Unit tests | `mise run test:unit` |
 | Spark (silver) tests | `mise run test:spark` |
 | Airflow scaffolding tests | `mise run test:airflow` |
@@ -63,28 +62,15 @@ Actions are pinned to full commit SHAs, with the release tag in a trailing comme
 (`.github/dependabot.yml`) bumps them monthly, SHA and comment together; Python dependencies stay
 manual because every bump must regenerate the image lock files.
 
-## Config schemas
+## Test configs
 
-`config/schemas/bronze_api.config.schema.json`, `config/schemas/bronze_db.config.schema.json` and
-`config/schemas/silver.config.schema.json` (JSON Schema draft 2020-12) describe the config
-documents for editors and CI. `mise run config:validate <file>...` checks files against
-them, picking the schema by the document's `client` (API), `connection` (database) or
-`kind` (silver) key. `config.py` stays
-authoritative: the Lambda never reads the schemas. A config must not carry a
-`"$schema"` key (unknown keys are rejected); map the schema to config files in the
-editor instead (VS Code: `json.schemas` with `fileMatch`).
+The sample configs under `tests/fixtures/configs/` (`api/`, `db/`, `silver/`) are **test
+data**: the Python tests, the Terraform module tests (`jsondecode(file(...))` in their
+`.tftest.hcl`) and the operator docs' worked examples use them. Nothing deployed reads them:
+a deployed source's config is HCL in its `pipeline` module block
+([orchestration/design.md](orchestration/design.md) O14). `config.py` is the only schema;
+`tf:configs` puts the examples' rendered configs through it.
 
-The db schema includes the rules that tie a table to its dialect and resolved backend
-(ConnectorX support, isolation levels, Kerberos, `partition`, `max_time_s`). What JSON
-Schema cannot express is checked only by `config.py` (and `validate` mode): unique
-table/resource names, keyset `order_by` starting with the cursor and lying inside
-`columns`, a real IANA `naive_timezone`, and calendar ranges inside timestamps; for
-silver, unique column names and `key`, `cursor` and `hash_exclude` naming configured
-columns.
-`tests/repo/test_config_schema.py` fails when a schema misses a dataclass field or enum
-value, or when the schema and `config.py` disagree on a config (including every
-combination of dialect, backend, isolation level, auth, `partition`, `max_time_s` and
-chunking), so change the schema in the same change as `config.py`.
 `tests/db/test_db_docs.py` fails when a db config key, event key, mode, `errorType` or
 metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.md`,
 `preflight.md`, `errors.md`), so update them in the same change.
@@ -107,20 +93,19 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
   mode and maintenance argument is in `docs/silver/`; the maintenance check skips without
   pyspark) and `test_silver_tasks.py` (`silver:package` builds an importable zip,
   `silver:args`; runs `mise`).
-  `tests/repo/test_config_schema.py` covers the silver schema.
 - orchestration: `tests/orchestration/test_airflow.py`: `ingest_needed` and `ingest_route`
   from `deploy/airflow/`, the checks `scripts/tf_configs.py` runs on rendered configs, and
   (airflow group) a pipeline DAG loaded into a `DagBag`.
-- repo: `tests/repo/`: the config schemas against `config.py`
-  (`test_config_schema.py`), the Terraform state machine templates against
-  `config/examples/stepfunctions/` (`test_terraform_examples.py`), and the docs index and
-  Terraform variable names in the docs (`test_docs_sweep.py`).
+- repo: `tests/repo/`: the Terraform state machine templates take only the module's two
+  variables (`test_terraform_examples.py`; `tests/db/test_db_asl.py` runs the rendered templates
+  against the handler), and the docs index and Terraform variable names in the docs
+  (`test_docs_sweep.py`).
 - db: the layers below. The landed type matrix the integration suite pins is in
   [db/types.md](db/types.md).
 
 | Layer | What | Where it runs |
 |---|---|---|
-| Unit | Config validation, default-backend resolution, URL building (SQLAlchemy and ConnectorX), query compilation for every dialect (offline `compile()`), keyset and paging SQL, the preflight rules against fake reflected metadata, `naive_timezone` conversion, error wrapping (including a synthetic `PanicException`), the backend-change guard. An end-to-end run against **SQLite** on both the `connectorx` and `pyarrow` backends: modes, state restore, lag, keyset, plan/page/finalize, manifests, and the example Step Function (`config/examples/stepfunctions/db_snapshot.asl.json`) driving the handler (`test_db_asl.py`). | Anywhere. No network, no Docker. |
+| Unit | Config validation, default-backend resolution, URL building (SQLAlchemy and ConnectorX), query compilation for every dialect (offline `compile()`), keyset and paging SQL, the preflight rules against fake reflected metadata, `naive_timezone` conversion, error wrapping (including a synthetic `PanicException`), the backend-change guard. An end-to-end run against **SQLite** on both the `connectorx` and `pyarrow` backends: modes, state restore, lag, keyset, plan/page/finalize, manifests, and the snapshot and backfill state machines, rendered from the `bronze_db` module templates, driving the handler (`test_db_asl.py`). | Anywhere. No network, no Docker. |
 | Integration (`-m integration`) | The same scenarios against docker-compose: Postgres 17, MySQL 8.4, SQL Server 2022, Oracle Free 23.26, Db2 Community 12.1.5 (x86 only). Type matrices per engine, including the deny-listed and high-scale decimal columns. Server-version floors. Spike measurements ([db/design.md](db/design.md#spikes)). | Dev machine with Docker; not in CI |
 | Image | The integration scenarios invoked through the Lambda Runtime Interface Emulator inside the built `bronze-db` image (`mise run test:integration --image`; `docker:smoke --db` runs a SQLite smoke test), proving drivers, Instant Client and ODBC registration. | Dev machine with Docker; CI runs only `docker:smoke --db` |
 

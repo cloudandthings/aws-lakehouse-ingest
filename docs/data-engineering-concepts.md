@@ -328,7 +328,8 @@ More: [api/runs.md](api/runs.md#split-loading), [db/modes.md](db/modes.md#time-b
 ### 2.13 Fail fast: validation before extraction
 
 - Every config is parsed into strict dataclasses: an unknown or misspelled key fails.
-  The JSON Schemas in `config/schemas/` mirror them for editors and CI.
+  Terraform renders every deployed config, and `mise run tf:configs` puts the rendered
+  configs through the same dataclasses before anything is applied.
 - Every database run starts with a **preflight**: reflect the source columns and reject
   types the chosen backend would land wrongly (silent decimal truncation, for example)
   and server versions below the supported minimum. `{"mode": "validate"}` runs the same

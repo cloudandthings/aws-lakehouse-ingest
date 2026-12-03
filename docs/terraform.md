@@ -3,31 +3,37 @@
 A short orientation to `terraform/`: what each module is for, what one source turns into,
 and how a change gets from a file to a running pipeline. For every input and output, see
 [terraform/README.md](../terraform/README.md). For the reasons behind the design, see
-[orchestration/design.md](orchestration/design.md). For a worked example to open file by
-file, see [terraform/examples/walkthrough/](../terraform/examples/walkthrough/README.md).
+[orchestration/design.md](orchestration/design.md). For worked examples to open file by
+file, see [terraform/examples/api/](../terraform/examples/api/platform.tf) (a REST API source)
+and [terraform/examples/db/](../terraform/examples/db/platform.tf) (a Postgres source); the
+comment at the top of each `platform.tf` gives the reading order.
 
 ## The one idea
 
-**Terraform is the source of truth for every pipeline.** You describe a source once: its
-bronze config, a silver config per table, and when the tables run. Terraform then:
+**Terraform is the source of truth for every pipeline.** You describe a source once, in one
+`pipeline` module block written in HCL: its bronze config, a silver config per table, and when
+the tables run. There are no config files to keep beside it. Terraform then:
 
 1. creates the AWS resources (Lambda, IAM, state machines, Glue jobs, alarms), and
 2. **renders the documents the runtimes read**:
 
 | Document | Rendered from | Delivered as | Read by |
 |---|---|---|---|
-| Bronze config | `bronze.yaml` + `tables/*/bronze.yaml` (or `config`) | The Lambda's `CONFIG_JSON` env var | `bronze_api` / `bronze_db` `config.py` |
-| Silver config, one per table | `tables/<t>/silver.yaml` (or `silver`) | Base64 in the DAG, passed as the Glue `--pipeline_config` argument | `silver_glue` |
-| DAGs | `schedules.yaml` (or `schedules`) | `dags/<source_id>.yaml` in your DAG bucket | dag-factory in Airflow |
+| Bronze config | the block's `config` | The Lambda's `CONFIG_JSON` env var | `bronze_api` / `bronze_db` `config.py` |
+| Silver config, one per table | the block's `silver` | Base64 in the DAG, passed as the Glue `--pipeline_config` argument | `silver_glue` |
+| DAGs | the block's `schedules` | `dags/<source_id>.yaml` in your DAG bucket | dag-factory in Airflow |
 
 Nothing is configured by hand in AWS or Airflow, apart from the handful of one-off steps in
-[After apply](#after-apply-outside-terraform). To change a pipeline, edit a file and run
-`terraform apply`.
+[After apply](#after-apply-outside-terraform). To change a pipeline, edit its module block and
+run `terraform apply`.
+
+The JSON configs under `tests/fixtures/configs/` are **test data** for the Python and Terraform
+tests, not deployment config: nothing deployed reads them.
 
 ## The modules, in layers
 
 ```
-an environment root (e.g. terraform/examples/walkthrough/)
+an environment root (e.g. terraform/examples/api/)
 │
 ├── lake_platform          once per environment: what every source shares
 │     └── _internal/glue_job                     building block: one Glue job from the lake's defaults
@@ -39,8 +45,7 @@ an environment root (e.g. terraform/examples/walkthrough/)
 │     │     └── _internal/states_role            building block: the source's Step Functions role, created or brought in
 │     ├── _internal/silver                       component: silver configs, the custom Glue job, table -> job name
 │     │     └── _internal/glue_job               the custom silver job, built like the shared one
-│     ├── _internal/dags                         component: DAG YAML, Airflow policy (from ARNs and job names)
-│     └── _internal/config_dir                   building block: reads config_dir
+│     └── _internal/dags                         component: DAG YAML, Airflow policy (from ARNs and job names)
 ```
 
 You only ever write `lake_platform` and `pipeline` blocks. The rest is internal: components
@@ -60,8 +65,8 @@ defaults).
 Each component can be **created** (`create_x`) or **brought in** (`existing_x_name`), for
 accounts that already have a bucket. **IAM roles are off by default**: every `create_*_role`
 is `false`, so each role is brought in (`existing_*_role_arn`, owned by the IAM repo along
-with its policies) unless you set `create_*_role = true`, as the walkthrough does to apply on
-its own. [deployment.md](deployment.md#who-owns-which-policy) lists the grants per role.
+with its policies) unless you set `create_*_role = true`, as the examples do to apply on
+their own. [deployment.md](deployment.md#who-owns-which-policy) lists the grants per role.
 
 A source takes the platform as `lake = module.platform`. Besides the bucket roots and role
 ARNs, that `lake` object carries what every Glue job shares: `glue_job_defaults` (Glue 6.0,
@@ -103,20 +108,11 @@ database: its VPC, subnets and network rules). On apply it creates:
 A source's tables share one function, one dlt state (`pipeline_name`), one drain loop, one
 DAG file, one manual DAG and one Airflow pool. So the **module** stays per source.
 
-The **files** are organised per table: with `config_dir`, each table is a folder:
-
-```
-sources/shopfront/
-  bronze.yaml                   bronze config without the table list
-  schedules.yaml                schedule groups (optional)
-  tables/orders/bronze.yaml     one table (the folder name is the table name)
-  tables/orders/silver.yaml     its silver config (optional: no file, no silver)
-```
-
-The module reassembles these into the documents above. Variables in the module block
-(`config`, `silver`, `schedules`) are merged over the folder. Use them for what differs
-between environments, such as a slower schedule in dev. Details:
-[terraform/README.md](../terraform/README.md#one-folder-per-table-config_dir).
+The **file** is per source too: one `.tf` file holding only the source's module block, so its
+ingestion, silver tables and schedules are read in one place. Tables are entries in
+`config.resources` (api) or `config.tables` (db), keyed by `name`; `silver` and the schedule
+groups refer to them by that name. Details:
+[terraform/README.md](../terraform/README.md#one-source-per-file).
 
 ## Names come from `source_id`
 
@@ -154,9 +150,9 @@ Airflow is the only scheduler: nothing else runs a source on a schedule
 
 ## Environments and state
 
-One **root folder** with its own state and `terraform.tfvars` is one environment. The
-`sources/` folders hold no per-environment values: keep environment differences in
-variables, in secrets (for example a database host), or in a variable merged over the folder.
+One **root folder** with its own state and `terraform.tfvars` is one environment. A source's
+module block is the same in every environment: what differs is a Terraform variable used in the
+block (`base_url = var.shopfront_base_url`) or a secret (for example a database host).
 
 ## Deploying
 
@@ -167,7 +163,7 @@ the platform:
 2. Build and push the images (`mise run docker:build`, `--db` for the db image).
 3. `terraform apply` with the image tags.
 
-The full commands are in the [walkthrough](../terraform/examples/walkthrough/README.md#step-5-deploy-for-real-two-phase).
+The full commands are in [terraform/README.md](../terraform/README.md#deploying-an-example).
 Images are immutable-tagged, so every build needs a new tag. Later changes are just
 `terraform apply`.
 
@@ -185,10 +181,10 @@ Images are immutable-tagged, so every build needs a new tag. Later changes are j
 
 | Change | What to do |
 |---|---|
-| Add a table | Add a folder `tables/<name>/` with `bronze.yaml` (and `silver.yaml`); name it in a `schedules.yaml` group; apply |
-| Change when something runs | Edit `schedules.yaml` (or override one group attribute in the module block); apply |
-| Change silver columns | Edit `silver.yaml`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
-| Add a source | Add a `sources/<id>/` folder and a module block; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
+| Add a table | In the source's module block: add an entry to `config.resources` / `config.tables`, its `silver` entry, and name it in a `schedules` group; apply |
+| Change when something runs | Edit the group in `schedules`; apply |
+| Change silver columns | Edit the table's `silver` entry; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
+| Add a source | Add a `<source_id>.tf` file with its module block; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
 | Reset a source's cursor | Use a new `pipeline_name` ([deployment.md](deployment.md#operations)); never delete bronze objects |
 | New code version | Build and push an image with a new tag; apply with that tag |
 
@@ -204,7 +200,7 @@ mise run tf:configs    # renders each example, validates configs with the real c
 mise run tf:lint       # tflint
 ```
 
-A typo in a YAML file, a schedule naming a table that doesn't exist, or a silver config
+A key the module rejects, a schedule naming a table that doesn't exist, or a silver config
 `config.py` would reject all fail here, before any `apply`.
 
 ## Where to read more
@@ -216,5 +212,5 @@ A typo in a YAML file, a schedule naming a table that doesn't exist, or a silver
 | What the silver config keys mean | [silver/configuration.md](silver/configuration.md) |
 | Function sizing, alarms, operations | [deployment.md](deployment.md) |
 | Airflow side: params, re-runs, pools | [orchestration/airflow.md](orchestration/airflow.md) |
-| Why it is designed this way | [orchestration/design.md](orchestration/design.md) (O1 to O14) |
+| Why it is designed this way | [orchestration/design.md](orchestration/design.md) (O1 to O15) |
 | What has not been proven on real AWS yet | [open-items.md](open-items.md) |

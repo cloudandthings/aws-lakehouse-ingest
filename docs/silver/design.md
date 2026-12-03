@@ -64,8 +64,7 @@ af-south-1, the fallback is Glue 5.1 (Spark 3.5) and the api reader must parse w
 
 Terraform is the single source of truth ([orchestration O1](../orchestration/design.md#o1-terraform-is-the-source-of-truth)).
 The silver config is validated by strict dataclasses in `src/silver/config.py`
-(authoritative), mirrored by `config/schemas/silver.config.schema.json`, as the bronze packages
-do. One config describes **one silver table**:
+(authoritative), as the bronze packages do. One config describes **one silver table**:
 
 | Key | Meaning |
 |---|---|
@@ -377,7 +376,8 @@ accepts only `trim`, `case`, `null_if`, `map`.
   stores as a double may not round-trip through its string form.
 - Spark tests per operation, for key and cursor cleaning, and for the rescue rule. Docs:
   [configuration.md](configuration.md), [../data-engineering-concepts.md](../data-engineering-concepts.md),
-  and a cleaned example in `config/examples/silver/`.
+  and a cleaned example in `config/examples/silver/` (since moved: the test sample is
+  `tests/fixtures/configs/silver/`, the deployable example `terraform/examples/db/inventory.tf`).
 
 *Considered and rejected:*
 

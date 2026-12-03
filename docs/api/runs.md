@@ -30,7 +30,7 @@ Every event may also carry **`tables`**: a non-empty list of resource `name`s. O
 resources run (in every mode); the other resources are not read and their cursors are left
 untouched. An empty list, a non-list or an unknown name fails with `ConfigError`.
 
-Sample events: `config/examples/api/events.json`.
+Sample events (test data): `tests/fixtures/configs/api/events.json`.
 
 - Endpoints without `incremental` (snapshots) can only run as `mode=full`, and fetch the
   whole endpoint with no window. `incremental` or `backfill` with a snapshot endpoint among

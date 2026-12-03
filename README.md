@@ -54,37 +54,73 @@ are explained in **[docs/data-engineering-concepts.md](docs/data-engineering-con
 
 ## What a source looks like
 
-A pipeline is one module block. This is the sample API source from
-[terraform/examples/api](terraform/examples/api/main.tf), trimmed: an
-incremental endpoint drained every 15 minutes, a reference endpoint reloaded daily, and
-a silver table for each.
+A pipeline is one module block, and the block is the whole source: its bronze config, a
+silver config per table and its schedules, written in HCL. There are no config files beside it.
+This is the API source from [terraform/examples/api](terraform/examples/api/shopfront.tf),
+trimmed: an incremental endpoint drained every 15 minutes, a reference endpoint reloaded
+daily, and a silver table for each.
 
 ```hcl
-module "vendor" {
+module "shopfront" {
   source = "../../modules/pipeline"
-  kind   = "api"                                                    # a REST API source (or "db")
+  kind   = "api"                                        # a REST API source (or "db")
 
-  source_id = "vendor"
-  config    = jsondecode(file("config/examples/api/vendor.json"))   # bronze: client, auth, endpoints, cursors
-  lake      = module.platform                                       # lake_platform, once per environment
+  source_id = "shopfront"
+  lake      = module.platform                           # lake_platform, once per environment
   function  = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
 
-  silver = {                                                        # one silver config per table
-    orders_raw    = { config = jsondecode(file("config/examples/silver/silver_vendor_orders.json")) }
-    countries_raw = { config = jsondecode(file("config/examples/silver/silver_vendor_countries.json")) }
+  config = {                                            # bronze: client, auth, endpoints, cursors
+    pipeline_name = "shopfront"
+    client = {
+      base_url = var.shopfront_base_url                 # per-environment values are variables
+      auth     = { type = "bearer", token = { secret_id = "ingest/shopfront", key = "api_token" } }
+    }
+    resources = [
+      {
+        name = "orders", path = "orders", records_path = "data", id_path = "id"
+        incremental = {
+          cursor_path = "updated_at", initial_value = "2024-01-01T00:00:00Z"
+          start_param = "updated_since", end_param = "updated_before", param_format = "iso8601_z"
+          sorted_ascending = true
+        }
+      },
+      { name = "products", path = "catalog/products", records_path = "items", id_path = "sku" },
+    ]
+  }
+
+  silver = {                                            # one typed Iceberg table per bronze table
+    orders = {
+      config = {
+        string_cleaning = { trim = true, null_if = ["", "N/A"] }
+        columns = [
+          { name = "order_id", path = "$.id", type = "string" },
+          { name = "status", path = "$.status", type = "string", case = "lower" },
+          { name = "updated_at", path = "$.updated_at", type = "timestamp" },
+        ]
+        key    = ["order_id"]
+        cursor = "updated_at"                           # scd2 (history) by default
+      }
+    }
+    products = {
+      config = {
+        columns    = [{ name = "sku", path = "$.sku", type = "string" }, { name = "title", path = "$.title", type = "string" }]
+        key        = ["sku"]
+        write_mode = "scd1"
+      }
+    }
   }
 
   schedules = {
-    incremental = { mode = "incremental", tables = ["orders_raw"], schedule = "*/15 * * * *", loop = true }
-    daily_full  = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" }
+    incremental = { mode = "incremental", tables = ["orders"], schedule = "*/15 * * * *", loop = true }
+    daily_full  = { mode = "full", tables = ["products"], schedule = "0 2 * * *" }
   }
 
-  dag_bucket = var.dag_bucket                                       # where the generated DAG YAML goes
+  dag_bucket = var.dag_bucket                           # where the generated DAG YAML goes
 }
 ```
 
 A database source is the same module with `kind = "db"` and a `db` object for its network
-(see [terraform/examples/db](terraform/examples/db/main.tf)). Supported
+(see [terraform/examples/db](terraform/examples/db/inventory.tf)). Supported
 engines: SQL Server, PostgreSQL, MySQL, Oracle and Db2 for LUW (SQLite in tests), read
 through ConnectorX or the engine's own driver.
 
@@ -152,14 +188,12 @@ deploy/
   docker/           one Lambda image per bronze package + pinned, hashed requirements-*.lock
   airflow/          DAG loader (lake_dags.py), callables (lake_airflow.py), defaults.yml for the DAGs folder
 terraform/          deployment modules + examples (lake platform, api and db pipelines)
-config/
-  schemas/          JSON Schemas for the api, db and silver config documents (editor and CI validation)
-  examples/         sample configs: api/, db/, silver/, and stepfunctions/ (db snapshot and backfill state machines)
 scripts/            image smoke tests (smoke_image.py, smoke_db_image.py), bench_split.py, tf_configs.py
-tests/              pytest: api/, db/, silver/, orchestration/, repo/ (docs, schemas, terraform), integration/ (Docker);
-                    shared fixtures (fake API, Spark) in conftest.py
+tests/              pytest: api/, db/, silver/, orchestration/, repo/ (docs, terraform), integration/ (Docker);
+                    shared fixtures (fake API, Spark) in conftest.py; fixtures/configs/: sample configs
+                    (api, db, silver) the tests use, not deployment config
 docs/               all other documentation; start at docs/README.md
-.mise/tasks/        mise tasks (bash): setup, lint, check, bench, lock/*, config/*, test/*, docker/*, silver/*, tf/*, dev/*
+.mise/tasks/        mise tasks (bash): setup, lint, check, bench, lock/*, test/*, docker/*, silver/*, tf/*, dev/*
 .github/            CI workflow (mise tasks only) and Dependabot for Actions
 ```
 
@@ -176,7 +210,6 @@ mise run check                  # lint + tests (Spark and Airflow tests skip unl
 mise run test:spark             # installs pyspark, fetches the Iceberg jar, runs the Spark tests
 mise run test:airflow           # deploy/airflow/ scaffolding tests (installs Airflow 3 and dag-factory)
 mise run test:integration       # bronze_db against docker-compose engines (see docs/testing.md)
-mise run config:validate config/examples/*/*.json   # config files against config/schemas/
 
 mise run silver:package         # build/silver/silver_glue.zip + job scripts for Glue
 mise run silver:args <config.json> --mode full --partition-date 2026-01-02   # print the Glue job arguments
@@ -203,7 +236,8 @@ cfg = SourceConfig.from_json(open("my_db_source.json").read())
 print(run_pipeline(cfg, RunRequest("incremental")))
 ```
 
-Start from [config/examples/api/vendor_orders.json](config/examples/api/vendor_orders.json)
-or [config/examples/db/core_banking.json](config/examples/db/core_banking.json); the keys
+The test samples [tests/fixtures/configs/api/vendor_orders.json](tests/fixtures/configs/api/vendor_orders.json)
+and [tests/fixtures/configs/db/core_banking.json](tests/fixtures/configs/db/core_banking.json)
+are valid starting points (deployed sources are configured in Terraform instead); the keys
 are in [docs/api/configuration.md](docs/api/configuration.md) and
 [docs/db/configuration.md](docs/db/configuration.md).

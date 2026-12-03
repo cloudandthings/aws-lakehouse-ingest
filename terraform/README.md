@@ -18,17 +18,15 @@ modules/
     bronze_db/         component: same, in a VPC, + optional parallel function with paged-snapshot/backfill state machines
     silver/            component: a source's silver configs and its optional custom Glue job (table -> job name map)
     dags/              component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
-    config_dir/        building block: reads a pipeline's config_dir (below)
     glue_job/          building block: one Glue job from the lake's glue_job_defaults and common_arguments
     lambda_function/   building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
     drain_loop/        building block: one function's drain-loop state machine and its failure alarms (no role)
     states_role/       building block: the source's Step Functions role, created (invokes its functions only) or brought in
-examples/
-  walkthrough/         start here: two sources (api shopfront, Postgres inventory) as config_dir folders,
-                       commented step by step (docs/terraform.md explains the concepts)
-  api/                 kind api, vendor: orders_raw (incremental, drain loop), countries_raw (daily full), silver for both
-  db/                  kind db, core_banking: transactions (incremental loop + weekly paged snapshot), branches (daily full),
-                       silver for both, windowed backfill state machine
+examples/              one environment each, commented step by step (docs/terraform.md explains the concepts)
+  api/                 kind api, shopfront: orders (incremental, drain loop), products and customers (daily full),
+                       silver with cleaning, scd2 and scd1, a custom silver job
+  db/                  kind db, inventory (Postgres): stock_movements (incremental loop + weekly paged snapshot),
+                       warehouses (nightly full), silver with cleaning, append and scd2, windowed backfill
 ```
 
 Author a pipeline with `pipeline` (`kind = "api"` or `"db"`); the `_internal/bronze_api` and
@@ -80,37 +78,52 @@ The examples turn the jobs on: `glue_artifacts_dir` points at `mise run silver:p
 ## Pipelines: `pipeline`
 
 A pipeline is one module block ([docs/orchestration/design.md](../docs/orchestration/design.md)
-O1, O8). Terraform renders every runtime document from it: the bronze config (`CONFIG_JSON`),
-each table's silver config and the DAG YAML.
+O1, O8), and the block is the whole source: its bronze config, each table's silver config and
+its schedules are written inline in HCL (O14). Terraform renders every runtime document from
+it: the bronze config (`CONFIG_JSON`), each table's silver config and the DAG YAML. Nothing
+else is read; there is no config folder.
 
 ```hcl
-module "vendor" {
+module "shopfront" {
   source = "../../modules/pipeline"
   kind   = "api"                                     # or "db" (then db = { vpc_id, subnet_ids, ... })
 
-  source_id = "vendor"                               # ^[a-z][a-z0-9_]*$, no "__"
-  config    = jsondecode(file("vendor.json"))        # the bronze config
+  source_id = "shopfront"                            # ^[a-z][a-z0-9_]*$, no "__"
   lake      = module.platform                        # lake_platform outputs
   function  = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
 
+  config = {                                         # the bronze config (docs/api/configuration.md)
+    pipeline_name = "shopfront"
+    client = {
+      base_url = var.shopfront_base_url              # what differs per environment is a variable
+      auth     = { type = "bearer", token = { secret_id = "ingest/shopfront", key = "api_token" } }
+    }
+    resources = [
+      { name = "orders", path = "orders", records_path = "data", id_path = "id", incremental = { ... } },
+      { name = "products", path = "catalog/products", records_path = "items", id_path = "sku" },
+    ]
+  }
+
   silver = {                                         # per bronze table; a table without one has no silver
-    orders_raw    = { config = jsondecode(file("silver_vendor_orders.json")) }
-    countries_raw = { config = jsondecode(file("silver_vendor_countries.json")) }
+    orders   = { config = { columns = [...], key = ["order_id"], cursor = "updated_at" } }
+    products = { config = { columns = [...], key = ["sku"], write_mode = "scd1" } }
   }
   schedules = {                                      # one DAG per group: <source_id>__<group>
-    incremental = { mode = "incremental", tables = ["orders_raw"], schedule = "*/15 * * * *", loop = true }
-    daily_full  = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" }
+    incremental = { mode = "incremental", tables = ["orders"], schedule = "*/15 * * * *", loop = true }
+    daily_full  = { mode = "full", tables = ["products"], schedule = "0 2 * * *" }
   }
-  dag_bucket = "acme-airflow-dags"                   # written to dags/vendor.yaml
+  dag_bucket = "acme-airflow-dags"                   # written to dags/shopfront.yaml
 }
 ```
+
+The examples ([api](examples/api/shopfront.tf), [db](examples/db/inventory.tf)) are this,
+filled in and commented key by key.
 
 | Input | Meaning |
 |---|---|
 | `kind` | `api` (bronze_api: the config has `resources`) or `db` (bronze_db: `tables`). Explicit, never inferred; it picks the bronze component and which of `api` / `db` applies |
 | `source_id` | The bronze `dataset_name` (left out or equal), DAG ids `<source_id>__<group>`, silver tables `silver.<source_id>__<table>`. `^[a-z][a-z0-9_]*$` with no `__`, like every table and group name (O2) |
-| `config_dir` | A folder per source with a folder per table ([below](#one-folder-per-table-config_dir)); `config`, `silver` and `schedules` merge over it |
-| `config` | The bronze config (`config` or `config_dir`, or both). `bucket_url` is always `lake.bronze_root` (a value in the document is replaced) |
+| `config` | Required. The bronze config, in HCL: bronze_api's ([docs/api/configuration.md](../docs/api/configuration.md)) or bronze_db's ([docs/db/configuration.md](../docs/db/configuration.md)). `bucket_url` is always `lake.bronze_root` (a value in the document is replaced); `dataset_name` is the `source_id` (left out or equal) |
 | `lake` | `module.platform` (the `lake_platform` outputs) |
 | `silver` | `{ <table> = { config, custom } }`. `source_id`, `table` and `kind` are filled in (if given they must match). Each rendered config must stay under 100000 bytes of base64 (Glue's argument limit is 260 KB). Tables on the shared job need the platform's `create_silver_job = true` |
 | `custom_job` | `{ script, name, role_arn, arguments, max_retries }`: the pipeline's own Glue job (default name `silver-<source-id>`, the lake's `glue_job_defaults` and Glue role) for tables with `custom = true`. The script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`; the job gets the lake's `common_arguments` (`silver_glue.zip` as `--extra-py-files`), `--bronze_root`, then `arguments` (which override shared ones). Relative `script` paths resolve against the directory Terraform runs in |
@@ -132,55 +145,40 @@ config is the function's `CONFIG_JSON`) and no reserved concurrency, while the i
 function keeps a reserved concurrency of 1. It runs under the main function's role, and its
 state machines under the source's one states role.
 
-### One folder per table: `config_dir`
+### One source per file
 
-Instead of the documents in HCL, a pipeline can read them from a folder
-([docs/orchestration/design.md](../docs/orchestration/design.md) O14). The module is still
-one per source: the tables of a source share a function, its dlt state, its schedule groups,
-its DAG file and its pool.
+Keep each source in its own `.tf` file holding only its module block (`shopfront.tf`,
+`inventory.tf`), so a reader finds a source's ingestion, silver tables and schedules in one
+place. Do not split a source's tables into `locals` in other files, and do not load its config
+from JSON or YAML files: the module block is the source of truth.
+
+What differs between environments is an ordinary Terraform variable used inside the block
+(`base_url = var.shopfront_base_url`), set in each environment's `terraform.tfvars`. Secrets
+are never values: they are `{ secret_id, key }` references, resolved at run time.
+
+**Validation.** Every rule on `config`, `silver` and `schedules` (the table above) is a
+variable validation: a wrong input fails `plan` with that one error, naming the input, and
+nothing that reads it is evaluated (a `.tftest.hcl` names the variable in `expect_failures`).
+Terraform checks shape only: `config.py` judges the rendered `config_json` and
+`silver_configs` outputs (`tf:configs` does it for the examples; the function's
+`{"mode": "validate"}` does it for a db source against the database).
+
+### Several sources, one platform
+
+An environment has one `lake_platform` and one `pipeline` block per source, each in its own
+file, all taking `lake = module.platform`:
 
 ```
-sources/vendor/
-  bronze.yaml                    the bronze config without resources (db: tables)
-  schedules.yaml                 optional: the schedule groups, as `schedules`
-  tables/
-    orders_raw/
-      bronze.yaml                one resource (db: one table entry); its name is the folder
-      silver.yaml                optional: the table's silver config
-    countries_raw/
-      bronze.yaml
+envs/prod/
+  versions.tf, variables.tf, terraform.tfvars
+  platform.tf          module "platform" (lake_platform), the alarm topic
+  shopfront.tf         module "shopfront" (pipeline, kind api)
+  inventory.tf         module "inventory" (pipeline, kind db)
+  outputs.tf           configs, silver_configs, dags, pools, airflow_policy_json per source
 ```
 
-```hcl
-module "vendor" {
-  source = "../../modules/pipeline"
-  kind   = "api"
-
-  source_id  = "vendor"
-  config_dir = "${path.module}/sources/vendor"
-  lake       = module.platform
-  function   = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
-
-  # Optional, per environment: merged over the folder by key.
-  schedules = { incremental = { schedule = "@hourly" } }  # one attribute of one group
-  silver    = { countries_raw = { custom = true } }       # without repeating its config
-  config    = { client = { base_url = "https://dev.vendor.example/v2/" } }  # a whole top-level key
-}
-```
-
-- **Files.** YAML, so JSON works too (`silver.yaml` can be a copy of a silver `.json`). An
-  empty file is an empty map. Table folders match `^[a-z0-9_]+$`; anything else in the
-  folder except `*.md` and dotfiles fails `plan`, so a misspelt `silver.yml` cannot be
-  skipped silently. The table list is sorted by name; a `name` in a table's `bronze.yaml`
-  must equal its folder. `bronze.yaml` may not hold the table list.
-- **Merging.** `config` replaces `bronze.yaml`'s top-level keys whole (it may not hold the
-  table list); `silver` and `schedules` merge per table / group, attribute by attribute. So
-  an environment can change one schedule without restating the group.
-- **Validation.** Every rule on `config`, `silver` and `schedules` (the table above) applies to
-  the merged result, as preconditions on `terraform_data.inputs` (a `.tftest.hcl` names that
-  in `expect_failures`). Terraform checks shape only: `config.py` judges the rendered
-  `config_json` and `silver_configs` outputs, as with `config` (`tf:configs` does it for the
-  examples).
+Sources share only the platform: the bucket, the ECR repositories, the Glue database and the
+shared silver job. Each has its own function(s), dlt state, DAG file and Airflow pool.
 
 ### The DAGs (dag-factory 1.1.0)
 
@@ -305,15 +303,15 @@ it to every invocation. Start it with `{"event": <Lambda event>}`. db: the paral
 has none.
 
 **Paged snapshots** (db, a schedule group with `page_size`): the state machine is
-`config/examples/stepfunctions/db_snapshot.asl.json` rendered with the function ARN and
-`snapshot_max_concurrency` (4) as its `MaxConcurrency`; `tests/repo/test_terraform_examples.py`
-keeps the two identical. It runs on the parallel function (its own `pipeline_name`, no
+`_internal/bronze_db/templates/db_snapshot.asl.json.tftpl` rendered with the function ARN and
+`snapshot_max_concurrency` (4) as its `MaxConcurrency`; `tests/db/test_db_asl.py` renders the
+same template and runs it against the handler. It runs on the parallel function (its own `pipeline_name`, no
 reserved concurrency). Start an execution with
 `{"source_id": "...", "table": "...", "page_size": N}` and optionally `"partition_date"`;
 every page lands under the plan's date.
 
-**Windowed backfills** (db, `db.backfill_state_machine = true`): `config/examples/stepfunctions/db_backfill.asl.json`
-rendered with the function ARN (same identity test). The manual DAG starts it (`mode=backfill`
+**Windowed backfills** (db, `db.backfill_state_machine = true`): `_internal/bronze_db/templates/db_backfill.asl.json.tftpl`
+rendered with the function ARN (tested the same way). The manual DAG starts it (`mode=backfill`
 with `windows`), or start an execution with
 `{"source_id": "...", "table": "...", "windows": N}` and optionally `"partition_date"`;
 every window lands under that one date. Like snapshots it runs on the parallel function;
@@ -341,10 +339,20 @@ terraform apply -var image_tag="$tag"               # everything else
 
 The db example is the same with `db_repository_url` and `mise run docker:build --db`; allow
 both of its `function_security_group_ids` in the database's ingress.
-Repositories are immutable-tagged, so every build needs a new tag. Changing a config is a
-`terraform apply` (it updates the function's `CONFIG_JSON` and the DAG YAML; the next run uses
-them). Create each output `pools` entry in Airflow with 1 slot and attach `airflow_policy_json`
-to the Airflow role. Never
+Repositories are immutable-tagged, so every build needs a new tag.
+
+After the apply, outside Terraform:
+
+- **Secrets:** create the secrets the config references (api: `ingest/shopfront` with
+  `api_token`; db: `ingest/inventory` with `host`, `username`, `password`).
+- **Airflow:** create each output `pools` entry with 1 slot, attach `airflow_policy_json` to
+  the Airflow role, and deploy `deploy/airflow/` once
+  ([docs/orchestration/airflow.md](../docs/orchestration/airflow.md)).
+- **Database check** (db): before the first scheduled run, invoke the function with
+  `{"mode": "validate"}` ([docs/db/preflight.md](../docs/db/preflight.md)).
+
+From then on, changing a source is editing its module block and `terraform apply`: it updates
+the function's `CONFIG_JSON`, the silver configs and the DAG YAML, and the next run uses them. Never
 change `pipeline_name`, `dataset_name` or `bucket_url` of a running source: that restarts
 it from `initial_value`.
 
