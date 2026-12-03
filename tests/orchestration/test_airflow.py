@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import sys
 from datetime import UTC, date, datetime, timedelta
@@ -249,6 +250,65 @@ def test_a_scheduled_run_sends_null_windows(with_airflow, tmp_path):
     event = json.loads(render(dag, dag.get_task("ingest").payload))
 
     assert (event["mode"], event["window_start"], event["window_end"]) == ("incremental", None, None)
+
+
+# --- Extra schedules: trigger DAGs beside the main DAG (spec 6.4) -----------------------------
+
+
+def load_extra_schedule_dags(scaffolding, tmp_path: Path):
+    """tests/fixtures/dags/vendor__orders_raw_extra.yaml: the main DAG and its weekly_full trigger DAG."""
+    text = (ROOT / "tests" / "fixtures" / "dags" / "vendor__orders_raw_extra.yaml").read_text()
+    return scaffolding.load_dags({"vendor__orders_raw": text}, tmp_path / "dags")
+
+
+@pytest.mark.airflow
+def test_the_main_dag_and_its_trigger_dags_load(with_airflow, tmp_path):
+    dags, errors = load_extra_schedule_dags(with_airflow, tmp_path)
+
+    assert errors == []
+    assert set(dags) == {"vendor__orders_raw", "vendor__orders_raw__weekly_full"}
+    trigger = dags["vendor__orders_raw__weekly_full"]
+    assert trigger.schedule == "0 3 * * 0"
+    assert set(trigger.tags) == set(dags["vendor__orders_raw"].tags)
+    [task] = trigger.tasks
+    assert task.trigger_dag_id == "vendor__orders_raw"
+    assert task.conf == {"mode": "full", "loop": False}
+    assert dags["vendor__orders_raw"].max_active_runs == 1
+
+
+@pytest.mark.airflow
+def test_a_run_triggered_with_a_conf_mode_uses_that_mode(with_airflow, tmp_path):
+    """Airflow folds a triggered run's conf into the DAG's params (dag_run_conf_overrides_params):
+    the event, the silver task and the route all see the conf's mode and loop."""
+    dags, _ = load_extra_schedule_dags(with_airflow, tmp_path)
+    main = dags["vendor__orders_raw"]
+    [trigger] = dags["vendor__orders_raw__weekly_full"].tasks
+    conf = trigger.conf
+
+    params = copy.deepcopy(main.params)
+    params.update(conf)  # what a triggered DagRun's params are
+    params.validate()  # the conf's mode is one the Param enum accepts
+    assert params["mode"] == "full"
+
+    run_params = {name: params[name] for name in conf}
+    event = json.loads(render(main, main.get_task("ingest").payload, **run_params))
+    assert event["mode"] == "full"
+    assert render(main, main.get_task("silver__orders_raw").script_args["--mode"], **run_params) == "full"
+    route = main.get_task("ingest_route").op_kwargs
+    assert ingest_route(**{k: render(main, v, **run_params) for k, v in route.items()}) == "ingest"
+
+
+@pytest.mark.airflow
+def test_a_triggered_incremental_run_drains_only_when_its_conf_says_so(with_airflow, tmp_path):
+    dags, _ = load_extra_schedule_dags(with_airflow, tmp_path)
+    main = dags["vendor__orders_raw"]
+    route = main.get_task("ingest_route").op_kwargs
+
+    def routed(**conf):
+        return ingest_route(**{k: render(main, v, **conf) for k, v in route.items()})
+
+    assert routed(mode="incremental", loop=True) == "ingest_loop"
+    assert routed(mode="incremental", loop=False) == "ingest"
 
 
 # --- The examples' rendered configs ----------------------------------------------------------

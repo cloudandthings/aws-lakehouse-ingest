@@ -157,6 +157,57 @@ variable "schedule" {
   }
 }
 
+variable "extra_schedules" {
+  description = "More schedules for the same table, e.g. incremental every 15 minutes plus a weekly full reload: { <key> = { cron, timezone (default UTC), mode (incremental | full), loop, page_size (kind db only) } }. Each renders a trigger DAG <source_id>__<name>__<key> that starts the main DAG with conf { mode, loop, page_size }; the main DAG's max_active_runs = 1 queues a triggered run behind an active one, so the table never ingests twice at once. The key makes part of a DAG id: letters, digits, dashes and single underscores. Typed any so an unknown attribute fails rather than being dropped."
+  type        = any
+  default     = {}
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : try(length(setsubtract(keys(v), ["cron", "timezone", "mode", "loop", "page_size"])) == 0, false)])
+    error_message = "extra_schedules entries' attributes are cron, timezone, mode, loop and page_size."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : can(regex("^[A-Za-z0-9]+([_-][A-Za-z0-9]+)*$", k)) && !strcontains(k, "__")])
+    error_message = "An extra_schedules key becomes part of the DAG id <source_id>__<name>__<key>: letters, digits, dashes and single underscores only."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : try(tostring(v.cron) != "", false)])
+    error_message = "Every extra_schedules entry needs a cron (Airflow cron or preset)."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : contains(["incremental", "full"], try(tostring(v.mode), "-"))])
+    error_message = "extra_schedules mode must be incremental or full (a backfill is a manual run of the main DAG)."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : !try(tobool(v.loop), false) || try(v.mode, null) == "incremental"])
+    error_message = "Only an incremental extra schedule may loop."
+  }
+
+  validation {
+    condition = alltrue([for k, v in var.extra_schedules : try(v.mode, null) != "incremental" || try(var.bronze.standard, null) == null || (
+      try(var.bronze.standard[var.data_source.kind == "db" ? "cursor" : "incremental"], null) != null
+    )])
+    error_message = "An incremental extra schedule needs an incremental entry in bronze.standard (api: incremental; db: cursor): a snapshot runs mode = full only."
+  }
+
+  validation {
+    condition = alltrue([for k, v in var.extra_schedules : !try(tobool(v.loop), false) || var.data_source.kind != "api" || try(var.bronze.standard, null) == null || (
+      try(tobool(var.bronze.standard.incremental.sorted_ascending), false)
+    )])
+    error_message = "loop = true needs bronze.standard.incremental.sorted_ascending = true: split loading is off otherwise, and one run must finish inside the timeout."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : try(v.page_size, null) == null || var.data_source.kind == "db"])
+    error_message = "extra_schedules page_size (a paged snapshot) is for kind = \"db\" only."
+  }
+}
+
 # --- Overrides of the data source's delivery and Airflow defaults ------------------------
 
 variable "dag_bucket" {
