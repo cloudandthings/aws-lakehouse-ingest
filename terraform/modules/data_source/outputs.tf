@@ -56,3 +56,42 @@ output "grants" {
   description = "What the shared function's role was granted, from the data source: S3 prefixes (<bronze_root>/<source_id> and the quarantine folders of its pipelines, <bronze_root>/_quarantine/<source_id>__*) and secret ids. Null without a connection."
   value       = try(local.bronze.grants, null)
 }
+
+output "max_concurrency" {
+  description = "How many ingestions may run against the data source at once (null: unlimited)."
+  value       = var.max_concurrency
+}
+
+output "pool" {
+  description = "The Airflow pool every pipeline's ingest task runs in: name ingest__<source_id>, slots (max_concurrency; -1, Airflow's unlimited, for null), include_deferred (a deferred drain loop holds its slot). Create it in Airflow with these settings."
+  value = {
+    name             = "ingest__${var.source_id}"
+    slots            = coalesce(var.max_concurrency, -1)
+    include_deferred = true
+  }
+}
+
+output "dag_bucket" {
+  description = "Default DAG bucket of the pipelines (null: output only)."
+  value       = var.dag_bucket
+}
+
+output "dag_prefix" {
+  description = "Default key prefix of the pipelines' DAG files."
+  value       = var.dag_prefix
+}
+
+output "airflow" {
+  description = "Default DAG settings of the pipelines (defaults filled in)."
+  value       = var.airflow
+}
+
+output "tags" {
+  description = "Default tags of the pipelines (theirs merge over these)."
+  value       = var.tags
+}
+
+output "airflow_policy_json" {
+  description = "IAM policy document (JSON) for the Airflow role, which lives outside this repo: lambda:InvokeFunction on the shared function, states:StartExecution on the shared drain loop and states:DescribeExecution on its executions. Null without a connection (nothing to call)."
+  value       = local.airflow_policy_json
+}

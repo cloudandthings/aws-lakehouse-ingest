@@ -134,3 +134,104 @@ run "no_client_builds_nothing" {
     error_message = "The data source still identifies itself to its pipelines."
   }
 }
+
+run "pipelines_get_the_pool_and_their_defaults" {
+  command = plan
+
+  variables {
+    source_system_name = "vendor_system"
+    dag_bucket         = "airflow-dags"
+    airflow            = { start_date = "2026-02-01", aws_conn_id = "aws_lake", tags = ["team:x"] }
+    tags               = { team = "x" }
+  }
+
+  assert {
+    condition     = output.pool == { name = "ingest__vendor", slots = 2, include_deferred = true }
+    error_message = "The ingest pool ingest__<source_id>, max_concurrency slots, deferred tasks counted (a drain loop holds its slot)."
+  }
+
+  assert {
+    condition     = output.source_system_name == "vendor_system"
+    error_message = "source_system_name as given."
+  }
+
+  assert {
+    condition     = output.dag_bucket == "airflow-dags" && output.dag_prefix == "dags"
+    error_message = "DAG delivery defaults for the pipelines."
+  }
+
+  assert {
+    condition     = output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake" && output.airflow.tags == tolist(["team:x"]) && output.airflow.silver_pool == null && output.airflow.ingest_timeout_min == 720
+    error_message = "Airflow defaults for the pipelines, with the module's defaults filled in and no silver pool."
+  }
+
+  assert {
+    condition     = output.tags == tomap({ team = "x" }) && output.lake.bronze_root == "s3://lake/bronze"
+    error_message = "Tags and the lake pass through to the pipelines."
+  }
+}
+
+run "unlimited_concurrency" {
+  command = plan
+
+  variables {
+    max_concurrency = null
+  }
+
+  assert {
+    condition     = output.pool.slots == -1 && output.function.reserved_concurrency == null
+    error_message = "max_concurrency = null: an unlimited pool (-1 slots, Airflow's infinite) and an unreserved function."
+  }
+
+  assert {
+    condition     = output.source_system_name == "vendor"
+    error_message = "source_system_name defaults to source_id."
+  }
+}
+
+run "airflow_policy_invokes_the_function_and_starts_the_drain_loop" {
+  command = plan
+
+  assert {
+    condition = jsondecode(output.airflow_policy_json) == {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid      = "InvokeIngestion"
+          Effect   = "Allow"
+          Action   = ["lambda:InvokeFunction"]
+          Resource = ["arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor"]
+        },
+        {
+          Sid      = "StartIngestion"
+          Effect   = "Allow"
+          Action   = ["states:StartExecution"]
+          Resource = ["arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-vendor-loop"]
+        },
+        {
+          Sid      = "WatchIngestion"
+          Effect   = "Allow"
+          Action   = ["states:DescribeExecution"]
+          Resource = ["arn:aws:states:eu-west-1:123456789012:execution:bronze-api-vendor-loop:*"]
+        },
+      ]
+    }
+    error_message = "The Airflow role may invoke the shared function, start the shared drain loop and watch its executions, nothing else."
+  }
+}
+
+run "no_client_no_airflow_policy" {
+  command = plan
+
+  variables {
+    client                    = null
+    function                  = null
+    create_function_role      = false
+    create_state_machine_role = false
+  }
+
+  assert {
+    condition     = output.airflow_policy_json == null && output.pool.name == "ingest__vendor"
+    error_message = "Without a client there is nothing to invoke: no policy, but the pool still serves custom-ingestion pipelines."
+  }
+}
