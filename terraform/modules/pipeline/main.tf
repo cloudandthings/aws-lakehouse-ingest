@@ -18,7 +18,7 @@ locals {
 
   # The full bronze config of a standard pipeline: the data source's connection (secret
   # references unresolved) and the pipeline's one table. Its DAG sends it inline in the event.
-  bronze_config = {
+  bronze_config = try(var.bronze.standard, null) == null ? null : {
     pipeline_name               = local.dlt_pipeline_name
     dataset_name                = local.source_id
     bucket_url                  = var.data_source.lake.bronze_root
@@ -69,9 +69,12 @@ locals {
 }
 
 locals {
+  # Custom ingestion (spec 8): the operator's own function, its config passed through verbatim.
+  custom_ingest = try(var.bronze.custom, null)
+
   # api: a resource with `incremental`; db: a table with a `cursor`. Anything else is a snapshot,
-  # which runs mode = full only.
-  incremental = try(var.bronze.standard[var.data_source.kind == "db" ? "cursor" : "incremental"], null) != null
+  # which runs mode = full only. A custom function decides for itself: every mode is offered.
+  incremental = local.custom_ingest != null || try(var.bronze.standard[var.data_source.kind == "db" ? "cursor" : "incremental"], null) != null
 }
 
 # The main DAG <source_id>__<name>, in the pipeline's own DAG file <dag_prefix>/<source_id>__<name>.yaml.
@@ -85,10 +88,10 @@ module "dags" {
   pipeline = {
     name               = var.name
     source_system_name = var.data_source.source_system_name
-    bronze             = "standard"
-    config             = jsonencode(local.bronze_config)
+    bronze             = local.custom_ingest == null ? "standard" : "custom"
+    config             = local.custom_ingest == null ? jsonencode(local.bronze_config) : jsonencode(try(local.custom_ingest.config, {}))
     # Without a function, bronze.standard's validation fails the plan: these are never used null.
-    function_arn    = try(var.data_source.function.arn, null)
+    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_ingest.function_arn
     drain_loop_arn  = try(var.data_source.drain_loop.arn, null)
     pool            = var.data_source.pool.name
     modes           = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
@@ -106,7 +109,7 @@ module "dags" {
     } : null
   }
 
-  lambda_timeout_s = try(var.data_source.function.timeout_s, 900)
+  lambda_timeout_s = local.custom_ingest == null ? try(var.data_source.function.timeout_s, 900) : local.custom_ingest.timeout_s
   dag_bucket       = local.dag_bucket
   dag_prefix       = local.dag_prefix
   airflow          = local.airflow

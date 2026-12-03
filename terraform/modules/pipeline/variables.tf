@@ -42,11 +42,6 @@ variable "bronze" {
   }
 
   validation {
-    condition     = try(var.bronze.custom, null) == null
-    error_message = "bronze.custom (custom ingestion) is not built yet: use bronze.standard."
-  }
-
-  validation {
     condition     = try(var.bronze.standard, null) == null || var.data_source.client != null || var.data_source.connection != null
     error_message = "bronze.standard runs on the data source's shared function: the data source needs a connection (client for api, connection for db). Without one, only custom ingestion may use it."
   }

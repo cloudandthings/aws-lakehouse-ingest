@@ -11,6 +11,9 @@ locals {
   pipeline_event = local.p == null ? null : join("", [
     "{",
     "\"source_id\": ${jsonencode(var.source_id)}, ",
+    # A custom function (spec 8.2) also gets its table and where bronze lands: it has no
+    # standard config to read them from.
+    try(local.p.bronze, null) == "custom" ? "\"table\": ${jsonencode(local.p.name)}, \"bronze_root\": ${jsonencode(var.lake.bronze_root)}, " : "",
     "\"mode\": \"{{ params.mode }}\", ",
     "\"window_start\": {{ params.window_start | tojson }}, ",
     "\"window_end\": {{ params.window_end | tojson }}, ",
