@@ -1,0 +1,52 @@
+# A database source, end to end: one environment (one copy of this folder, one state, one
+# terraform.tfvars). Read the files in this order; each explains what it does.
+#
+#   versions.tf, variables.tf   step 0: provider and the inputs that differ per environment
+#   platform.tf                 step 1: the shared lake platform (this file)
+#   inventory.tf                step 2: the source: bronze, silver and schedules in one module block
+#   outputs.tf                  step 3: what to inspect after `terraform plan` and hand over
+#   tests/plan.tftest.hcl       an offline plan of all of it (mocked AWS)
+#
+# The API flavour of the same is ../api (it also shows a custom silver job). Concepts:
+# docs/terraform.md. Before the first scheduled run, invoke the function with
+# {"mode": "validate"} to check the database side (docs/db/preflight.md).
+#
+# A function needs its image in ECR before it can be created, so the first apply is two-phase
+# (terraform/README.md).
+
+# STEP 1 — the lake platform: created ONCE per environment, shared by every source.
+#
+# module "platform" creates (terraform/README.md "The lake platform"):
+#   - the lake bucket, with prefixes bronze/, silver/, artifacts/
+#   - two ECR repositories: one for the bronze_api image, one for bronze_db
+#   - the Glue database `silver` and a Glue role
+#   - the shared silver Glue job (runs every table's silver config) and the Iceberg maintenance job
+#   - the weekly maintenance DAG, written to dag_bucket beside the sources' DAGs
+#
+# Every source takes `lake = module.platform`. More sources in the same environment are more
+# module blocks with the same `lake` (terraform/README.md "Several sources, one platform").
+
+module "platform" {
+  source = "../../modules/lake_platform"
+
+  # Roles are off by default. Created here so the example applies on its own; production
+  # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).
+  create_glue_role = true
+
+  name_prefix        = var.name_prefix
+  glue_artifacts_dir = var.glue_artifacts_dir # `mise run silver:package` output, uploaded to artifacts/glue/
+  dag_bucket         = var.dag_bucket
+}
+
+# Alarms (Lambda errors, failed state machines, failed snapshots and backfills) go here.
+resource "aws_sns_topic" "alarms" {
+  name = "${var.name_prefix}-ingest-alarms"
+}
+
+resource "aws_sns_topic_subscription" "alarm_email" {
+  count = var.alarm_email == null ? 0 : 1
+
+  topic_arn = aws_sns_topic.alarms.arn
+  protocol  = "email"
+  endpoint  = var.alarm_email
+}
