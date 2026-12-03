@@ -65,6 +65,8 @@ def session(warehouse: str) -> SparkSession:
         .config("spark.sql.extensions", ICEBERG_EXTENSIONS)  # takes effect only when this creates the session
         .getOrCreate()
     )
+    # S12: cleaning casts offset-less text and naive timestamps in this zone, then moves them with
+    # to_utc_timestamp, which reads them as UTC wall clock; any other zone shifts them (a test guards it)
     spark.conf.set("spark.sql.session.timeZone", "UTC")
     spark.conf.set("spark.sql.ansi.enabled", "true")  # S3: a bad cast in `derived` or `filter` fails the run
     if spark.conf.get(f"spark.sql.catalog.{CATALOG}", None) is None:
