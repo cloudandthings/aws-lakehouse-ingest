@@ -268,6 +268,27 @@ run "connection_is_db_only" {
   expect_failures = [var.connection]
 }
 
+run "db_networking_is_db_only" {
+  command = plan
+
+  variables {
+    db = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"], cidr_blocks = ["10.0.0.10/32"], port = 5432 }
+  }
+
+  expect_failures = [var.db]
+}
+
+run "state_machines_are_db_only" {
+  command = plan
+
+  variables {
+    snapshot_state_machine = {}
+    backfill_state_machine = {}
+  }
+
+  expect_failures = [var.snapshot_state_machine, var.backfill_state_machine]
+}
+
 run "client_is_api_only" {
   command = plan
 

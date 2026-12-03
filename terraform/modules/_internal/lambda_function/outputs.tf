@@ -42,3 +42,13 @@ output "architecture" {
   description = "Instruction set the function runs on (arm64 or x86_64)."
   value       = one(aws_lambda_function.this.architectures)
 }
+
+output "vpc_config" {
+  description = "Subnets and security groups the function runs in (null outside a VPC)."
+  value       = var.vpc_config
+}
+
+output "reserved_concurrency" {
+  description = "The function's reserved concurrency (null: unreserved)."
+  value       = aws_lambda_function.this.reserved_concurrent_executions == -1 ? null : aws_lambda_function.this.reserved_concurrent_executions
+}

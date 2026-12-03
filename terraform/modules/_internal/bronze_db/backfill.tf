@@ -13,7 +13,7 @@ resource "aws_sfn_state_machine" "backfill" {
   role_arn = local.state_machine_role_arn
   definition = templatefile("${path.module}/templates/db_backfill.asl.json.tftpl", {
     function_arn    = module.parallel[0].function_arn
-    forward_config  = var.forward_config
+    forward_config  = local.forward_config
     max_concurrency = var.backfill_max_concurrency
   })
   tags = var.tags
@@ -23,7 +23,7 @@ resource "aws_cloudwatch_metric_alarm" "backfill_failed" {
   count = var.backfill_state_machine ? 1 : 0
 
   alarm_name          = "${local.functions.parallel.name}-backfill-failed"
-  alarm_description   = "A windowed backfill of ${local.functions.parallel.pipeline_name} failed. Backfill is stateless and appends: clear the run date's mode=backfill partition before re-running."
+  alarm_description   = "A windowed backfill of ${local.parallel_subject} failed. Backfill is stateless and appends: clear the run date's mode=backfill partition before re-running."
   namespace           = "AWS/States"
   metric_name         = "ExecutionsFailed"
   dimensions          = { StateMachineArn = aws_sfn_state_machine.backfill[0].arn }
