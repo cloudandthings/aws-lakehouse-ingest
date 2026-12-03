@@ -168,3 +168,26 @@ def test_config_validation(mutate, match):
 def test_run_request_validation(ev, match):
     with pytest.raises(ConfigError, match=match):
         RunRequest.from_event(ev)
+
+
+def test_handler_inline_config_one_resource_incremental_without_config_json(bucket, api, tmp_path, monkeypatch):
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    monkeypatch.delenv("CONFIG_JSON", raising=False)
+    monkeypatch.delenv("CONFIG_URI", raising=False)
+    api.upsert(event(1, "2026-11-20T08:00:00Z"))
+    cfg = make_config(bucket, api.base_url, pipeline_name="vendor__events_raw")
+    assert len(cfg["resources"]) == 1
+    result = handler({"config": cfg, "source_id": "vendor"}, FakeContext())
+    assert result["mode"] == "incremental" and result["rows"] == {"events_raw": 1}
+    assert handler({"config": cfg, "source_id": "vendor"}, FakeContext())["is_empty"]
+
+
+def test_handler_inline_config_one_resource_full_without_config_json(bucket, api, tmp_path, monkeypatch):
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    monkeypatch.delenv("CONFIG_JSON", raising=False)
+    monkeypatch.delenv("CONFIG_URI", raising=False)
+    api.upsert(event(1, "2026-11-20T08:00:00Z"))
+    cfg = make_config(bucket, api.base_url, pipeline_name="vendor__events_raw")
+    del cfg["resources"][0]["incremental"]
+    result = handler({"config": cfg, "source_id": "vendor", "mode": "full"}, FakeContext())
+    assert result["mode"] == "full" and result["rows"] == {"events_raw": 1}

@@ -15,4 +15,5 @@ def test_template_has_no_other_interpolations(template):
     text = (TEMPLATES / template).read_text()
     for var in ("${function_arn}", "${max_concurrency}"):
         text = text.replace(var, "")
+    text = text.replace("%{ if forward_config }", "").replace("%{ endif }", "")  # the one directive
     assert "${" not in text and "%{" not in text
