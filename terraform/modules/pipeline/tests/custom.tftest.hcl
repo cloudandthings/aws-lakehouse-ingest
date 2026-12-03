@@ -57,7 +57,7 @@ variables {
 
   # The pipeline: orders through the operator's own function, with its own config (secret
   # references and all, passed through verbatim).
-  name = "orders_custom"
+  name = "orders_raw"
   bronze = {
     custom = {
       function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"
@@ -85,7 +85,6 @@ run "ingest_invokes_the_custom_function" {
 
   variables {
     data_source = run.data_source
-    name        = "orders_raw"
     schedule    = { cron = "0 * * * *", mode = "incremental" }
   }
 
@@ -139,4 +138,182 @@ run "ingest_invokes_the_custom_function" {
     condition     = output.bronze_config == null
     error_message = "A custom pipeline renders no standard bronze config."
   }
+}
+
+# --- A data source without a connection: only custom ingestion may use it ---------------------
+
+run "data_source_without_client" {
+  command = plan
+
+  module {
+    source = "../data_source"
+  }
+
+  variables {
+    client                    = null
+    function                  = null
+    create_function_role      = false
+    create_state_machine_role = false
+  }
+}
+
+run "custom_on_a_data_source_without_a_connection" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_without_client
+    schedule    = { cron = "@daily", mode = "full" }
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].function_name == "arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].pool == "ingest__vendor"
+    )
+    error_message = "A data source with no connection (no shared function) runs custom pipelines, in its ingest pool."
+  }
+
+  assert {
+    condition     = sort(keys(yamldecode(output.dag_yaml).vendor__orders_raw.params)) == tolist(["force_ingest", "mode", "run_date", "window_end", "window_start"])
+    error_message = "No page_size or windows param: the paged-snapshot and windowed-backfill state machines need the standard function."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.params.mode.enum == ["incremental", "full", "backfill"]
+    error_message = "The custom function decides what each mode means: every mode is offered."
+  }
+}
+
+run "db_data_source_without_connection" {
+  command = plan
+
+  module {
+    source = "../data_source"
+  }
+
+  variables {
+    kind                      = "db"
+    client                    = null
+    function                  = null
+    create_function_role      = false
+    create_state_machine_role = false
+  }
+}
+
+run "custom_on_a_db_data_source" {
+  command = plan
+
+  variables {
+    data_source = run.db_data_source_without_connection
+    silver      = null
+    schedule    = { cron = "@daily", mode = "full" }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tags == ["source:vendor", "source_system:vendor", "kind:db", "bronze:custom"]
+    error_message = "A custom pipeline keeps its data source's kind (silver reads it with that kind's reader)."
+  }
+}
+
+# --- Validation failures ----------------------------------------------------------------------
+
+run "custom_rejects_unknown_attributes" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:mine", timeout_s = 600, memory_mb = 512 } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_needs_a_function_arn" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { timeout_s = 600 } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_function_arn_is_a_lambda_arn" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "vendor-orders-ingest", timeout_s = 600 } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_needs_a_timeout" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:mine" } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_timeout_is_a_lambda_timeout" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:mine", timeout_s = 901 } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_rejects_page_size" {
+  command = plan
+
+  variables {
+    data_source = run.db_data_source_without_connection
+    silver      = null
+    schedule    = { cron = "@weekly", mode = "full", page_size = 100000 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "custom_rejects_an_extra_schedules_page_size" {
+  command = plan
+
+  variables {
+    data_source     = run.db_data_source_without_connection
+    silver          = null
+    extra_schedules = { weekly = { cron = "@weekly", mode = "full", page_size = 100000 } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "custom_loop_needs_the_data_sources_drain_loop" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_without_client
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "custom_extra_loop_needs_the_data_sources_drain_loop" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source_without_client
+    extra_schedules = { often = { cron = "*/15 * * * *", mode = "incremental", loop = true } }
+  }
+
+  expect_failures = [var.extra_schedules]
 }

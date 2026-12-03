@@ -28,7 +28,7 @@ variable "name" {
 }
 
 variable "bronze" {
-  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom (not built yet). Typed any so an unknown attribute fails rather than being dropped."
+  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom ({ function_arn, timeout_s, config }: your own Lambda function, docs/bronze-contract.md \"Custom ingestion\": the DAG invokes it with the standard event plus table and bronze_root, config passed through verbatim with secret references unresolved, and waits timeout_s plus a minute; no page_size or windows). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
 
   validation {
@@ -39,6 +39,24 @@ variable "bronze" {
   validation {
     condition     = try(length([for k, v in var.bronze : k if v != null]) == 1, false)
     error_message = "bronze must set exactly one of standard or custom."
+  }
+
+  validation {
+    condition = try(var.bronze.custom, null) == null || (
+      can(keys(var.bronze.custom))
+      && length(setsubtract(try(keys(var.bronze.custom), []), ["function_arn", "timeout_s", "config"])) == 0
+    )
+    error_message = "bronze.custom's attributes are function_arn, timeout_s and config."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom, null) == null || can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]{1,64}(:[A-Za-z0-9_$-]+)?$", var.bronze.custom.function_arn))
+    error_message = "bronze.custom needs function_arn: the ARN of your Lambda function (arn:aws:lambda:<region>:<account>:function:<name>[:<alias or version>])."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom, null) == null || try(var.bronze.custom.timeout_s >= 1 && var.bronze.custom.timeout_s <= 900 && floor(var.bronze.custom.timeout_s) == var.bronze.custom.timeout_s, false)
+    error_message = "bronze.custom needs timeout_s, your function's timeout in whole seconds (1 to 900): the DAG waits that long, plus a minute, for the invocation."
   }
 
   validation {
@@ -150,6 +168,16 @@ variable "schedule" {
     condition     = var.schedule == null || try(var.schedule.page_size, null) == null || var.data_source.kind == "db"
     error_message = "schedule.page_size (a paged snapshot) is for kind = \"db\" only."
   }
+
+  validation {
+    condition     = var.schedule == null || try(var.schedule.page_size, null) == null || try(var.bronze.custom, null) == null
+    error_message = "schedule.page_size is for standard ingestion only: the paged-snapshot state machine runs the data source's shared function, not bronze.custom's."
+  }
+
+  validation {
+    condition     = var.schedule == null || !try(tobool(var.schedule.loop), false) || try(var.bronze.custom, null) == null || try(var.data_source.drain_loop, null) != null
+    error_message = "loop = true on custom ingestion runs the data source's shared drain loop, which only a data source with a connection has."
+  }
 }
 
 variable "extra_schedules" {
@@ -200,6 +228,16 @@ variable "extra_schedules" {
   validation {
     condition     = alltrue([for k, v in var.extra_schedules : try(v.page_size, null) == null || var.data_source.kind == "db"])
     error_message = "extra_schedules page_size (a paged snapshot) is for kind = \"db\" only."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : try(v.page_size, null) == null || try(var.bronze.custom, null) == null])
+    error_message = "extra_schedules page_size is for standard ingestion only: the paged-snapshot state machine runs the data source's shared function, not bronze.custom's."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : !try(tobool(v.loop), false) || try(var.bronze.custom, null) == null || try(var.data_source.drain_loop, null) != null])
+    error_message = "loop = true on custom ingestion runs the data source's shared drain loop, which only a data source with a connection has."
   }
 }
 
