@@ -84,6 +84,7 @@ run "snapshot" {
     condition = aws_sfn_state_machine.snapshot[0].definition == templatefile("templates/db_snapshot.asl.json.tftpl", {
       function_arn    = module.parallel[0].function_arn
       max_concurrency = 4
+      forward_config  = false
     })
     error_message = "The state machine is templates/db_snapshot.asl.json.tftpl on the parallel function, MaxConcurrency 4 by default."
   }
@@ -91,6 +92,53 @@ run "snapshot" {
   assert {
     condition     = aws_cloudwatch_metric_alarm.snapshot_failed[0].metric_name == "ExecutionsFailed" && aws_cloudwatch_metric_alarm.snapshot_failed[0].namespace == "AWS/States"
     error_message = "The snapshot state machine alarms on a failed execution."
+  }
+}
+
+run "snapshot_forwards_config" {
+  command = plan
+
+  variables {
+    snapshot_state_machine = true
+    forward_config         = true
+  }
+
+  assert {
+    condition     = aws_sfn_state_machine.snapshot[0].definition == templatefile("templates/db_snapshot.asl.json.tftpl", { function_arn = module.parallel[0].function_arn, max_concurrency = 4, forward_config = true })
+    error_message = "forward_config renders the template with its config forwarding on."
+  }
+
+  assert {
+    condition     = strcontains(aws_sfn_state_machine.snapshot[0].definition, "\"config.$\": \"$.config\"")
+    error_message = "With forward_config the snapshot payloads carry the execution input's config."
+  }
+}
+
+run "backfill_forwards_config" {
+  command = plan
+
+  variables {
+    backfill_state_machine = true
+    forward_config         = true
+  }
+
+  assert {
+    condition     = strcontains(aws_sfn_state_machine.backfill[0].definition, "\"config.$\": \"$.config\"")
+    error_message = "With forward_config the backfill payloads carry the execution input's config."
+  }
+}
+
+run "no_config_forwarding_by_default" {
+  command = plan
+
+  variables {
+    snapshot_state_machine = true
+    backfill_state_machine = true
+  }
+
+  assert {
+    condition     = !strcontains(aws_sfn_state_machine.snapshot[0].definition, "config.$") && !strcontains(aws_sfn_state_machine.backfill[0].definition, "config.$")
+    error_message = "The forwarding switch is off by default: no config in the payloads."
   }
 }
 
@@ -105,6 +153,7 @@ run "backfill" {
     condition = aws_sfn_state_machine.backfill[0].definition == templatefile("templates/db_backfill.asl.json.tftpl", {
       function_arn    = module.parallel[0].function_arn
       max_concurrency = 4
+      forward_config  = false
     })
     error_message = "The state machine is templates/db_backfill.asl.json.tftpl on the parallel function, MaxConcurrency 4 by default."
   }

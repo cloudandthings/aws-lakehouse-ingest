@@ -126,6 +126,12 @@ variable "backfill_state_machine" {
   default     = false
 }
 
+variable "forward_config" {
+  description = "Forward the execution input's `config` (the inline bronze config) into every Lambda payload the snapshot and backfill state machines build, for a shared function that has no CONFIG_JSON. Off: the payloads are unchanged."
+  type        = bool
+  default     = false
+}
+
 variable "backfill_max_concurrency" {
   description = "Windows in flight at once. Bounds the load on the source database."
   type        = number

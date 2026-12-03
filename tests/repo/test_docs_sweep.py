@@ -20,6 +20,28 @@ def test_docs_guide_lists_every_doc():
     assert not missing, f"not listed in docs/README.md: {missing}"
 
 
+def _slug(heading: str) -> str:
+    """GitHub's anchor for a Markdown heading."""
+    return re.sub(r"[^\w\- ]", "", heading.strip().lower()).replace(" ", "-")
+
+
+def test_superseded_decisions_point_to_the_decision_that_replaces_them():
+    """A design doc marks a decision it replaces with `Superseded by [O16](#o16-...)` (or
+    `Superseded in part by`). The link must resolve to a decision heading in the same file whose
+    number is the one the link names, so a reader of the old decision always reaches the new one."""
+    links = 0
+    for f in sorted(DOCS.rglob("design.md")):
+        text = f.read_text()
+        headings = {_slug(h): h for h in re.findall(r"^#+ (.+)$", text, re.M)}
+        for m in re.finditer(r"Superseded (?:in part )?by \[(\w+)\]\(#([\w-]+)\)", text):
+            links += 1
+            number, anchor = m.groups()
+            where = f"{f.relative_to(ROOT)}: superseded by {number}"
+            assert anchor in headings, f"{where}: no heading for #{anchor}"
+            assert headings[anchor].startswith(f"{number}. "), f"{where}: #{anchor} is {headings[anchor]!r}"
+    assert links, "found no superseded decision: the pattern no longer matches"
+
+
 def _variables() -> set[str]:
     names = set()
     for f in (TF / "modules").rglob("variables.tf"):

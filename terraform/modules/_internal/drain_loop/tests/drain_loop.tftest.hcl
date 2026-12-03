@@ -85,6 +85,15 @@ run "loop" {
   }
 }
 
+run "loop_passes_the_whole_event_through" {
+  command = plan
+
+  assert {
+    condition     = jsondecode(aws_sfn_state_machine.this.definition).States.Run.Parameters["Payload.$"] == "$.event" && jsondecode(aws_sfn_state_machine.this.definition).States.Again.Parameters["event.$"] == "$.event"
+    error_message = "The loop sends the whole event (including an inline config) on every iteration and keeps it between them."
+  }
+}
+
 run "needs_a_role" {
   command = plan
 
