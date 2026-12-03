@@ -162,6 +162,17 @@ def test_valid_example_configs_pass(tmp_path):
     assert tf_configs.check_outputs(outputs(), tmp_path / "dags") == []
 
 
+def test_a_pipeline_modules_rendered_configs_pass(tmp_path):
+    """terraform/modules/pipeline/tests/api.tftest.hcl asserts its rendered configs equal these
+    fixtures: a one-resource bronze config named <source_id>__<name>, and its silver config."""
+    rendered = outputs(
+        configs={"vendor__orders_raw": example("vendor__orders_raw.json")},
+        silver_configs={"vendor__orders_raw": {"orders_raw": example("silver_vendor_orders.json")}},
+    )
+    assert tf_configs.check_outputs(rendered, tmp_path / "dags") == []
+    assert len(json.loads(example("vendor__orders_raw.json"))["resources"]) == 1
+
+
 def test_an_invalid_bronze_config_names_its_source(tmp_path):
     bad = json.loads(example("core_banking.json")) | {"surprise": 1}
     configs = {"vendor": example("vendor.json"), "core_banking": json.dumps(bad)}
