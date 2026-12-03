@@ -57,3 +57,42 @@ locals {
     page_size = try(tonumber(var.schedule.page_size), null)
   }
 }
+
+locals {
+  # api: a resource with `incremental`; db: a table with a `cursor`. Anything else is a snapshot,
+  # which runs mode = full only.
+  incremental = try(var.bronze.standard[var.data_source.kind == "db" ? "cursor" : "incremental"], null) != null
+}
+
+# The main DAG <source_id>__<name>, in the pipeline's own DAG file <dag_prefix>/<source_id>__<name>.yaml.
+module "dags" {
+  source = "../_internal/dags"
+
+  source_id = local.source_id
+  kind      = var.data_source.kind
+  lake      = var.data_source.lake
+
+  pipeline = {
+    name               = var.name
+    source_system_name = var.data_source.source_system_name
+    bronze             = "standard"
+    config             = jsonencode(local.bronze_config)
+    # Without a function, bronze.standard's validation fails the plan: these are never used null.
+    function_arn   = try(var.data_source.function.arn, null)
+    drain_loop_arn = try(var.data_source.drain_loop.arn, null)
+    pool           = var.data_source.pool.name
+    modes          = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
+    default_mode   = local.incremental ? "incremental" : "full"
+    schedule       = local.schedule == null ? null : { for k, v in local.schedule : k => v if k != "page_size" }
+    silver = local.silver_config == null ? null : {
+      config   = jsonencode(local.silver_config)
+      job_name = var.data_source.lake.silver_job_name
+    }
+  }
+
+  lambda_timeout_s = try(var.data_source.function.timeout_s, 900)
+  dag_bucket       = local.dag_bucket
+  dag_prefix       = local.dag_prefix
+  airflow          = local.airflow
+  tags             = local.tags
+}

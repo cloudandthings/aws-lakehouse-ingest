@@ -23,11 +23,13 @@ variable "lake" {
 variable "silver_configs" {
   description = "Rendered silver config (JSON) per bronze table: the silver component's pipeline_configs. One Glue task per table; its `glue` sizes the run."
   type        = map(string)
+  default     = {}
 }
 
 variable "silver_jobs" {
   description = "Glue job name per silver table (same keys as silver_configs): the silver component's job_names."
   type        = map(string)
+  default     = {}
 }
 
 variable "groups" {
@@ -44,6 +46,7 @@ variable "groups" {
       wrap   = optional(bool, false)
     })
   }))
+  default = {}
 }
 
 variable "manual" {
@@ -52,6 +55,32 @@ variable "manual" {
     function_arn               = string
     incremental_tables         = list(string)
     backfill_state_machine_arn = optional(string)
+  })
+  default = null
+}
+
+variable "pipeline" {
+  description = "One pipeline's DAG file (docs/orchestration/design.md O16) instead of a source's groups and manual DAG (leave those empty): its main DAG <source_id>__<name>. name is the table; source_system_name and bronze (standard | custom) are tags; config is the bronze config (JSON) the event carries inline; function_arn is what ingest invokes, drain_loop_arn what ingest_loop starts (schedule.loop); pool is the ingest pool; modes are the mode param's choices and default_mode its default when there is no schedule; schedule null is manual runs only; silver null is no silver task."
+  type = object({
+    name               = string
+    source_system_name = string
+    bronze             = string
+    config             = string
+    function_arn       = string
+    drain_loop_arn     = optional(string)
+    pool               = string
+    modes              = list(string)
+    default_mode       = string
+    schedule = optional(object({
+      cron     = string
+      timezone = string
+      mode     = string
+      loop     = bool
+    }))
+    silver = optional(object({
+      config   = string
+      job_name = string
+    }))
   })
   default = null
 }
@@ -68,7 +97,7 @@ variable "dag_bucket" {
 }
 
 variable "dag_prefix" {
-  description = "Key prefix of the DAG YAML: <dag_prefix>/<source_id>.yaml."
+  description = "Key prefix of the DAG YAML: <dag_prefix>/<source_id>.yaml (a pipeline's: <dag_prefix>/<source_id>__<name>.yaml)."
   type        = string
   default     = "dags"
 }
@@ -81,6 +110,7 @@ variable "airflow" {
     ingest_needed_callable = optional(string, "lake_airflow.ingest_needed")
     ingest_route_callable  = optional(string, "lake_airflow.ingest_route")
     pool                   = optional(string)
+    silver_pool            = optional(string)
     ingest_timeout_min     = optional(number, 720)
     aws_conn_id            = optional(string)
   })

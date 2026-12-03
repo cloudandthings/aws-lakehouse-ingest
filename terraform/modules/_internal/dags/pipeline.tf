@@ -1,0 +1,71 @@
+# One pipeline's DAG file (docs/orchestration/design.md O16): its main DAG <source_id>__<name>,
+# ingest_needed -> ingest -> silver__<name>. Rendered instead of a source's group and manual DAGs
+# (main.tf) when var.pipeline is set.
+
+locals {
+  p = var.pipeline
+
+  # The event both targets get: the mode and window params, the run date and the pipeline's whole
+  # bronze config inline (O16), so the shared function needs no CONFIG_JSON. A Jinja template; the
+  # config sits in a raw block, so nothing in it is read as Jinja.
+  pipeline_event = local.p == null ? null : join("", [
+    "{",
+    "\"source_id\": ${jsonencode(var.source_id)}, ",
+    "\"mode\": \"{{ params.mode }}\", ",
+    "\"window_start\": {{ params.window_start | tojson }}, ",
+    "\"window_end\": {{ params.window_end | tojson }}, ",
+    "\"partition_date\": \"${local.run_date}\", ",
+    "\"config\": {% raw %}${try(local.p.config, "")}{% endraw %}",
+    "}",
+  ])
+
+  pipeline_ingest = local.p == null ? null : merge(local.aws_conn, {
+    task_id         = "ingest"
+    operator        = local.lambda_operator
+    function_name   = local.p.function_arn
+    payload         = local.pipeline_event
+    botocore_config = local.lambda_botocore
+    dependencies    = ["ingest_needed"]
+  })
+
+  pipeline_silver = try(local.p.silver, null) == null ? null : merge(local.aws_conn, {
+    task_id  = "silver__${local.p.name}"
+    operator = "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
+    job_name = local.p.silver.job_name
+    script_args = {
+      "--pipeline_config" = base64encode(local.p.silver.config)
+      "--mode"            = "{{ params.mode }}"
+      "--partition_date"  = local.run_date
+      "--bronze_root"     = var.lake.bronze_root
+      "--warehouse"       = var.lake.warehouse
+    }
+    # Sizing per run (S9), from the config's `glue` (defaults as silver.config).
+    run_job_kwargs = {
+      WorkerType      = try(jsondecode(local.p.silver.config).glue.worker_type, "G.1X")
+      NumberOfWorkers = try(jsondecode(local.p.silver.config).glue.workers, 2)
+      Timeout         = try(jsondecode(local.p.silver.config).glue.timeout_min, 60)
+    }
+    wait_for_completion = true
+    deferrable          = true
+    # A skipped ingest (a past run_date, O5) still runs silver against that date's bronze.
+    trigger_rule = "none_failed"
+    dependencies = ["ingest"]
+  })
+
+  pipeline_dags = local.p == null ? {} : {
+    "${var.source_id}__${local.p.name}" = {
+      start_date      = var.airflow.start_date
+      catchup         = false
+      max_active_runs = 1
+      schedule        = try(local.p.schedule.cron, null)
+      timezone        = try(local.p.schedule.timezone, "UTC")
+      tasks = concat(
+        [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, force_ingest = "{{ params.force_ingest }}" } })],
+        [local.pipeline_ingest],
+        local.pipeline_silver == null ? [] : [local.pipeline_silver],
+      )
+    }
+  }
+
+  pipeline_dag_key = local.p == null ? null : "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}__${local.p.name}.yaml"
+}

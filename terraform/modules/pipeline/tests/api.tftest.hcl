@@ -504,3 +504,50 @@ run "page_size_is_db_only" {
 
   expect_failures = [var.schedule]
 }
+
+# --- The main DAG: one file per pipeline, <dag_prefix>/<source_id>__<name>.yaml -----------------
+
+run "main_dag" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "0 * * * *", mode = "incremental" }
+  }
+
+  assert {
+    condition     = output.dag_ids == tolist(["vendor__orders_raw"])
+    error_message = "One main DAG, <source_id>__<name>."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__orders_raw.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__orders_raw"]
+    error_message = "ingest_needed -> ingest -> silver__<name>."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].operator == "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].function_name == "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].dependencies == ["ingest_needed"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].botocore_config == { read_timeout = 960, connect_timeout = 30, tcp_keepalive = true, retries = { total_max_attempts = 1 } }
+    )
+    error_message = "ingest invokes the data source's shared function once; botocore waits a minute past its timeout and never retries."
+  }
+
+  # The payload is a Jinja template: the params render into it, the config is a raw block.
+  assert {
+    condition = jsondecode(replace(replace(replace(replace(
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].payload,
+      "{{ params.window_start | tojson }}", "null"), "{{ params.window_end | tojson }}", "null"),
+      "{% raw %}", ""), "{% endraw %}", "")) == {
+      source_id      = "vendor"
+      mode           = "{{ params.mode }}"
+      window_start   = null
+      window_end     = null
+      partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+      config         = jsondecode(file("../../../tests/fixtures/configs/api/vendor__orders_raw.json"))
+    }
+    error_message = "The event carries the pipeline's bronze config inline, the mode and window params, and the run date."
+  }
+}

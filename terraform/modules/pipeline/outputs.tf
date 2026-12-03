@@ -32,3 +32,18 @@ output "tags" {
   description = "The pipeline's tags: the data source's, with the pipeline's merged over them."
   value       = local.tags
 }
+
+output "dag_ids" {
+  description = "The pipeline's DAG ids: its main DAG <source_id>__<name>."
+  value       = module.dags.dag_ids
+}
+
+output "dag_yaml" {
+  description = "The pipeline's DAG file (dag-factory YAML), as written to dag_key. Validate before apply (tf:configs loads it into a DagBag)."
+  value       = module.dags.dag_yaml
+}
+
+output "dag_key" {
+  description = "S3 key of the pipeline's DAG file in dag_bucket: <dag_prefix>/<source_id>__<name>.yaml (written only with a dag_bucket; destroying the pipeline deletes it)."
+  value       = module.dags.dag_key
+}

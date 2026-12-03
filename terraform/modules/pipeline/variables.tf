@@ -1,5 +1,5 @@
 variable "data_source" {
-  description = "The data_source module this pipeline belongs to (pass the module: data_source = module.<source_id>): its source_id, kind, lake, connection, shared function and the defaults of its pipelines."
+  description = "The data_source module this pipeline belongs to (pass the module: data_source = module.<source_id>): its source_id, kind, lake, connection, shared function, drain loop, ingest pool and the defaults of its pipelines."
   type = object({
     source_id          = string
     kind               = string
@@ -7,6 +7,9 @@ variable "data_source" {
     lake               = any
     client             = optional(any)
     connection         = optional(any)
+    function           = optional(any)
+    drain_loop         = optional(any)
+    pool               = optional(any)
     dag_bucket         = optional(string)
     dag_prefix         = optional(string, "dags")
     airflow            = optional(any, {})
