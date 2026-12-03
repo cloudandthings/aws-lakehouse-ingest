@@ -103,6 +103,28 @@ database: its VPC, subnets and network rules). On apply it creates:
 - **Silver configs and DAGs**, rendered and written to the DAG bucket. The output
   `airflow_policy_json` is the IAM policy the Airflow role needs for this source's resources.
 
+### `data_source` and `pipeline`: the api example
+
+The api example ([terraform/examples/api/shopfront.tf](../terraform/examples/api/shopfront.tf))
+is written in the per-table model, which replaces `legacy_pipeline` (the db example still uses
+it until it is migrated). Two modules, both written by you:
+
+- **`data_source`**, once per access path to a source system (`kind = "api"`): its `client`
+  (base URL, auth), the shared bronze function (`bronze-api-<source_id>`), the drain-loop
+  state machine, the roles and alarms, and the Airflow pool `ingest__<source_id>` sized by
+  `max_concurrency`. It reads no table: a table is a pipeline.
+- **`pipeline`**, once per table (`data_source = module.<source_id>`, `name = "<table>"`): one
+  `bronze.standard` entry (the keys of a single `resources` entry, without `name`), an optional
+  `silver` (`config`, or `custom` for its own Glue job), and its own `schedule`. It renders the
+  table's bronze config, which its DAG sends inline in the event (the function carries no
+  `CONFIG_JSON`), its silver config and its DAG file `dags/<source_id>__<table>.yaml`.
+
+Each pipeline has its own dlt pipeline name, `<source_id>__<name>`: derived, never
+configurable. dlt keeps a cursor under that name, so **per-table names start every cursor
+fresh** from `initial_value`, as does renaming or recreating a pipeline. The example outputs
+`pools` (name to slots, created by hand in Airflow) and `airflow_policies` (name to IAM policy
+JSON) for the operators who own Airflow.
+
 ## Why a module per source, not per table
 
 A source's tables share one function, one dlt state (`pipeline_name`), one drain loop, one
@@ -122,9 +144,10 @@ Pick `source_id` once (`^[a-z][a-z0-9_]*$`, no `__`). Everything else is named f
 |---|---|
 | Bronze path | `s3://<lake>/bronze/<source_id>/<table>/year=/month=/day=/mode=/` |
 | Silver table | `silver.<source_id>__<table>` |
-| DAGs | `<source_id>__<group>` per schedule group, plus `<source_id>__manual` |
-| DAG file | `dags/<source_id>.yaml` |
-| Airflow pool | `silver__<source_id>` (1 slot: a source's silver jobs run one at a time) |
+| DAGs | `<source_id>__<group>` per schedule group, plus `<source_id>__manual`; per-table pipelines: `<source_id>__<table>` |
+| DAG file | `dags/<source_id>.yaml`; per-table pipelines: `dags/<source_id>__<table>.yaml` |
+| Airflow pool | `silver__<source_id>` (1 slot: a source's silver jobs run one at a time); per-table data sources: `ingest__<source_id>` (`max_concurrency` slots) |
+| dlt pipeline name | `<source_id>__<table>` for a pipeline (derived) |
 | Lambda | `bronze-api-<source_id>` / `bronze-db-<source_id>` (underscores become dashes) |
 
 **Never change `pipeline_name`, `dataset_name` (= `source_id`) or the bucket of a running
@@ -173,15 +196,16 @@ Images are immutable-tagged, so every build needs a new tag. Later changes are j
 - Allow each db function's security group in its database's ingress.
 - In Airflow:
   - Deploy `deploy/airflow/` once ([orchestration/airflow.md](orchestration/airflow.md)).
-  - Create each output `pools` entry with 1 slot.
-  - Attach each `airflow_policy_json` to the Airflow role.
+  - Create each output `pools` entry (legacy sources: 1 slot; data sources: the slots the output gives).
+  - Attach each `airflow_policy_json` (api example: each `airflow_policies` entry) to the Airflow role.
 - Run a new database source once with `{"mode": "validate"}`.
 
 ## Day-to-day changes
 
 | Change | What to do |
 |---|---|
-| Add a table | In the source's module block: add an entry to `config.resources` / `config.tables`, its `silver` entry, and name it in a `schedules` group; apply |
+| Add a table (per-table model) | Add a `pipeline` block for it (bronze, silver, schedule); apply |
+| Add a table (legacy source) | In the source's module block: add an entry to `config.resources` / `config.tables`, its `silver` entry, and name it in a `schedules` group; apply |
 | Change when something runs | Edit the group in `schedules`; apply |
 | Change silver columns | Edit the table's `silver` entry; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
 | Add a source | Add a `<source_id>.tf` file with its module block; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |

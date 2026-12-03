@@ -6,23 +6,42 @@
 # into Airflow, offline.
 
 output "configs" {
-  description = "Rendered bronze config per function, as it receives it in CONFIG_JSON."
-  value       = { shopfront = module.shopfront.config_json }
+  description = "Rendered bronze config per pipeline, as its DAG sends it inline in the event's config."
+  value = {
+    shopfront__orders    = module.shopfront_orders.bronze_config
+    shopfront__products  = module.shopfront_products.bronze_config
+    shopfront__customers = module.shopfront_customers.bronze_config
+  }
 }
 
 output "silver_configs" {
   description = "Rendered silver config per source and table (what the Glue job gets in --pipeline_config)."
-  value       = { shopfront = module.shopfront.silver_configs }
+  value = {
+    shopfront = {
+      orders    = module.shopfront_orders.silver_config
+      products  = module.shopfront_products.silver_config
+      customers = jsonencode(local.customers_silver_config)
+    }
+  }
 }
 
 output "silver_jobs" {
-  description = "The Glue job each silver table runs on: the shared one, or the source's custom job."
-  value       = { shopfront = module.shopfront.silver_jobs }
+  description = "The Glue job each pipeline's silver runs on: the shared one, or the pipeline's custom job."
+  value = {
+    shopfront__orders    = module.shopfront_orders.silver_job == null ? module.platform.silver_job_name : module.shopfront_orders.silver_job.name
+    shopfront__products  = module.shopfront_products.silver_job == null ? module.platform.silver_job_name : module.shopfront_products.silver_job.name
+    shopfront__customers = module.shopfront_customers.silver_job == null ? module.platform.silver_job_name : module.shopfront_customers.silver_job.name
+  }
 }
 
 output "dags" {
-  description = "Rendered dag-factory YAML per source, plus the platform's maintenance DAG (also written to dag_bucket)."
-  value       = { shopfront = module.shopfront.dag_yaml, iceberg_maintenance = module.platform.maintenance_dag_yaml }
+  description = "Rendered dag-factory YAML per DAG file (also written to dag_bucket), plus the platform's maintenance DAG."
+  value = {
+    shopfront__orders    = module.shopfront_orders.dag_yaml
+    shopfront__products  = module.shopfront_products.dag_yaml
+    shopfront__customers = module.shopfront_customers.dag_yaml
+    iceberg_maintenance  = module.platform.maintenance_dag_yaml
+  }
 }
 
 output "api_repository_url" {
@@ -31,16 +50,20 @@ output "api_repository_url" {
 }
 
 output "functions" {
-  description = "Function name per source."
-  value       = { shopfront = module.shopfront.function_name }
+  description = "Function name per data source."
+  value       = { shopfront = module.shopfront.function.name }
 }
 
 output "pools" {
-  description = "Airflow pools to create, 1 slot each: a source's silver tasks run one at a time."
-  value       = [module.shopfront.pool]
+  description = "Airflow pools to create, name => slots: a data source's ingestions run in its pool (max_concurrency at a time)."
+  value       = { (module.shopfront.pool.name) = module.shopfront.pool.slots }
 }
 
-output "airflow_policy_json" {
-  description = "IAM policy per source (and the maintenance DAG) to attach to the Airflow role, which lives outside this repo."
-  value       = { shopfront = module.shopfront.airflow_policy_json, iceberg_maintenance = module.platform.maintenance_airflow_policy_json }
+output "airflow_policies" {
+  description = "IAM policy per data source, per pipeline with a custom Glue job, and for the maintenance DAG, to attach to the Airflow role, which lives outside this repo."
+  value = {
+    shopfront            = module.shopfront.airflow_policy_json
+    shopfront__customers = module.shopfront_customers.airflow_policy_json
+    iceberg_maintenance  = module.platform.maintenance_airflow_policy_json
+  }
 }
