@@ -130,3 +130,110 @@ run "no_silver" {
     error_message = "silver = null: a bronze-only pipeline."
   }
 }
+
+# --- Validation failures: each fails on the variable it is about ------------------------------
+
+run "data_source_without_client" {
+  command = plan
+
+  module {
+    source = "../data_source"
+  }
+
+  variables {
+    client                    = null
+    function                  = null
+    create_function_role      = false
+    create_state_machine_role = false
+  }
+}
+
+run "standard_needs_a_connection" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_without_client
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "standard_has_no_pipeline_name" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { standard = { path = "orders", records_path = "data", pipeline_name = "vendor_orders" } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "standard_has_no_name" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { standard = { name = "orders", path = "orders", records_path = "data" } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "bronze_is_not_both" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      standard = { path = "orders", records_path = "data" }
+      custom   = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:mine", timeout_s = 900, config = {} }
+    }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "bronze_is_not_neither" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = {}
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "bronze_rejects_unknown_keys" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { standrad = { path = "orders", records_path = "data" } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_ingestion_is_not_built_yet" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:mine", timeout_s = 900, config = {} } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "name_has_no_double_underscore" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "orders__raw"
+  }
+
+  expect_failures = [var.name]
+}

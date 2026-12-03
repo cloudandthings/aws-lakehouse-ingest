@@ -23,6 +23,31 @@ variable "name" {
 variable "bronze" {
   description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom (not built yet). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
+
+  validation {
+    condition     = can(keys(var.bronze)) && length(setsubtract(try(keys(var.bronze), []), ["standard", "custom"])) == 0
+    error_message = "bronze's keys are standard and custom."
+  }
+
+  validation {
+    condition     = try(length([for k, v in var.bronze : k if v != null]) == 1, false)
+    error_message = "bronze must set exactly one of standard or custom."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom, null) == null
+    error_message = "bronze.custom (custom ingestion) is not built yet: use bronze.standard."
+  }
+
+  validation {
+    condition     = try(var.bronze.standard, null) == null || var.data_source.client != null || var.data_source.connection != null
+    error_message = "bronze.standard runs on the data source's shared function: the data source needs a connection (client for api, connection for db). Without one, only custom ingestion may use it."
+  }
+
+  validation {
+    condition     = try(var.bronze.standard, null) == null || try(length(setintersection(keys(var.bronze.standard), ["name", "pipeline_name"])) == 0, false)
+    error_message = "bronze.standard is one resource/table entry without name (the pipeline's name is the table) or pipeline_name (always <source_id>__<name>, never configurable: an override would let two pipelines share dlt state)."
+  }
 }
 
 variable "silver" {
