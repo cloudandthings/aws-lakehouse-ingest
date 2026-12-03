@@ -20,11 +20,12 @@ modules/
     dags/              component: a source's DAG YAML and Airflow policy, from the ARNs and job names it is given
     glue_job/          building block: one Glue job from the lake's glue_job_defaults and common_arguments
     lambda_function/   building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
-    drain_loop/        building block: one function's drain-loop state machine and its failure alarms (no role)
+    drain_loop/        building block: the drain-loop state machine (its function, or one the input names) and its alarms (no role)
     states_role/       building block: the source's Step Functions role, created (invokes its functions only) or brought in
 examples/              one environment each, commented step by step (docs/terraform.md explains the concepts)
   api/                 kind api, shopfront: a data_source and one pipeline per table: orders (incremental, drain
-                       loop), products and customers (daily full), silver with cleaning, scd2 and scd1, a custom silver job
+                       loop), products and customers (daily full), orders_export (custom ingestion: your own Lambda),
+                       silver with cleaning, scd2 and scd1, a custom silver job
   db/                  kind db, inventory (Postgres): stock_movements (incremental loop + weekly paged snapshot),
                        warehouses (nightly full), silver with cleaning, append and scd2, windowed backfill
 ```
