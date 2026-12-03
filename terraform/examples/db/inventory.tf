@@ -22,7 +22,7 @@
 # entry and its schedule group, all in this file.
 
 module "inventory" {
-  source = "../../modules/pipeline"
+  source = "../../modules/legacy_pipeline"
 
   # db: a relational database source (the bronze_db function): the config has `tables`, and
   # the `db` object below is required.

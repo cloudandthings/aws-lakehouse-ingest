@@ -145,7 +145,7 @@ each name starts with the function name.
 
 ## Terraform
 
-`terraform/modules/pipeline` authors a whole pipeline (`kind = "api"` or `"db"`): the
+`terraform/modules/legacy_pipeline` authors a whole pipeline (`kind = "api"` or `"db"`): the
 source, each table's silver config and the Airflow DAGs. It is built from
 `terraform/modules/_internal/bronze_api` and `terraform/modules/_internal/bronze_db`, which encode
 this section (function with the config in `CONFIG_JSON`, IAM derived from the config,

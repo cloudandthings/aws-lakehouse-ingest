@@ -19,7 +19,7 @@
 # its silver entry and its schedule group, all in this file.
 
 module "shopfront" {
-  source = "../../modules/pipeline"
+  source = "../../modules/legacy_pipeline"
 
   # api: a REST API source (the bronze_api function). The kind decides the config's shape
   # (`resources`) and which of the `api` / `db` objects applies.
