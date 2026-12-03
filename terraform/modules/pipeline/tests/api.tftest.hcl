@@ -364,12 +364,23 @@ run "silver_is_not_neither" {
   expect_failures = [var.silver]
 }
 
-run "custom_silver_is_not_built_yet" {
+run "custom_silver_needs_a_script" {
   command = plan
 
   variables {
     data_source = run.data_source
-    silver      = { custom = { script = "glue/orders.py" } }
+    silver      = { custom = { arguments = { "--x" = "1" } } }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "custom_silver_rejects_unknown_attributes" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py", worker_type = "G.2X" } }
   }
 
   expect_failures = [var.silver]
@@ -830,5 +841,139 @@ run "dag_file_manual_only" {
   assert {
     condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__countries_raw.yaml"))
     error_message = "The manual-only countries_raw pipeline renders the DAG file the DagBag test loads."
+  }
+}
+
+# --- Custom silver (spec 9): the pipeline's own Glue job ------------------------------------------
+
+run "custom_silver_job" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { custom = {
+      script      = "tests/fixtures/custom_silver.py"
+      arguments   = { "--extra" = "1" }
+      role_arn    = "arn:aws:iam::123456789012:role/custom-glue"
+      max_retries = 1
+    } }
+  }
+
+  assert {
+    condition     = output.silver_job.name == "silver-vendor-orders-raw" && output.silver_job.role_arn == "arn:aws:iam::123456789012:role/custom-glue"
+    error_message = "The job is silver-<source_id>-<name> (underscores as dashes), running as custom.role_arn."
+  }
+
+  assert {
+    condition     = output.silver_job.script_location == "s3://example-bronze-bucket/artifacts/glue/pipelines/vendor/orders_raw/custom_silver.py"
+    error_message = "The script is uploaded under the pipeline's own artifacts prefix."
+  }
+
+  assert {
+    condition = (
+      output.silver_job.default_arguments["--bronze_root"] == "s3://example-bronze-bucket/bronze"
+      && output.silver_job.default_arguments["--extra"] == "1"
+      && output.silver_job.default_arguments["--warehouse"] == "s3://example-bronze-bucket/silver"
+      && !contains(keys(output.silver_job.default_arguments), "--pipeline_config")
+    )
+    error_message = "The lake's common arguments, --bronze_root and custom.arguments; no --pipeline_config without config."
+  }
+
+  assert {
+    condition     = output.silver_job.max_concurrent_runs == 2 && output.silver_job.max_retries == 1
+    error_message = "max_concurrent_runs = 2 (a run and a re-run); max_retries from the custom block."
+  }
+
+  assert {
+    condition     = output.silver_config == null && output.silver_table == "silver.vendor__orders_raw"
+    error_message = "A custom silver has no silver config document, but still emits the table's Asset."
+  }
+}
+
+run "custom_silver_role_defaults_to_the_lakes" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py" } }
+  }
+
+  assert {
+    condition     = output.silver_job.role_arn == "arn:aws:iam::123456789012:role/acme-silver-glue"
+    error_message = "Without role_arn the job runs as the lake's Glue role."
+  }
+}
+
+run "custom_silver_config_is_passed_as_pipeline_config" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py", config = { tenant = "acme" } } }
+  }
+
+  assert {
+    condition     = jsondecode(base64decode(output.silver_job.default_arguments["--pipeline_config"])) == { tenant = "acme" }
+    error_message = "custom.config reaches the job base64 in --pipeline_config, as given."
+  }
+
+  assert {
+    condition     = jsondecode(base64decode(yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].script_args["--pipeline_config"])) == { tenant = "acme" }
+    error_message = "The DAG's silver task passes it too."
+  }
+}
+
+run "no_custom_silver_job_for_a_shared_silver" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition     = output.silver_job == null && output.airflow_policy_json == null
+    error_message = "silver.config runs the lake's shared job: no job, no policy of the pipeline's."
+  }
+}
+
+run "custom_silver_dag_task" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "countries_raw"
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver = { custom = { script = "tests/fixtures/custom_silver.py", config = { tenant = "acme" } } }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__countries_raw.tasks[2].task_id == "silver__countries_raw" && yamldecode(output.dag_yaml).vendor__countries_raw.tasks[2].job_name == "silver-vendor-countries-raw"
+    error_message = "The silver task runs the pipeline's custom job, not the shared one."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__countries_custom.yaml"))
+    error_message = "The custom-silver countries_raw pipeline renders the DAG file the DagBag test loads."
+  }
+}
+
+run "custom_silver_policy" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py" } }
+  }
+
+  assert {
+    condition = jsondecode(output.airflow_policy_json).Statement == [{
+      Sid      = "RunSilver"
+      Effect   = "Allow"
+      Action   = ["glue:StartJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:GetJob", "glue:BatchStopJobRun"]
+      Resource = ["arn:aws:glue:eu-west-1:123456789012:job/silver-vendor-orders-raw"]
+    }]
+    error_message = "The policy grants the job-run actions on exactly the pipeline's custom job."
   }
 }

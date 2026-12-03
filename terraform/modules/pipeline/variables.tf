@@ -58,7 +58,7 @@ variable "bronze" {
 }
 
 variable "silver" {
-  description = "The table's silver, or null (bronze only): exactly one of config (the silver config document, docs/silver/configuration.md; runs on the lake's shared silver job; source_id, table and kind are filled in, and if given must match) or custom (not built yet). Typed any so an unknown attribute fails rather than being dropped."
+  description = "The table's silver, or null (bronze only): exactly one of config (the silver config document, docs/silver/configuration.md; runs on the lake's shared silver job; source_id, table and kind are filled in, and if given must match) or custom ({ script, arguments, role_arn, max_retries, config }: the pipeline's own Glue job silver-<source_id>-<name> running your script, docs/silver/design.md S1; arguments are extra Glue job arguments, role_arn defaults to the lake's Glue role, config is any object the script gets base64 in --pipeline_config). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
   default     = null
 
@@ -73,8 +73,16 @@ variable "silver" {
   }
 
   validation {
-    condition     = try(var.silver.custom, null) == null
-    error_message = "silver.custom (a custom silver Glue job) is not built yet: use silver.config."
+    condition = try(var.silver.custom, null) == null || (
+      can(keys(var.silver.custom))
+      && length(setsubtract(try(keys(var.silver.custom), []), ["script", "arguments", "role_arn", "max_retries", "config"])) == 0
+    )
+    error_message = "silver.custom's attributes are script, arguments, role_arn, max_retries and config."
+  }
+
+  validation {
+    condition     = try(var.silver.custom, null) == null || try(tostring(var.silver.custom.script) != "", false)
+    error_message = "silver.custom needs a script: the path of the Glue job's entry script."
   }
 
   validation {

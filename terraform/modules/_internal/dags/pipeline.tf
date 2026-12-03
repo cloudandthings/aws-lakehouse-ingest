@@ -64,19 +64,15 @@ locals {
     task_id  = "silver__${local.p.name}"
     operator = "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
     job_name = local.p.silver.job_name
-    script_args = {
-      "--pipeline_config" = base64encode(local.p.silver.config)
-      "--mode"            = "{{ params.mode }}"
-      "--partition_date"  = local.run_date
-      "--bronze_root"     = var.lake.bronze_root
-      "--warehouse"       = var.lake.warehouse
-    }
-    # Sizing per run (S9), from the config's `glue` (defaults as silver.config).
-    run_job_kwargs = {
-      WorkerType      = try(jsondecode(local.p.silver.config).glue.worker_type, "G.1X")
-      NumberOfWorkers = try(jsondecode(local.p.silver.config).glue.workers, 2)
-      Timeout         = try(jsondecode(local.p.silver.config).glue.timeout_min, 60)
-    }
+    script_args = merge(
+      local.p.silver.config == null ? {} : { "--pipeline_config" = base64encode(local.p.silver.config) },
+      {
+        "--mode"           = "{{ params.mode }}"
+        "--partition_date" = local.run_date
+        "--bronze_root"    = var.lake.bronze_root
+        "--warehouse"      = var.lake.warehouse
+      },
+    )
     wait_for_completion = true
     deferrable          = true
     # A skipped ingest (a past run_date, O5) still runs silver against that date's bronze.
@@ -88,9 +84,19 @@ locals {
       uri      = "iceberg://glue_catalog/silver/${var.source_id}__${local.p.name}"
     }]
     dependencies = local.pipeline_ingest_tasks
-    }, var.airflow.silver_pool == null ? {} : {
-    # No pool by default (O16): max_active_runs = 1 already serialises one pipeline's silver.
-    pool = var.airflow.silver_pool
+    },
+    # Sizing per run (S9), from the config's `glue` (defaults as silver.config). A custom job
+    # keeps its own sizing: its config is the script's, not a silver config.
+    local.p.silver.custom ? {} : {
+      run_job_kwargs = {
+        WorkerType      = try(jsondecode(local.p.silver.config).glue.worker_type, "G.1X")
+        NumberOfWorkers = try(jsondecode(local.p.silver.config).glue.workers, 2)
+        Timeout         = try(jsondecode(local.p.silver.config).glue.timeout_min, 60)
+      }
+    },
+    var.airflow.silver_pool == null ? {} : {
+      # No pool by default (O16): max_active_runs = 1 already serialises one pipeline's silver.
+      pool = var.airflow.silver_pool
   })
 
   # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.
