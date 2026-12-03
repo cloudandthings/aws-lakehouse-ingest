@@ -62,7 +62,7 @@ daily, and a silver table for each.
 
 ```hcl
 module "shopfront" {
-  source = "../../modules/pipeline"
+  source = "../../modules/legacy_pipeline"
   kind   = "api"                                        # a REST API source (or "db")
 
   source_id = "shopfront"

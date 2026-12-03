@@ -10,7 +10,7 @@ modules/
   lake_platform/       once per environment: lake bucket (bronze/, silver/, artifacts/), ECR repositories,
                        Glue database silver, Glue role(s), shared silver and iceberg_maintenance jobs,
                        weekly maintenance DAG
-  pipeline/            once per source (kind api or db): the bronze function(s), silver configs and Airflow DAGs;
+  legacy_pipeline/     once per source (kind api or db): the bronze function(s), silver configs and Airflow DAGs;
                        wiring only, over the _internal/ components below
   _internal/           what pipeline is built from: components (one concern of a source) and
                        building blocks (one AWS resource family with this repo's defaults)
@@ -85,7 +85,7 @@ else is read; there is no config folder.
 
 ```hcl
 module "shopfront" {
-  source = "../../modules/pipeline"
+  source = "../../modules/legacy_pipeline"
   kind   = "api"                                     # or "db" (then db = { vpc_id, subnet_ids, ... })
 
   source_id = "shopfront"                            # ^[a-z][a-z0-9_]*$, no "__"
