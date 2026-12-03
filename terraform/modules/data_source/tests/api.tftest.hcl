@@ -235,3 +235,106 @@ run "no_client_no_airflow_policy" {
     error_message = "Without a client there is nothing to invoke: no policy, but the pool still serves custom-ingestion pipelines."
   }
 }
+
+# --- Validation failures: each fails on the variable it is about ------------------------------
+
+run "bad_kind" {
+  command = plan
+
+  variables {
+    kind = "rest"
+  }
+
+  expect_failures = [var.kind]
+}
+
+run "client_needs_a_function" {
+  command = plan
+
+  variables {
+    function = null
+  }
+
+  expect_failures = [var.function]
+}
+
+run "connection_is_db_only" {
+  command = plan
+
+  variables {
+    connection = { dialect = "postgres", host = "db.example", database = "app" }
+  }
+
+  expect_failures = [var.connection]
+}
+
+run "db_networking_is_db_only" {
+  command = plan
+
+  variables {
+    db = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"] }
+  }
+
+  expect_failures = [var.db]
+}
+
+run "client_is_api_only" {
+  command = plan
+
+  variables {
+    kind = "db"
+  }
+
+  expect_failures = [var.client]
+}
+
+run "client_needs_base_url_and_paginator" {
+  command = plan
+
+  variables {
+    client = { base_url = "https://api.vendor.example/v2/" }
+  }
+
+  expect_failures = [var.client]
+}
+
+run "client_rejects_unknown_keys" {
+  command = plan
+
+  variables {
+    client = { base_url = "https://api.vendor.example/v2/", paginator = { type = "single_page" }, auht = {} }
+  }
+
+  expect_failures = [var.client]
+}
+
+run "client_needs_its_roles" {
+  command = plan
+
+  variables {
+    create_function_role      = false
+    create_state_machine_role = false
+  }
+
+  expect_failures = [var.create_function_role, var.create_state_machine_role]
+}
+
+run "source_id_has_no_double_underscore" {
+  command = plan
+
+  variables {
+    source_id = "vendor__eu"
+  }
+
+  expect_failures = [var.source_id]
+}
+
+run "max_concurrency_is_a_whole_number" {
+  command = plan
+
+  variables {
+    max_concurrency = 0
+  }
+
+  expect_failures = [var.max_concurrency]
+}
