@@ -160,8 +160,11 @@ def test_a_dag_dag_factory_cannot_build_is_an_error(with_airflow, tmp_path):
 # asserts it): orders_raw scheduled with loop = true, countries_raw manual-only.
 
 
-def pipeline_dag_file(dag_id: str) -> str:
-    return (ROOT / "tests" / "fixtures" / "dags" / f"{dag_id}.yaml").read_text()
+def load_pipeline_dag(scaffolding, tmp_path: Path, dag_id: str):
+    """The DAG file tests/fixtures/dags/<dag_id>.yaml loaded as Airflow does: (the DAG, the load errors)."""
+    text = (ROOT / "tests" / "fixtures" / "dags" / f"{dag_id}.yaml").read_text()
+    dags, errors = scaffolding.load_dags({dag_id: text}, tmp_path / "dags")
+    return dags.get(dag_id), errors
 
 
 def render(dag, template: str, **params) -> str:
@@ -173,10 +176,9 @@ def render(dag, template: str, **params) -> str:
 
 @pytest.mark.airflow
 def test_a_scheduled_pipeline_dag_loads(with_airflow, tmp_path):
-    dags, errors = with_airflow.load_dags({"vendor__orders_raw": pipeline_dag_file("vendor__orders_raw")}, tmp_path / "dags")
+    dag, errors = load_pipeline_dag(with_airflow, tmp_path, "vendor__orders_raw")
 
     assert errors == []
-    dag = dags["vendor__orders_raw"]
     assert dag.max_active_runs == 1
     assert dag.schedule == "*/15 * * * *"
     assert set(dag.tags) - {"dagfactory"} == {"source:vendor", "source_system:vendor", "kind:api", "bronze:standard"}
@@ -192,10 +194,9 @@ def test_a_scheduled_pipeline_dag_loads(with_airflow, tmp_path):
 
 @pytest.mark.airflow
 def test_a_manual_only_pipeline_dag_loads(with_airflow, tmp_path):
-    dags, errors = with_airflow.load_dags({"vendor__countries_raw": pipeline_dag_file("vendor__countries_raw")}, tmp_path / "dags")
+    dag, errors = load_pipeline_dag(with_airflow, tmp_path, "vendor__countries_raw")
 
     assert errors == []
-    dag = dags["vendor__countries_raw"]
     assert dag.schedule is None
     assert dag.params["mode"] == "full"
     assert [t.task_id for t in dag.topological_sort()] == ["ingest_needed", "ingest", "silver__countries_raw"]
@@ -208,12 +209,12 @@ def test_the_ingest_event_carries_the_config_inline(with_airflow, tmp_path, task
     date, and a config bronze_api accepts (no CONFIG_JSON on the function)."""
     from bronze.api.config import RunRequest, SourceConfig
 
-    dags, _ = with_airflow.load_dags({"vendor__orders_raw": pipeline_dag_file("vendor__orders_raw")}, tmp_path / "dags")
-    dag = dags["vendor__orders_raw"]
+    dag, _ = load_pipeline_dag(with_airflow, tmp_path, "vendor__orders_raw")
     task = dag.get_task(task_id)
     template = task.payload if task_id == "ingest" else task.state_machine_input
 
-    rendered = json.loads(render(dag, template, mode="backfill", window_start="2026-01-01T00:00:00Z", window_end="2026-02-01"))
+    backfill = {"mode": "backfill", "window_start": "2026-01-01T00:00:00Z", "window_end": "2026-02-01"}
+    rendered = json.loads(render(dag, template, **backfill))
     event = rendered if task_id == "ingest" else rendered["event"]
 
     assert {k: v for k, v in event.items() if k != "config"} == {
@@ -231,8 +232,7 @@ def test_the_ingest_event_carries_the_config_inline(with_airflow, tmp_path, task
 
 @pytest.mark.airflow
 def test_a_scheduled_run_sends_null_windows(with_airflow, tmp_path):
-    dags, _ = with_airflow.load_dags({"vendor__orders_raw": pipeline_dag_file("vendor__orders_raw")}, tmp_path / "dags")
-    dag = dags["vendor__orders_raw"]
+    dag, _ = load_pipeline_dag(with_airflow, tmp_path, "vendor__orders_raw")
 
     event = json.loads(render(dag, dag.get_task("ingest").payload))
 
