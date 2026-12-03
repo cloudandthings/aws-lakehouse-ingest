@@ -28,7 +28,7 @@ docs/
   terraform.md            how the Terraform fits together (start here for deployment)
   silver/                 config-driven silver on Glue: configuration.md, scd2.md, maintenance.md, design.md
   orchestration/          Airflow (airflow.md: scaffolding, params, re-runs), run dates, Step Functions, lake platform (design.md)
-  testing.md              tests, config schemas, the db integration harness
+  testing.md              tests, test configs, the db integration harness
   open-items.md           what has not been validated yet
   api/                    REST API sources (bronze_api)
   db/                     relational database sources (bronze_db)
@@ -50,7 +50,7 @@ docs/
 | Know what type a database column lands as | [db/types.md](db/types.md) |
 | Size a function's memory or timeout | [deployment.md](deployment.md#function-settings), [deployment.md](deployment.md#memory-sizing) |
 | Onboard a source end to end (bronze, silver, DAGs) | `pipeline` in [../terraform/README.md](../terraform/README.md#pipelines-pipeline), render with `mise run tf:configs`, then [orchestration/airflow.md](orchestration/airflow.md) |
-| Understand the Terraform, or walk through an example | [terraform.md](terraform.md), then [../terraform/examples/walkthrough/](../terraform/examples/walkthrough/README.md) |
+| Understand the Terraform, or walk through an example | [terraform.md](terraform.md), then [../terraform/examples/api/](../terraform/examples/api/platform.tf) or [../terraform/examples/db/](../terraform/examples/db/platform.tf) |
 | Deploy with Terraform | [../terraform/README.md](../terraform/README.md), with [deployment.md](deployment.md) |
 | Deploy the Airflow scaffolding, re-run a date | [orchestration/airflow.md](orchestration/airflow.md) |
 | Run or add tests | [testing.md](testing.md) |
@@ -68,11 +68,11 @@ docs/
 | [data-engineering-concepts.md](data-engineering-concepts.md) | The data engineering patterns this repo implements (medallion layers, ELT, raw fidelity, cursors, load modes, at-least-once, completeness markers, SCD2, deletes, idempotency, Iceberg maintenance, run dates, re-runs), the choice made for each, and the patterns deliberately not used. A map into the other docs |
 | [glossary.md](glossary.md) | The project's terms (cleaning, sentinel, rescued data, conforming...) and the synonyms to avoid |
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
-| [terraform.md](terraform.md) | Orientation to `terraform/`: the module layers, what one source becomes, rendered documents, names, environments, deploying, day-to-day changes. Walkthrough example: `terraform/examples/walkthrough/` |
+| [terraform.md](terraform.md) | Orientation to `terraform/`: the module layers, what one source becomes, rendered documents, names, environments, deploying, day-to-day changes. Worked examples: `terraform/examples/api/`, `terraform/examples/db/` |
 | [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lake platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |
 | [silver/configuration.md](silver/configuration.md) | The silver Glue job `silver_glue`: job arguments, every config key, expressions, quarantine, schema evolution |
 | [silver/scd2.md](silver/scd2.md) | What a run writes: write modes, `scd2` columns and history, deletes and tombstones |
-| [testing.md](testing.md) | Test commands, config JSON Schemas, what the tests cover, the docker-compose integration harness |
+| [testing.md](testing.md) | Test commands, the test configs, what the tests cover, the docker-compose integration harness |
 | [open-items.md](open-items.md) | Not yet validated: real S3 and Lambda, Glue, memory on real data, older database versions |
 
 **Silver and orchestration**

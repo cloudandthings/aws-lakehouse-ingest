@@ -109,7 +109,7 @@ variable "kms_key_arns" {
 }
 
 variable "snapshot_state_machine" {
-  description = "Create the paged-snapshot state machine (plan -> Map over pages -> finalize; config/examples/stepfunctions/db_snapshot.asl.json) on the parallel function: <function_name>-parallel, unreserved, with its own pipeline_name <pipeline_name>_parallel."
+  description = "Create the paged-snapshot state machine (plan -> Map over pages -> finalize; templates/db_snapshot.asl.json.tftpl) on the parallel function: <function_name>-parallel, unreserved, with its own pipeline_name <pipeline_name>_parallel."
   type        = bool
   default     = false
 }
@@ -121,7 +121,7 @@ variable "snapshot_max_concurrency" {
 }
 
 variable "backfill_state_machine" {
-  description = "Create the windowed-backfill state machine (plan -> Map over windows; config/examples/stepfunctions/db_backfill.asl.json) on the parallel function (see snapshot_state_machine)."
+  description = "Create the windowed-backfill state machine (plan -> Map over windows; templates/db_backfill.asl.json.tftpl) on the parallel function (see snapshot_state_machine)."
   type        = bool
   default     = false
 }

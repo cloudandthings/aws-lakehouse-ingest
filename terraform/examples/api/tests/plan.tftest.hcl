@@ -17,10 +17,10 @@ mock_provider "aws" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
   mock_resource "aws_lambda_function" {
-    defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor" }
+    defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-shopfront" }
   }
   mock_resource "aws_sfn_state_machine" {
-    defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-vendor-loop" }
+    defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-shopfront-loop" }
   }
 }
 
@@ -42,28 +42,33 @@ run "plan" {
   command = plan
 
   assert {
-    condition     = jsondecode(output.configs.vendor).bucket_url == "s3://test-lake/bronze" && jsondecode(output.configs.vendor).dataset_name == "vendor"
-    error_message = "The source lands under the lake's bronze/, in the dataset silver reads."
+    condition     = jsondecode(output.configs.shopfront).bucket_url == "s3://test-lake/bronze" && jsondecode(output.configs.shopfront).dataset_name == "shopfront"
+    error_message = "Terraform sets bucket_url (the lake's bronze root) and dataset_name (the source_id)."
   }
 
   assert {
-    condition     = toset(keys(yamldecode(output.dags.vendor))) == toset(["vendor__incremental", "vendor__daily_full", "vendor__manual"])
-    error_message = "The mixed source renders an incremental DAG, a daily full DAG and the manual DAG."
+    condition     = jsondecode(output.configs.shopfront).client.base_url == "https://api.shopfront.example/v1/"
+    error_message = "The per-environment base_url reaches the config."
   }
 
   assert {
-    condition     = jsondecode(output.silver_configs.vendor.countries_raw) == merge(jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" })
-    error_message = "Silver configs are the example files (validated by mise run config:validate config/examples/*/*.json)."
+    condition     = toset(keys(yamldecode(output.dags.shopfront))) == toset(["shopfront__incremental", "shopfront__daily_full", "shopfront__manual"])
+    error_message = "One DAG per schedule group, plus the manual DAG."
   }
 
   assert {
-    condition     = yamldecode(output.dags.vendor).vendor__incremental.tasks[2].job_name == "test-silver"
-    error_message = "Silver runs on the platform's shared job."
+    condition     = yamldecode(output.dags.shopfront).shopfront__incremental.tasks[1].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+    error_message = "The incremental group ingests through the drain loop."
   }
 
   assert {
-    condition     = output.airflow_policy_json.vendor != null
-    error_message = "The example outputs the Airflow role's policy."
+    condition     = output.silver_jobs.shopfront == { orders = "test-silver", products = "test-silver", customers = "silver-shopfront" }
+    error_message = "orders and products run on the shared job, customers on the source's custom job."
+  }
+
+  assert {
+    condition     = jsondecode(output.silver_configs.shopfront.orders).source_id == "shopfront" && jsondecode(output.silver_configs.shopfront.orders).kind == "api"
+    error_message = "source_id, table and kind are filled into each silver config."
   }
 
   assert {

@@ -36,7 +36,6 @@ airflow = [
 # The tests cover both packages, so dev pulls in the db extra.
 dev = [
     "aws-lakehouse-ingest[db]",
-    "jsonschema>=4.26.0",
     "pytest>=8",
     "ruff>=0.8",
 ]

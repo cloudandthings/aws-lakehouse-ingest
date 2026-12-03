@@ -56,7 +56,7 @@ variables {
 
   source_id = "core_banking"
   kind      = "db"
-  config    = jsondecode(file("../../../config/examples/db/core_banking.json"))
+  config    = jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json"))
   function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
   db        = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"], cidr_blocks = ["10.0.0.10/32"] }
 
@@ -87,8 +87,8 @@ variables {
   }
 
   silver = {
-    transactions = { config = jsondecode(file("../../../config/examples/silver/silver_core_banking_transactions.json")) }
-    branches     = { config = jsondecode(file("../../../config/examples/silver/silver_core_banking_branches.json")) }
+    transactions = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_transactions.json")) }
+    branches     = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_branches.json")) }
   }
 
   schedules = {
@@ -331,8 +331,8 @@ run "snapshot_only_source_has_no_drain_loop" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    config = merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
     })
     silver    = {}
     schedules = { branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *" } }
@@ -351,7 +351,7 @@ run "expression_is_rejected" {
     schedules = { branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *", expression = "rate(1 day)" } }
   }
 
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.schedules]
 }
 
 # --- Validation ------------------------------------------------------------------------
@@ -361,7 +361,7 @@ run "incremental_group_with_snapshot_table" {
   variables {
     schedules = { incremental = { mode = "incremental", tables = ["branches"], schedule = "@hourly" } }
   }
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.schedules]
 }
 
 run "page_size_needs_one_full_table" {
@@ -369,27 +369,27 @@ run "page_size_needs_one_full_table" {
   variables {
     schedules = { weekly_full = { mode = "full", tables = ["transactions", "branches"], schedule = "@weekly", page_size = 1000 } }
   }
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.schedules]
 }
 
 run "table_name_with_double_underscore" {
   command = plan
   variables {
-    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
-      tables = [merge(jsondecode(file("../../../config/examples/db/core_banking.json")).tables[1], { name = "bran__ches" })]
+    config = merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")), {
+      tables = [merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).tables[1], { name = "bran__ches" })]
     })
     silver    = {}
     schedules = {}
   }
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.config]
 }
 
 run "silver_kind_must_be_db" {
   command = plan
   variables {
-    silver = { branches = { config = merge(jsondecode(file("../../../config/examples/silver/silver_core_banking_branches.json")), { kind = "api" }) } }
+    silver = { branches = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_branches.json")), { kind = "api" }) } }
   }
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.silver]
 }
 
 run "source_id_with_double_underscore" {
@@ -398,48 +398,6 @@ run "source_id_with_double_underscore" {
     source_id = "core__banking"
   }
   expect_failures = [var.source_id]
-}
-
-# --- config_dir: the same pipeline from one folder per table ------------------------------
-# tests/fixtures/core_banking is config/examples/db/core_banking.json, the two silver configs and
-# the schedules above, split by table. It must render what the variables render.
-
-run "config_dir" {
-  command = plan
-
-  variables {
-    config     = null
-    silver     = {}
-    schedules  = {}
-    config_dir = "tests/fixtures/core_banking"
-  }
-
-  assert {
-    condition = (
-      { for t in jsondecode(output.config_json).tables : t.name => t } == { for t in jsondecode(run.dags.config_json).tables : t.name => t }
-      && { for k, v in jsondecode(output.config_json) : k => v if k != "tables" } == { for k, v in jsondecode(run.dags.config_json) : k => v if k != "tables" }
-      && jsondecode(output.parallel_config_json).pipeline_name == "core_banking_parallel"
-    )
-    error_message = "bronze.yaml plus tables/<name>/bronze.yaml render the same bronze config (tables sorted by name)."
-  }
-
-  assert {
-    condition     = output.silver_configs == run.dags.silver_configs
-    error_message = "tables/<name>/silver.yaml is the table's silver config."
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml) == yamldecode(run.dags.dag_yaml)
-    error_message = "schedules.yaml renders the same DAGs as the schedules variable (page_size included)."
-  }
-}
-
-run "config_dir_with_tables_in_config" {
-  command = plan
-  variables {
-    config_dir = "tests/fixtures/core_banking"
-  }
-  expect_failures = [terraform_data.inputs]
 }
 
 # --- kind and the per-kind objects ------------------------------------------------------

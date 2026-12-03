@@ -1,6 +1,0 @@
-schema: dbo
-table: Transactions
-primary_key: [TransactionId]
-where: BranchCode <> 'TEST'
-cursor: {column: UpdatedAt, type: timestamp, initial_value: "2020-01-01T00:00:00Z", lag: 300}
-chunking: {strategy: keyset, order_by: [UpdatedAt, TransactionId], page_size: 200000}

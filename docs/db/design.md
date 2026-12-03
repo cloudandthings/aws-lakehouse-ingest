@@ -62,7 +62,7 @@ Items still unverified are listed under *Not verified* above and in [../open-ite
   partitioned reads.
 - Unit tests on SQLite, docker-compose integration tests for the five engines,
   and the same tests run inside the built image.
-- An example Step Function definition (ASL) under `config/examples/`.
+- The Step Function definitions (ASL), as templates in the `bronze_db` Terraform module.
 
 **Out of v1**
 
@@ -230,7 +230,7 @@ has no usable key, or when its key is not indexed.
 the `bronze_api` rule: these runs still write dlt state rows, so they must
 never share a pipeline name with a concurrently running incremental.
 
-An example ASL (`config/examples/stepfunctions/db_snapshot.asl.json`) shows the snapshot flow:
+The snapshot state machine (`terraform/modules/_internal/bronze_db/templates/db_snapshot.asl.json.tftpl`) is the flow:
 `plan` → `Map` over pages (with a concurrency limit) → `finalize` with the
 collected `load_ids`.
 

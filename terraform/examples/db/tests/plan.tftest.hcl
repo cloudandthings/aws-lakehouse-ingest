@@ -17,7 +17,7 @@ mock_provider "aws" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
   mock_resource "aws_lambda_function" {
-    defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking" }
+    defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-inventory" }
   }
   mock_resource "aws_sfn_state_machine" {
     defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:sm" }
@@ -45,28 +45,28 @@ run "plan" {
   command = plan
 
   assert {
-    condition     = jsondecode(output.configs.core_banking).bucket_url == "s3://test-lake/bronze"
-    error_message = "The source lands under the lake bucket's bronze/ prefix."
+    condition     = jsondecode(output.configs.inventory).bucket_url == "s3://test-lake/bronze" && jsondecode(output.configs.inventory).dataset_name == "inventory"
+    error_message = "Terraform sets bucket_url (the lake's bronze root) and dataset_name (the source_id)."
   }
 
   assert {
-    condition     = jsondecode(output.configs.core_banking_parallel).pipeline_name == "core_banking_parallel"
+    condition     = jsondecode(output.configs.inventory_parallel).pipeline_name == "inventory_parallel"
     error_message = "Paged snapshots and windowed backfills run under their own pipeline_name."
   }
 
   assert {
-    condition     = toset(keys(yamldecode(output.dags.core_banking))) == toset(["core_banking__incremental", "core_banking__branches_full", "core_banking__weekly_full", "core_banking__manual"])
-    error_message = "One DAG per schedule group plus the manual DAG."
-  }
-
-  assert {
-    condition     = jsondecode(output.silver_configs.core_banking.transactions) == jsondecode(file("../../../config/examples/silver/silver_core_banking_transactions.json"))
-    error_message = "Silver configs are the example files (validated by mise run config:validate config/examples/*/*.json)."
+    condition     = toset(keys(yamldecode(output.dags.inventory))) == toset(["inventory__incremental", "inventory__nightly_full", "inventory__weekly_full", "inventory__manual"])
+    error_message = "One DAG per schedule group, plus the manual DAG."
   }
 
   assert {
     condition     = output.backfill_state_machine_arn != null
-    error_message = "The windowed backfill state machine is on."
+    error_message = "The windowed-backfill state machine is on."
+  }
+
+  assert {
+    condition     = jsondecode(output.silver_configs.inventory.warehouses).source_id == "inventory" && jsondecode(output.silver_configs.inventory.warehouses).kind == "db"
+    error_message = "source_id, table and kind are filled into each silver config."
   }
 
   assert {

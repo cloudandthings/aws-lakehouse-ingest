@@ -19,6 +19,11 @@ config in the function's `CONFIG_JSON`.
 
 ## Environment
 
+A deployed function gets its config **only** through `CONFIG_JSON`, rendered by Terraform from
+the source's `pipeline` module block. The handlers also accept the event's `config` and
+`CONFIG_URI` (below); those exist for tests and ad hoc runs, and no Terraform module uses them
+([open-items.md](open-items.md) item 10).
+
 | Variable | Meaning |
 |---|---|
 | `CONFIG_JSON` | The source config as inline JSON. Read first: it wins over the event's `config` and over `CONFIG_URI`, and `source_id` is then optional. Invalid JSON fails with `ConfigError` naming the variable. |
@@ -102,10 +107,10 @@ real table has **not** been measured yet.
   state rows, so they must never share a pipeline name with a concurrently running
   incremental.
 - **db paged snapshots** run `plan`, a `Map` over the pages, then `finalize`:
-  [config/examples/stepfunctions/db_snapshot.asl.json](../config/examples/stepfunctions/db_snapshot.asl.json). Every page gets the
+  [db_snapshot.asl.json.tftpl](../terraform/modules/_internal/bronze_db/templates/db_snapshot.asl.json.tftpl). Every page gets the
   plan's `partition_date`.
 - **db windowed backfills** run `plan` (`plan: backfill`), then a `Map` over the windows,
-  each a `mode: backfill` invocation: [config/examples/stepfunctions/db_backfill.asl.json](../config/examples/stepfunctions/db_backfill.asl.json).
+  each a `mode: backfill` invocation: [db_backfill.asl.json.tftpl](../terraform/modules/_internal/bronze_db/templates/db_backfill.asl.json.tftpl).
   Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
   the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
   `mode=backfill` partition before re-running a failed execution. Enable it with
@@ -174,7 +179,7 @@ the same either way.
 **IAM roles are the exception to "created by default":** every `create_*_role` defaults to
 `false`, so a caller that sets no role input gets a validation error asking for an
 `existing_*_role_arn`. Roles are owned by the IAM repo; set `create_*_role = true` only to
-try the modules out (the examples and walkthrough do, with a comment saying so).
+try the modules out (the examples do, with a comment saying so).
 
 | Component | Create | Bring |
 |---|---|---|
@@ -307,9 +312,9 @@ maintenance job).
   starts from `initial_value`. Do not delete `_dlt_loads/` objects: silver uses them to
   decide which data files are complete. Never delete bronze data prefixes to do this
   either: dlt also wipes local state when its dataset disappears.
-- **Adding a source:** a `pipeline` module block (with its `kind`) with the
-  config (it becomes `CONFIG_JSON`), the image (`function.image_uri`), a silver config per table and its schedule
-  groups, in HCL or as a `config_dir` with a folder per table ([terraform/README.md](../terraform/README.md#one-folder-per-table-config_dir)); then create its Airflow pool (1 slot) and attach its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
+- **Adding a source:** one `pipeline` module block (with its `kind`), in its own `.tf` file,
+  holding the config (it becomes `CONFIG_JSON`), the image (`function.image_uri`), a silver config per table and its schedule
+  groups, all in HCL ([terraform/README.md](../terraform/README.md#one-source-per-file)); then create its Airflow pool (1 slot) and attach its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
 - **Upgrading dlt** (pinned at 1.32.0 on purpose): the api envelope relies on
   RESTClient internals (the response hook replacing the default `raise_for_status`,
   and every paginator parsing through `response.json()`), and both packages rely on

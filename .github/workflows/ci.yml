@@ -61,7 +61,7 @@ jobs:
   lint:
     needs: changes
     if: needs.changes.outputs.all == 'true'
-    name: Lint, locks, config schemas
+    name: Lint, locks
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -73,7 +73,6 @@ jobs:
           key: uv-${{ runner.os }}-dev-${{ hashFiles('uv.lock') }}
       - run: mise run lint
       - run: mise run lock:check
-      - run: mise run config:validate config/examples/*/*.json
 
   unit:
     needs: changes

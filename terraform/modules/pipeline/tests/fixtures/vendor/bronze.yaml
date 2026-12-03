@@ -1,9 +1,0 @@
-# The vendor source (config/examples/api/vendor.json) as a config_dir: this file is the bronze
-# config without `resources`; each resource is tables/<name>/bronze.yaml.
-pipeline_name: vendor
-client:
-  base_url: https://api.vendor.example/v2/
-  paginator: {type: json_link, next_url_path: pagination.next}
-  auth:
-    type: bearer
-    token: {secret_id: ingest/vendor, key: api_token}

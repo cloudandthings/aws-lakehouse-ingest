@@ -1,3 +1,6 @@
+# STEP 0 — what differs between environments. The source itself (inventory.tf) is the same
+# everywhere; only these values change, set in terraform.tfvars.
+
 variable "region" {
   description = "AWS region."
   type        = string

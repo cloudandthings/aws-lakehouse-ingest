@@ -34,7 +34,7 @@ variables {
   roles = { create_function_role = true, create_state_machine_role = true }
 
   source_id      = "core_banking"
-  config         = jsondecode(file("../../../../config/examples/db/core_banking.json"))
+  config         = jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json"))
   function       = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
   vpc_id         = "vpc-1"
   subnet_ids     = ["subnet-1"]
@@ -81,8 +81,11 @@ run "snapshot" {
   }
 
   assert {
-    condition     = jsondecode(aws_sfn_state_machine.snapshot[0].definition) == jsondecode(file("../../../../config/examples/stepfunctions/db_snapshot.asl.json"))
-    error_message = "The rendered state machine must equal config/examples/stepfunctions/db_snapshot.asl.json (same ARN, MaxConcurrency 4)."
+    condition = aws_sfn_state_machine.snapshot[0].definition == templatefile("templates/db_snapshot.asl.json.tftpl", {
+      function_arn    = module.parallel[0].function_arn
+      max_concurrency = 4
+    })
+    error_message = "The state machine is templates/db_snapshot.asl.json.tftpl on the parallel function, MaxConcurrency 4 by default."
   }
 
   assert {
@@ -99,8 +102,11 @@ run "backfill" {
   }
 
   assert {
-    condition     = jsondecode(aws_sfn_state_machine.backfill[0].definition) == jsondecode(file("../../../../config/examples/stepfunctions/db_backfill.asl.json"))
-    error_message = "The rendered state machine must equal config/examples/stepfunctions/db_backfill.asl.json (same ARN, MaxConcurrency 4)."
+    condition = aws_sfn_state_machine.backfill[0].definition == templatefile("templates/db_backfill.asl.json.tftpl", {
+      function_arn    = module.parallel[0].function_arn
+      max_concurrency = 4
+    })
+    error_message = "The state machine is templates/db_backfill.asl.json.tftpl on the parallel function, MaxConcurrency 4 by default."
   }
 
   assert {
@@ -146,8 +152,8 @@ run "snapshot_only_source_gets_no_drain_loop" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../../config/examples/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    config = merge(jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
     })
   }
 
@@ -193,8 +199,8 @@ run "snapshot_creates_a_state_machine_role" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../../config/examples/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    config = merge(jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
     })
     snapshot_state_machine = true
   }
@@ -312,8 +318,8 @@ run "states_role_without_a_drain_loop" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../../config/examples/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    config = merge(jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
     })
     backfill_state_machine = true
   }

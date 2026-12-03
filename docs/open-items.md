@@ -34,6 +34,12 @@ What has not been validated yet, across both packages.
    (`mise run tf:configs`), not run. Airflow is the only scheduler
    ([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)), so no
    source has run on a schedule yet. To run: [SP2](#sp2-airflow-3).
+10. **Handler config fallbacks:** both bronze handlers still accept config inline in the
+   event (`config`) or from `${CONFIG_URI}/${source_id}.json`, besides `CONFIG_JSON`.
+   Terraform sets only `CONFIG_JSON` (HCL in the module block is the only deployed config
+   input, [orchestration O14](orchestration/design.md#o14-hcl-in-the-module-block-is-the-only-config-input-supersedes-config_dir)),
+   and the tests rely on the other two. Decide whether to remove them (keeping a test-only
+   path) so a deployed function cannot be configured outside Terraform.
 
 ## Spikes to run
 

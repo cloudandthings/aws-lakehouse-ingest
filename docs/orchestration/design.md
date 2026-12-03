@@ -48,8 +48,8 @@ JSON (`config.py` stays authoritative).
   ([silver S9](../silver/design.md#s9-job-arguments)).
 - **Validation before apply:** the modules output every rendered document; `mise run
   tf:configs` validates them with the Python validators and loads the YAML into a
-  `DagBag`. Light Terraform checks catch typos at plan time (on `terraform_data.inputs`,
-  O14).
+  `DagBag`. Light Terraform checks catch typos at plan time (variable validations on
+  `config`, `silver` and `schedules`, O14).
 
 ### O2. Names
 
@@ -115,9 +115,9 @@ than one invocation, so they can run without Airflow:
    Built in the `_internal/drain_loop` building block, for every source with at least one
    incremental table (O7).
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
-   (`config/examples/stepfunctions/db_snapshot.asl.json`).
+   (`bronze_db/snapshot.tf`, `templates/db_snapshot.asl.json.tftpl`).
 3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now
-   built (`bronze_db/backfill.tf`, `config/examples/stepfunctions/db_backfill.asl.json`).
+   built (`bronze_db/backfill.tf`, `templates/db_backfill.asl.json.tftpl`).
 
 Terraform creates a state machine only when the pipeline's config needs it. Single-
 invocation ingestion is invoked by Airflow directly. Silver and everything after it is
@@ -258,50 +258,60 @@ The existing Lambda alarms stay. Each state machine gets a failure alarm, becaus
 machines run without Airflow too. Glue jobs get no CloudWatch alarms: they only run from
 Airflow, which owns failure notification.
 
-### O14. `config_dir`: files by source and table, modules by source
+### O14. HCL in the module block is the only config input (supersedes `config_dir`)
 
-The pipeline modules take their documents from HCL (`config`, `silver`, `schedules`) or from a
-**`config_dir`**: `bronze.yaml` (the bronze config without its table list), an optional
-`schedules.yaml`, and `tables/<table>/bronze.yaml` plus an optional `silver.yaml`. The layout
-is by table so that adding or reviewing a table touches one folder.
+A source's bronze config, silver configs and schedule groups are the `pipeline` module's
+`config`, `silver` and `schedules` variables, written inline in HCL in its module block. The
+module reads no files. Convention: one `.tf` file per source, holding only its module block.
+What differs per environment is an ordinary Terraform variable used inside the block; secrets
+are `{secret_id, key}` references.
 
-- **The module stays one per source.** A per-table module was rejected: a source's tables
-  share one function (reserved concurrency 1 and the drain loop), one dlt state
-  (`pipeline_name`, `dataset_name`, `bucket_url`), schedule groups that span tables, one DAG
-  file, one `<src>__manual` DAG and one pool. Splitting a source into a pipeline per table would
-  give each its own `pipeline_name` but the same `source_id`, and the DAG ids, pool and DAG path
-  would collide.
-- **The table name is the folder.** A `name` in the file must match. Tables are sorted by name.
-  For bronze_api the order is only the order resources are extracted in. Silver is keyed by
-  table anyway.
-- **Variables merge over the folder.** `config` replaces top-level keys. `silver` and
-  `schedules` merge per table or group, attribute by attribute. This lets one folder serve
-  every environment, with an environment's differences (a schedule, a host, `custom`) in its
-  HCL. `config` may not carry the table list beside a `config_dir`: that would make the
-  folder's tables dead files.
-- **Checks move to preconditions.** A variable validation cannot read the merged value: it
-  must reference its own variable, and reading a local derived from that variable is a
-  cycle. So every rule is a precondition on one `terraform_data.inputs`, over a `checks` map.
-  Until all checks hold, `silver` and `schedules` reach the inner modules empty, and `config`
-  gets placeholder `pipeline_name` / `tables`, so a broken input fails in exactly one place.
-  `depends_on` on the inner modules was tried and rejected: it defers their
-  `aws_iam_policy_document` data sources to apply, so the plan loses the Airflow policy.
-- **Strict folder.** Any file other than the four names, `*.md` and dotfiles fails `plan`
-  (`_internal/config_dir`), so a misspelt `silver.yml` cannot quietly drop a table's silver.
-- **YAML, read by `yamldecode`.** YAML allows comments and JSON is valid YAML, so a silver
-  `.json` can be copied in unchanged. An empty file is `{}`. A comment-only file is a
-  `yamldecode` error; that is accepted because no real table entry is empty.
+**Superseded (2026-12-03): `config_dir`.** The module used to also read a folder per source
+(`bronze.yaml`, `schedules.yaml`, `tables/<table>/{bronze,silver}.yaml`) and merge the
+variables over it, top-level keys for `config` and per attribute for `silver` / `schedules`.
+It was removed because:
 
-Tested by `tests/fixtures/vendor` (api) and `tests/fixtures/core_banking` (db), which are the
-sample configs split by table and must render the same `config_json`, `silver_configs` and DAG
-YAML as the variables (except table order). Layout errors are tested in `_internal/config_dir`.
+- **Two sources of truth.** A developer could configure a source in the block, in the folder
+  or in both, and the repo's sample JSON (then `config/examples/`, read by the Terraform
+  examples) looked like a third. Which file wins had to be learnt.
+- **The merge caused drift.** `config` replaced top-level keys whole, so overriding
+  `client.base_url` per environment meant copying `client.auth` and the paginator into HCL,
+  where they could drift from the folder. Test fixtures copied the samples by hand and drifted
+  too.
+- **It forced preconditions.** A validation cannot read a local derived from its own
+  variable (a cycle), so the merged inputs were checked by preconditions on one
+  `terraform_data.inputs`, with placeholder config and gated `silver` / `schedules` so a
+  broken input failed in one place.
+
+Its benefits did not need it: HCL takes comments as YAML does, and a source's tables read
+best together, in one block, rather than one folder per table.
+
+What replaced it:
+
+- `config` is a required variable; `_internal/config_dir`, its fixtures and the walkthrough
+  example built on it are gone. `terraform/examples/api` and `db` write their sources in HCL.
+- **Checks are variable validations.** Each rule is a `validation` on the variable it is about,
+  written over that variable (not its normalised local); cross-checks read the other
+  variables' locals (the `silver` and `schedules` checks read the table names derived from
+  `config`). Measured on Terraform 1.17: a failing validation is the only error reported and
+  nothing downstream of the variable is evaluated, so no placeholders or gating are needed.
+- **The sample JSON is test data**, under `tests/fixtures/configs/`. The JSON Schemas that
+  mirrored `config.py` (`config/schemas/`, `config:validate`) are gone: no developer writes a
+  JSON config, and `tf:configs` validates the rendered configs with `config.py` itself. The
+  Step Functions sample copies are gone too: `tests/db/test_db_asl.py` runs the module's
+  templates.
+
+The module stays one per source, for the reasons that held before: a source's tables share one
+function (reserved concurrency 1 and the drain loop), one dlt state (`pipeline_name`,
+`dataset_name`, `bucket_url`), schedule groups that span tables, one DAG file, one
+`<src>__manual` DAG and one pool.
 
 ### O15. Two public modules: `lake_platform` and `pipeline`
 
 `terraform/modules/` exposes `lake_platform` (once per environment) and `pipeline` (once per
 source, `kind = "api" | "db"`). Everything else lives in `_internal/`: components (one concern
 of a source: bronze Lambda side, silver, DAGs) and building blocks (one AWS resource family
-with this repo's defaults: `lambda_function`, `drain_loop`, `states_role`, `glue_job`, `config_dir`).
+with this repo's defaults: `lambda_function`, `drain_loop`, `states_role`, `glue_job`).
 Internal modules are not an interface: they change shape freely and are promoted to public
 only when a real outside caller appears. The db snapshot and backfill state machines stay
 templates until a second caller needs them as blocks.

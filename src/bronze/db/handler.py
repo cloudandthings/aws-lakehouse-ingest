@@ -19,7 +19,7 @@ Event:
                                             [{table, window_start, window_end}], timestamps in UTC
     {"source_id": ..., "mode": "finalize", "table": t, "snapshot_id": ..., "load_ids": [...]}
                                             writes _manifests/<t>/<snapshot_id>.json
-                                            (config/examples/stepfunctions/db_snapshot.asl.json)
+                                            (terraform/modules/_internal/bronze_db/templates/db_snapshot.asl.json.tftpl)
     "tables": [...]                         on any event: run only these tables
     "partition_date": "YYYY-MM-DD"          on any event: the run date in the bronze path
                                             (year=/month=/day=); default the UTC date at

@@ -1,6 +1,6 @@
 """Silver config: one document describes one silver table. Strict dataclasses, unknown keys rejected.
 
-Authoritative; config/schemas/silver.config.schema.json mirrors it. Keys: docs/silver/design.md S3.
+Keys: docs/silver/design.md S3.
 Imports no Spark, so Terraform-side validation (and the tests) can use it without a JVM.
 """
 

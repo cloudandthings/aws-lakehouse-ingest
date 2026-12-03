@@ -1,23 +1,82 @@
 # One pipeline (docs/orchestration/design.md O1, O8): a source's bronze function(s), each
 # table's silver config and its Airflow DAGs, from one module block. kind picks the bronze
 # component: _internal/bronze_api (a REST API) or _internal/bronze_db (a database: the main
-# function, and a parallel one for paged snapshots and windowed backfills when needed). The
-# inputs (config_dir and the variables merged over it) are assembled and validated in inputs.tf.
+# function, and a parallel one for paged snapshots and windowed backfills when needed). Every
+# rule on the inputs is a variable validation (variables.tf), so a wrong input fails there alone:
+# nothing that reads it is evaluated.
 # This module is wiring only: what it builds lives in the _internal/ components.
+
+# The two kinds differ in the config's table list (api: `resources`, an incremental resource has
+# `incremental`; db: `tables`, an incremental table has a `cursor`), in what a loop needs (api:
+# sorted resources) and in page_size (db only: a paged snapshot). local.kinds holds every such
+# difference: ask the entry (local.kind) rather than compare kind names. What still compares
+# names: the variable validations of api and db (a validation is about the variable it guards)
+# and the count on each bronze component (the dispatch itself).
+
+locals {
+  kinds = {
+    # tables_key: the config's table list; incremental_key: the key that makes an entry
+    # incremental; required_keys: the config's required keys besides tables_key; memory_mb:
+    # the function's default; loop_needs_sorted: split loading applies only when every entry
+    # of the run is sorted (docs/api/runs.md); paged_snapshot: page_size, a paged snapshot on
+    # the parallel function.
+    api = {
+      tables_key        = "resources"
+      noun              = "resource"
+      incremental_key   = "incremental"
+      incremental_noun  = "incremental resources"
+      required_keys     = ["pipeline_name"]
+      memory_mb         = 1536
+      loop_needs_sorted = true
+      paged_snapshot    = false
+    }
+    db = {
+      tables_key        = "tables"
+      noun              = "table"
+      incremental_key   = "cursor"
+      incremental_noun  = "tables with a cursor"
+      required_keys     = ["pipeline_name", "connection"]
+      memory_mb         = 1024
+      loop_needs_sorted = false
+      paged_snapshot    = true
+    }
+  }
+  kind = local.kinds[var.kind]
+}
+
+# What the checks and the wiring read from config and schedules. A variable's validations
+# (variables.tf) cannot read a local derived from that same variable (a cycle), so they spell
+# their expressions out over the variable; they may read these locals of the other variables.
+locals {
+  tables_key = local.kind.tables_key
+  noun       = local.kind.noun
+
+  schedule_keys = concat(["mode", "tables", "schedule", "timezone", "loop"], local.kind.paged_snapshot ? ["page_size"] : [])
+
+  tables      = try(var.config[local.tables_key], [])
+  table_names = [for t in local.tables : try(t.name, "")]
+
+  # api: a resource with `incremental`; db: a table with a `cursor`. Everything else is a snapshot.
+  incremental_tables = [for t in local.tables : try(t.name, "") if try(t[local.kind.incremental_key], null) != null]
+
+  schedules = {
+    for g, s in var.schedules : g => {
+      mode      = try(tostring(s.mode), null)
+      tables    = try(tolist(s.tables), [])
+      schedule  = try(tostring(s.schedule), null)
+      timezone  = try(coalesce(s.timezone, "UTC"), "UTC")
+      loop      = try(coalesce(tobool(s.loop), false), false)
+      page_size = try(tonumber(s.page_size), null)
+    }
+  }
+}
 
 locals {
   # Silver reads <bronze_root>/<source_id>/<table>: the lake decides bucket_url, source_id the dataset.
-  # The defaults only keep the bronze component's own validation quiet while
-  # terraform_data.inputs reports a missing pipeline_name, connection or table list.
-  config = merge(
-    { pipeline_name = var.source_id, (local.tables_key) = [] },
-    local.kind.placeholders,
-    local.config_in,
-    {
-      bucket_url   = var.lake.bronze_root
-      dataset_name = var.source_id
-    },
-  )
+  config = merge(var.config, {
+    bucket_url   = var.lake.bronze_root
+    dataset_name = var.source_id
+  })
 
   function = merge(var.function, {
     memory_mb = coalesce(var.function.memory_mb, local.kind.memory_mb)
@@ -90,10 +149,10 @@ locals {
   backfill_state_machine_arn = one(module.bronze_db[*].backfill_state_machine_arn)
 
   # Paged groups (db) run on the parallel function's snapshot state machine (bronze_db).
-  paged_groups = [for g, s in local.valid_schedules : g if s.page_size != null]
+  paged_groups = [for g, s in local.schedules : g if s.page_size != null]
 
   events = {
-    for g, s in local.valid_schedules : g => (
+    for g, s in local.schedules : g => (
       s.page_size == null
       ? jsonencode({ source_id = var.source_id, mode = s.mode, tables = s.tables })
       : jsonencode({ source_id = var.source_id, table = s.tables[0], page_size = s.page_size })
@@ -107,7 +166,7 @@ module "silver" {
   source_id  = var.source_id
   kind       = var.kind
   lake       = var.lake
-  tables     = local.valid_silver
+  tables     = var.silver
   custom_job = var.custom_job
   tags       = var.tags
 }
@@ -122,7 +181,7 @@ module "dags" {
   silver_jobs    = module.silver.job_names
 
   groups = {
-    for g, s in local.valid_schedules : g => {
+    for g, s in local.schedules : g => {
       mode     = s.mode
       schedule = s.schedule
       timezone = s.timezone

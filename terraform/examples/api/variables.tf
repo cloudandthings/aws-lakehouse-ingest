@@ -1,3 +1,6 @@
+# STEP 0 — what differs between environments. The source itself (shopfront.tf) is the same
+# everywhere; only these values change, set in terraform.tfvars.
+
 variable "region" {
   description = "AWS region."
   type        = string
@@ -18,6 +21,12 @@ variable "architecture" {
   description = "Platform the image was built for: arm64 (docker:build default) or x86_64."
   type        = string
   default     = "arm64"
+}
+
+variable "shopfront_base_url" {
+  description = "shopfront's API root: the sandbox in dev, production in prod."
+  type        = string
+  default     = "https://api.shopfront.example/v1/"
 }
 
 variable "glue_artifacts_dir" {

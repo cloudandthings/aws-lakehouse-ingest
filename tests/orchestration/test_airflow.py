@@ -141,7 +141,7 @@ def test_a_dag_dag_factory_cannot_build_is_an_error(with_airflow, tmp_path):
 
 
 def example(name: str) -> str:
-    [path] = (ROOT / "config" / "examples").glob(f"*/{name}")
+    [path] = (ROOT / "tests" / "fixtures" / "configs").glob(f"*/{name}")
     return path.read_text()
 
 

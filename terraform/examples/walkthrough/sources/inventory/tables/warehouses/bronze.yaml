@@ -1,4 +1,0 @@
-# A snapshot table: no cursor, so it is read whole on every (full) run.
-schema: public
-table: warehouses
-primary_key: [warehouse_id]
