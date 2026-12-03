@@ -1,6 +1,6 @@
 # Windowed backfill: plan -> Map over windows (docs/db/modes.md). The template is
-# config/examples/stepfunctions/db_backfill.asl.json with the function ARN and MaxConcurrency as variables;
-# tests/repo/test_terraform_examples.py keeps the two identical.
+# templates/db_backfill.asl.json.tftpl, with the function ARN and MaxConcurrency as variables;
+# tests/db/test_db_asl.py renders the same template and runs it against the handler.
 #
 # Start an execution with {"source_id": "<source_id>", "table": "<table>", "windows": N} and
 # optionally "partition_date": "YYYY-MM-DD" (the run date; default: the UTC date the execution started).

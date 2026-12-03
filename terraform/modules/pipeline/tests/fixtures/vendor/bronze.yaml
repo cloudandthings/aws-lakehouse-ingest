@@ -1,4 +1,4 @@
-# The vendor source (config/examples/api/vendor.json) as a config_dir: this file is the bronze
+# The vendor source (tests/fixtures/configs/api/vendor.json) as a config_dir: this file is the bronze
 # config without `resources`; each resource is tables/<name>/bronze.yaml.
 pipeline_name: vendor
 client:

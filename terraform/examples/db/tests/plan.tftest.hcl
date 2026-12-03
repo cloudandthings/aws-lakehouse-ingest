@@ -60,8 +60,8 @@ run "plan" {
   }
 
   assert {
-    condition     = jsondecode(output.silver_configs.core_banking.transactions) == jsondecode(file("../../../config/examples/silver/silver_core_banking_transactions.json"))
-    error_message = "Silver configs are the example files (validated by mise run config:validate config/examples/*/*.json)."
+    condition     = jsondecode(output.silver_configs.core_banking.transactions) == jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_transactions.json"))
+    error_message = "Silver configs are the example files (test samples under tests/fixtures/configs/)."
   }
 
   assert {

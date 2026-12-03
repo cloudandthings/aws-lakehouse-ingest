@@ -34,7 +34,7 @@ variables {
 
   source_id = "vendor"
   kind      = "api"
-  config    = jsondecode(file("../../../config/examples/api/vendor.json"))
+  config    = jsondecode(file("../../../tests/fixtures/configs/api/vendor.json"))
   function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
 
   lake = {
@@ -64,8 +64,8 @@ variables {
   }
 
   silver = {
-    orders_raw    = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_orders.json")) }
-    countries_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")) }
+    orders_raw    = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) }
+    countries_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) }
   }
 
   schedules = {
@@ -140,13 +140,13 @@ run "silver_tasks" {
   command = plan
 
   assert {
-    condition     = jsondecode(output.silver_configs.orders_raw) == jsondecode(file("../../../config/examples/silver/silver_vendor_orders.json"))
+    condition     = jsondecode(output.silver_configs.orders_raw) == jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json"))
     error_message = "The rendered silver config is the table's config with source_id, table and kind (here already given)."
   }
 
   assert {
     condition = jsondecode(base64decode(yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].script_args["--pipeline_config"])) == merge(
-      jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" }
+      jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" }
     )
     error_message = "The Glue task carries the rendered config base64 in --pipeline_config."
   }
@@ -258,8 +258,8 @@ run "source_id_upper_case" {
 run "resource_name_with_double_underscore" {
   command = plan
   variables {
-    config = merge(jsondecode(file("../../../config/examples/api/vendor.json")), {
-      resources = [merge(jsondecode(file("../../../config/examples/api/vendor.json")).resources[1], { name = "countries__raw" })]
+    config = merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")), {
+      resources = [merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1], { name = "countries__raw" })]
     })
     silver    = {}
     schedules = {}
@@ -270,7 +270,7 @@ run "resource_name_with_double_underscore" {
 run "dataset_name_is_the_source_id" {
   command = plan
   variables {
-    config = merge(jsondecode(file("../../../config/examples/api/vendor.json")), { dataset_name = "other" })
+    config = merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")), { dataset_name = "other" })
   }
   expect_failures = [terraform_data.inputs]
 }
@@ -310,7 +310,7 @@ run "incremental_group_with_snapshot_table" {
 run "silver_for_unknown_table" {
   command = plan
   variables {
-    silver = { nope = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")) } }
+    silver = { nope = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) } }
   }
   expect_failures = [terraform_data.inputs]
 }
@@ -318,7 +318,7 @@ run "silver_for_unknown_table" {
 run "silver_config_names_another_table" {
   command = plan
   variables {
-    silver = { orders_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")) } }
+    silver = { orders_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) } }
   }
   expect_failures = [terraform_data.inputs]
 }
@@ -327,7 +327,7 @@ run "silver_config_too_large" {
   command = plan
   variables {
     silver = {
-      countries_raw = { config = merge(jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), { filter = join("", [for i in range(1000) : "true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND "]) }) }
+      countries_raw = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), { filter = join("", [for i in range(1000) : "true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND "]) }) }
     }
   }
   expect_failures = [terraform_data.inputs]
@@ -344,7 +344,7 @@ run "shared_job_needed" {
 run "custom_table_needs_custom_job" {
   command = plan
   variables {
-    silver = { countries_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), custom = true } }
+    silver = { countries_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), custom = true } }
   }
   expect_failures = [terraform_data.inputs]
 }
@@ -397,8 +397,8 @@ run "custom_job" {
 
   variables {
     silver = {
-      orders_raw    = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_orders.json")) }
-      countries_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), custom = true }
+      orders_raw    = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) }
+      countries_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), custom = true }
     }
     custom_job = { script = "tests/fixtures/custom_silver.py", arguments = { "--extra" = "1" } }
   }
@@ -456,7 +456,7 @@ run "custom_job_takes_lake_arguments" {
 
   variables {
     silver = {
-      countries_raw = { config = jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), custom = true }
+      countries_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), custom = true }
     }
     custom_job = { script = "tests/fixtures/custom_silver.py", arguments = { "--job-language" = "scala-not-really" } }
     lake = merge(var.lake, {
@@ -512,7 +512,7 @@ run "snapshot_only_source_has_no_drain_loop" {
   command = plan
 
   variables {
-    config    = jsondecode(file("../../../config/examples/api/vendor_countries.json"))
+    config    = jsondecode(file("../../../tests/fixtures/configs/api/vendor_countries.json"))
     silver    = {}
     schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" } }
   }
@@ -527,9 +527,9 @@ run "loop_needs_sorted_resources" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../config/examples/api/vendor.json")), {
+    config = merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")), {
       resources = [
-        for r in jsondecode(file("../../../config/examples/api/vendor.json")).resources : merge(r, {
+        for r in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources : merge(r, {
           for k in ["incremental"] : k => merge(r.incremental, { sorted_ascending = false }) if r.name == "orders_raw"
         })
       ]
@@ -550,7 +550,7 @@ run "expression_is_rejected" {
 }
 
 # --- config_dir: the same pipeline from one folder per table ------------------------------
-# tests/fixtures/vendor is config/examples/api/vendor.json, the two silver configs and the
+# tests/fixtures/vendor is tests/fixtures/configs/api/vendor.json, the two silver configs and the
 # schedules above, split by table. It must render what the variables render.
 
 run "config_dir" {

@@ -1,10 +1,10 @@
-# The sample API source as one pipeline (kind = "api", docs/orchestration/design.md O8): config/examples/api/vendor.json,
+# The sample API source as one pipeline (kind = "api", docs/orchestration/design.md O8): tests/fixtures/configs/api/vendor.json,
 # a mixed source with
 #
 #   orders_raw     incremental, sorted_ascending: every 15 min through the drain loop
 #   countries_raw  snapshot endpoint: mode=full once a day
 #
-# and a silver table each (config/examples/silver/silver_vendor_*.json). Airflow runs it: one DAG per schedule
+# and a silver table each (tests/fixtures/configs/silver/silver_vendor_*.json). Airflow runs it: one DAG per schedule
 # group plus vendor__manual (backfills, ad hoc full reloads, silver re-runs for a past date),
 # written to dag_bucket. A function needs its image in ECR, so the first apply is two-phase
 # (see terraform/README.md).
@@ -43,7 +43,7 @@ module "vendor" {
   create_state_machine_role = true
 
   source_id = "vendor"
-  config    = jsondecode(file("${path.module}/../../../config/examples/api/vendor.json"))
+  config    = jsondecode(file("${path.module}/../../../tests/fixtures/configs/api/vendor.json"))
   lake      = module.platform
 
   function      = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
@@ -51,8 +51,8 @@ module "vendor" {
   alarm_actions = [aws_sns_topic.alarms.arn]
 
   silver = {
-    orders_raw    = { config = jsondecode(file("${path.module}/../../../config/examples/silver/silver_vendor_orders.json")) }
-    countries_raw = { config = jsondecode(file("${path.module}/../../../config/examples/silver/silver_vendor_countries.json")) }
+    orders_raw    = { config = jsondecode(file("${path.module}/../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) }
+    countries_raw = { config = jsondecode(file("${path.module}/../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) }
   }
 
   schedules = {

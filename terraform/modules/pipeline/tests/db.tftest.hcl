@@ -56,7 +56,7 @@ variables {
 
   source_id = "core_banking"
   kind      = "db"
-  config    = jsondecode(file("../../../config/examples/db/core_banking.json"))
+  config    = jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json"))
   function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
   db        = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"], cidr_blocks = ["10.0.0.10/32"] }
 
@@ -87,8 +87,8 @@ variables {
   }
 
   silver = {
-    transactions = { config = jsondecode(file("../../../config/examples/silver/silver_core_banking_transactions.json")) }
-    branches     = { config = jsondecode(file("../../../config/examples/silver/silver_core_banking_branches.json")) }
+    transactions = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_transactions.json")) }
+    branches     = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_branches.json")) }
   }
 
   schedules = {
@@ -331,8 +331,8 @@ run "snapshot_only_source_has_no_drain_loop" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../config/examples/db/core_banking.json")).tables : t if t.name == "branches"]
+    config = merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")), {
+      tables = [for t in jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
     })
     silver    = {}
     schedules = { branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *" } }
@@ -375,8 +375,8 @@ run "page_size_needs_one_full_table" {
 run "table_name_with_double_underscore" {
   command = plan
   variables {
-    config = merge(jsondecode(file("../../../config/examples/db/core_banking.json")), {
-      tables = [merge(jsondecode(file("../../../config/examples/db/core_banking.json")).tables[1], { name = "bran__ches" })]
+    config = merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")), {
+      tables = [merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).tables[1], { name = "bran__ches" })]
     })
     silver    = {}
     schedules = {}
@@ -387,7 +387,7 @@ run "table_name_with_double_underscore" {
 run "silver_kind_must_be_db" {
   command = plan
   variables {
-    silver = { branches = { config = merge(jsondecode(file("../../../config/examples/silver/silver_core_banking_branches.json")), { kind = "api" }) } }
+    silver = { branches = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_branches.json")), { kind = "api" }) } }
   }
   expect_failures = [terraform_data.inputs]
 }
@@ -401,7 +401,7 @@ run "source_id_with_double_underscore" {
 }
 
 # --- config_dir: the same pipeline from one folder per table ------------------------------
-# tests/fixtures/core_banking is config/examples/db/core_banking.json, the two silver configs and
+# tests/fixtures/core_banking is tests/fixtures/configs/db/core_banking.json, the two silver configs and
 # the schedules above, split by table. It must render what the variables render.
 
 run "config_dir" {

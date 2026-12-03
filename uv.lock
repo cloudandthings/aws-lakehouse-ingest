@@ -468,7 +468,6 @@ airflow = [
 ]
 dev = [
     { name = "aws-lakehouse-ingest", extra = ["db"] },
-    { name = "jsonschema" },
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -499,7 +498,6 @@ airflow = [
 ]
 dev = [
     { name = "aws-lakehouse-ingest", extras = ["db"], editable = "." },
-    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.8" },
 ]

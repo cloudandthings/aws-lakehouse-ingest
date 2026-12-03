@@ -52,8 +52,8 @@ run "plan" {
   }
 
   assert {
-    condition     = jsondecode(output.silver_configs.vendor.countries_raw) == merge(jsondecode(file("../../../config/examples/silver/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" })
-    error_message = "Silver configs are the example files (validated by mise run config:validate config/examples/*/*.json)."
+    condition     = jsondecode(output.silver_configs.vendor.countries_raw) == merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" })
+    error_message = "Silver configs are the example files (test samples under tests/fixtures/configs/)."
   }
 
   assert {

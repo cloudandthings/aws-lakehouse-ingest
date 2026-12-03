@@ -1,5 +1,6 @@
-"""bronze_db: the example Step Function (config/examples/stepfunctions/db_snapshot.asl.json) drives
-the real handler end to end.
+"""bronze_db: the paged-snapshot and windowed-backfill state machines, as the bronze_db Terraform module
+renders them from terraform/modules/_internal/bronze_db/templates/*.asl.json.tftpl, drive the real handler
+end to end.
 
 A small interpreter runs the ASL against the handler with a SQLite source:
 only the subset the example uses (Task on `lambda:invoke`, Map, Pass, Succeed,
@@ -23,7 +24,17 @@ from test_db_incremental import SourceDB, files, ids
 
 from bronze.db.handler import handler
 
-ASL = Path(__file__).resolve().parents[2] / "config" / "examples" / "stepfunctions" / "db_snapshot.asl.json"
+TEMPLATES = Path(__file__).resolve().parents[2] / "terraform" / "modules" / "_internal" / "bronze_db" / "templates"
+FUNCTION_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel"
+
+
+def render(template: str) -> str:
+    """The template as Terraform's templatefile renders it, with the module's default MaxConcurrency."""
+    text = (TEMPLATES / template).read_text()
+    return text.replace("${function_arn}", FUNCTION_ARN).replace("${max_concurrency}", "4")
+
+
+ASL = render("db_snapshot.asl.json.tftpl")
 
 
 def resolve(path: str, data, context: dict):
@@ -182,7 +193,7 @@ def lambda_invoke(tmp_path: Path, bucket: Path, pipelines_dir: str, monkeypatch)
 
 
 def test_example_asl_is_valid_json_with_plan_map_finalize():
-    machine = json.loads(ASL.read_text())
+    machine = json.loads(ASL)
     states = machine["States"]
     assert [states[n]["Type"] for n in ("Plan", "Pages", "Finalize")] == ["Task", "Map", "Task"]
     assert states["Pages"]["MaxConcurrency"] > 0
@@ -193,7 +204,7 @@ def partitions(bucket: Path) -> set[str]:
 
 
 def test_example_asl_passes_the_partition_date_to_plan_and_every_page(bucket, lambda_invoke):
-    machine = json.loads(ASL.read_text())
+    machine = json.loads(ASL)
     execution_input = {
         "source_id": "core_banking_snapshot", "table": "transactions", "page_size": 3, "partition_date": "2026-11-02"
     }
@@ -204,7 +215,7 @@ def test_example_asl_passes_the_partition_date_to_plan_and_every_page(bucket, la
 
 
 def test_example_asl_without_a_partition_date_dates_the_run_by_the_execution_start(bucket, lambda_invoke):
-    machine = json.loads(ASL.read_text())
+    machine = json.loads(ASL)
     execution_input = {"source_id": "core_banking_snapshot", "table": "transactions", "page_size": 3}
     run_states(machine, execution_input, lambda_invoke, execution_context("2026-11-03T23:59:59.123Z"))
     assert {e.get("partition_date") for e in lambda_invoke.events if e["mode"] != "finalize"} == {"2026-11-03"}
@@ -212,7 +223,7 @@ def test_example_asl_without_a_partition_date_dates_the_run_by_the_execution_sta
 
 
 def test_example_asl_snapshots_a_table_through_the_handler(bucket, lambda_invoke):
-    machine = json.loads(ASL.read_text())
+    machine = json.loads(ASL)
     execution_input = {"source_id": "core_banking_snapshot", "table": "transactions", "page_size": 3}
     output = run_states(machine, execution_input, lambda_invoke)
 
@@ -226,17 +237,17 @@ def test_example_asl_snapshots_a_table_through_the_handler(bucket, lambda_invoke
     assert output["manifest"].endswith(f"/_manifests/transactions/{manifest_file.name}")
 
 
-BACKFILL_ASL = Path(__file__).resolve().parents[2] / "config" / "examples" / "stepfunctions" / "db_backfill.asl.json"
+BACKFILL_ASL = render("db_backfill.asl.json.tftpl")
 
 
 def test_backfill_asl_is_plan_then_map_over_windows():
-    states = json.loads(BACKFILL_ASL.read_text())["States"]
+    states = json.loads(BACKFILL_ASL)["States"]
     assert [states[n]["Type"] for n in ("Plan", "Windows")] == ["Task", "Map"]
     assert states["Windows"]["MaxConcurrency"] > 0
 
 
 def test_backfill_asl_lands_every_window_once_under_the_run_date(bucket, lambda_invoke):
-    machine = json.loads(BACKFILL_ASL.read_text())
+    machine = json.loads(BACKFILL_ASL)
     execution_input = {"source_id": "core_banking_backfill", "table": "transactions", "windows": 3,
                        "partition_date": "2026-11-02"}
     run_states(machine, execution_input, lambda_invoke, execution_context())
@@ -249,7 +260,7 @@ def test_backfill_asl_lands_every_window_once_under_the_run_date(bucket, lambda_
 
 
 def test_backfill_asl_without_a_partition_date_dates_the_run_by_the_execution_start(bucket, lambda_invoke):
-    machine = json.loads(BACKFILL_ASL.read_text())
+    machine = json.loads(BACKFILL_ASL)
     execution_input = {"source_id": "core_banking_backfill", "table": "transactions", "windows": 2}
     run_states(machine, execution_input, lambda_invoke, execution_context("2026-11-03T23:59:59.123Z"))
     assert {e["partition_date"] for e in lambda_invoke.events} == {"2026-11-03"}
