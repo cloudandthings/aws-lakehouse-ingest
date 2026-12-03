@@ -42,28 +42,45 @@ run "plan" {
   command = plan
 
   assert {
-    condition     = jsondecode(output.configs.shopfront).bucket_url == "s3://test-lake/bronze" && jsondecode(output.configs.shopfront).dataset_name == "shopfront"
+    condition     = jsondecode(output.configs.shopfront__orders).bucket_url == "s3://test-lake/bronze" && jsondecode(output.configs.shopfront__orders).dataset_name == "shopfront"
     error_message = "Terraform sets bucket_url (the lake's bronze root) and dataset_name (the source_id)."
   }
 
   assert {
-    condition     = jsondecode(output.configs.shopfront).client.base_url == "https://api.shopfront.example/v1/"
-    error_message = "The per-environment base_url reaches the config."
+    condition = alltrue([for name in ["orders", "products", "customers"] :
+      jsondecode(output.configs["shopfront__${name}"]).pipeline_name == "shopfront__${name}" && length(jsondecode(output.configs["shopfront__${name}"]).resources) == 1
+    ])
+    error_message = "One bronze config per table, each with its own derived dlt pipeline name and one resource."
   }
 
   assert {
-    condition     = toset(keys(yamldecode(output.dags.shopfront))) == toset(["shopfront__incremental", "shopfront__daily_full", "shopfront__manual"])
-    error_message = "One DAG per schedule group, plus the manual DAG."
+    condition     = jsondecode(output.configs.shopfront__products).client.base_url == "https://api.shopfront.example/v1/"
+    error_message = "The data source's client, with the per-environment base_url, reaches every table's config."
   }
 
   assert {
-    condition     = yamldecode(output.dags.shopfront).shopfront__incremental.tasks[1].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
-    error_message = "The incremental group ingests through the drain loop."
+    condition     = toset(keys(output.dags)) == toset(["shopfront__orders", "shopfront__products", "shopfront__customers", "iceberg_maintenance"])
+    error_message = "One DAG file per table, plus the platform's maintenance DAG."
   }
 
   assert {
-    condition     = output.silver_jobs.shopfront == { orders = "test-silver", products = "test-silver", customers = "silver-shopfront" }
-    error_message = "orders and products run on the shared job, customers on the source's custom job."
+    condition     = keys(yamldecode(output.dags.shopfront__orders)) == ["shopfront__orders"] && yamldecode(output.dags.shopfront__orders).shopfront__orders.schedule == "*/15 * * * *"
+    error_message = "orders has its own main DAG on its own schedule."
+  }
+
+  assert {
+    condition     = contains([for t in yamldecode(output.dags.shopfront__orders).shopfront__orders.tasks : t.operator], "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator")
+    error_message = "orders ingests through the drain loop."
+  }
+
+  assert {
+    condition     = output.silver_jobs == { shopfront__orders = "test-silver", shopfront__products = "test-silver", shopfront__customers = "silver-shopfront-customers" }
+    error_message = "orders and products run on the shared job, customers on its own custom job."
+  }
+
+  assert {
+    condition     = keys(output.silver_configs.shopfront) == ["customers", "orders", "products"]
+    error_message = "Every table's silver config is rendered for validation, the custom one included."
   }
 
   assert {
@@ -72,7 +89,12 @@ run "plan" {
   }
 
   assert {
-    condition     = keys(yamldecode(output.dags.iceberg_maintenance)) == ["iceberg_maintenance"] && output.airflow_policy_json.iceberg_maintenance != null
-    error_message = "The platform's weekly maintenance DAG is rendered and checked with the pipelines' DAGs."
+    condition     = output.pools == { ingest__shopfront = 1 }
+    error_message = "One ingest pool for the data source, sized by max_concurrency."
+  }
+
+  assert {
+    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "iceberg_maintenance"])
+    error_message = "Policies: the data source's, the pipeline with a custom Glue job, and the maintenance DAG's."
   }
 }
