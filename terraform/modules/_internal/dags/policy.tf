@@ -6,13 +6,19 @@ data "aws_region" "current" {}
 data "aws_caller_identity" "current" {}
 
 locals {
+  # A pipeline's custom function is its own (and so is starting the drain loop on it); the data
+  # source's shared function and drain loop are the data source's to grant.
+  pipeline_custom_ingest = try(var.pipeline.bronze, null) == "custom"
+
   lambda_arns = distinct(concat(
     [for g in values(var.groups) : g.ingest.arn if g.ingest.target == "lambda"],
     var.manual == null ? [] : [var.manual.function_arn],
+    local.pipeline_custom_ingest ? [var.pipeline.function_arn] : [],
   ))
   state_machine_arns = distinct(concat(
     [for g in values(var.groups) : g.ingest.arn if g.ingest.target == "state_machine"],
     local.manual_windows ? [var.manual.backfill_state_machine_arn] : [],
+    local.pipeline_custom_ingest && local.pipeline_loop ? [var.pipeline.drain_loop_arn] : [],
   ))
   execution_arns = [for a in local.state_machine_arns : "${replace(a, ":stateMachine:", ":execution:")}:*"]
 

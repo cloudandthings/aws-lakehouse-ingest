@@ -28,6 +28,11 @@ output "state_machine_role_arn" {
   value       = local.state_machine_role_arn
 }
 
+output "state_machine_role_name" {
+  description = "Name of the states role when this module created it (null when brought in or not created): a custom-ingestion pipeline attaches its invoke grant to it."
+  value       = module.states_role.role_name
+}
+
 output "security_group_id" {
   description = "The function's security group (and the parallel function's: parallel_security_group_id): allow it in the database's ingress."
   value       = aws_security_group.function["main"].id

@@ -140,6 +140,157 @@ run "ingest_invokes_the_custom_function" {
   }
 }
 
+# --- loop = true: the data source's shared drain loop, draining the custom function ------------
+
+run "loop_drains_the_custom_function" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__orders_raw.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_loop", "silver__orders_raw"]
+    error_message = "loop = true: ingest_route picks ingest_loop (the drain loop) or ingest (one invocation), as for a standard pipeline."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].state_machine_arn == "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-vendor-loop"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].pool == "ingest__vendor"
+    )
+    error_message = "ingest_loop starts the data source's shared drain loop, in the ingest pool."
+  }
+
+  assert {
+    condition = jsondecode(replace(replace(replace(replace(
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].state_machine_input,
+      "{{ params.window_start | tojson }}", "null"), "{{ params.window_end | tojson }}", "null"),
+      "{% raw %}", ""), "{% endraw %}", "")) == {
+      function = "arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"
+      event = {
+        source_id      = "vendor"
+        table          = "orders_raw"
+        bronze_root    = "s3://example-bronze-bucket/bronze"
+        mode           = "{{ params.mode }}"
+        window_start   = null
+        window_end     = null
+        partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+        config = {
+          tenant = "acme"
+          token  = { secret_id = "ingest/vendor", key = "api_token" }
+          pages  = [1, 2]
+        }
+      }
+    }
+    error_message = "The drain loop gets the custom function to drain and the event ingest sends."
+  }
+
+  assert {
+    condition = (
+      aws_iam_role_policy.custom_ingest_drain_loop[0].role == "bronze-api-vendor-states"
+      && jsondecode(aws_iam_role_policy.custom_ingest_drain_loop[0].policy).Statement == [{
+        Sid      = "InvokeCustomIngestion"
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunction"]
+        Resource = ["arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"]
+      }]
+    )
+    error_message = "The drain loop's role (created by the data source) may invoke the custom function."
+  }
+
+  assert {
+    condition = jsondecode(output.airflow_policy_json).Statement == [
+      {
+        Sid      = "InvokeIngestion"
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunction"]
+        Resource = ["arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"]
+      },
+      {
+        Sid      = "StartIngestion"
+        Effect   = "Allow"
+        Action   = ["states:StartExecution"]
+        Resource = ["arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-vendor-loop"]
+      },
+      {
+        Sid      = "WatchIngestion"
+        Effect   = "Allow"
+        Action   = ["states:DescribeExecution"]
+        Resource = ["arn:aws:states:eu-west-1:123456789012:execution:bronze-api-vendor-loop:*"]
+      },
+    ]
+    error_message = "The pipeline's Airflow policy grants invoking the custom function and starting (and watching) the drain loop."
+  }
+}
+
+run "no_loop_no_drain_loop_grants" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "full" }
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.custom_ingest_drain_loop) == 0
+    error_message = "Without loop = true the drain loop never runs the custom function: no grant."
+  }
+
+  assert {
+    condition = jsondecode(output.airflow_policy_json).Statement == [{
+      Sid      = "InvokeIngestion"
+      Effect   = "Allow"
+      Action   = ["lambda:InvokeFunction"]
+      Resource = ["arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"]
+    }]
+    error_message = "The pipeline's Airflow policy grants invoking exactly the custom function (the shared silver job is the data source's to grant)."
+  }
+}
+
+run "data_source_with_its_own_states_role" {
+  command = plan
+
+  module {
+    source = "../data_source"
+  }
+
+  variables {
+    create_state_machine_role       = false
+    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/platform-states"
+  }
+}
+
+run "a_brought_in_drain_loop_role_gets_nothing_attached" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_with_its_own_states_role
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.custom_ingest_drain_loop) == 0
+    error_message = "A role brought in (existing_state_machine_role_arn) is the operator's to grant: nothing is attached to it."
+  }
+}
+
+run "an_extra_looping_schedule_grants_the_drain_loop" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    schedule        = { cron = "@daily", mode = "full" }
+    extra_schedules = { often = { cron = "*/15 * * * *", mode = "incremental", loop = true } }
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.custom_ingest_drain_loop) == 1
+    error_message = "An extra schedule that loops runs the drain loop too."
+  }
+}
+
 # --- A data source without a connection: only custom ingestion may use it ---------------------
 
 run "data_source_without_client" {

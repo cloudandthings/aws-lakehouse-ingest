@@ -72,6 +72,6 @@ output "silver_job" {
 }
 
 output "airflow_policy_json" {
-  description = "IAM policy (JSON) for the Airflow role, which lives outside this repo: the Glue job-run actions on exactly the pipeline's custom silver job (null unless silver.custom)."
-  value       = local.custom_silver == null ? null : module.dags.airflow_policy_json
+  description = "IAM policy (JSON) for the Airflow role, which lives outside this repo, for what is the pipeline's own: with bronze.custom, lambda:InvokeFunction on its function (and, with a looping schedule, starting and watching the data source's drain loop); with silver.custom, the Glue job-run actions on its job. Null when it has neither (the data source's policy covers the rest)."
+  value       = local.custom_silver == null && local.custom_ingest == null ? null : module.dags.airflow_policy_json
 }
