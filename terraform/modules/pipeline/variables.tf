@@ -19,9 +19,23 @@ variable "kind" {
 }
 
 variable "config" {
-  description = "The bronze config document (decoded JSON): bronze_api's (docs/api/configuration.md) for kind api, bronze_db's (docs/db/configuration.md) for db. bucket_url is always lake.bronze_root (a value in the document is replaced); dataset_name is the source_id (may be left out). Silver reads <bronze_root>/<source_id>/<table>. Validated in inputs.tf."
+  description = "The bronze config document (decoded JSON): bronze_api's (docs/api/configuration.md) for kind api, bronze_db's (docs/db/configuration.md) for db. bucket_url is always lake.bronze_root (a value in the document is replaced); dataset_name is the source_id (may be left out). Silver reads <bronze_root>/<source_id>/<table>."
   type        = any
-  default     = null
+
+  validation {
+    condition     = alltrue([for k in local.kind.required_keys : can(var.config[k])]) && length(try(var.config[local.tables_key], [])) > 0
+    error_message = "config must have ${join(", ", local.kind.required_keys)} and ${local.tables_key}."
+  }
+
+  validation {
+    condition     = try(var.config.dataset_name, var.source_id) == var.source_id
+    error_message = "config.dataset_name must be the source_id (or left out): silver reads <bronze_root>/<source_id>/<table>."
+  }
+
+  validation {
+    condition     = alltrue([for t in try(var.config[local.tables_key], []) : can(regex("^[a-z][a-z0-9_]*$", t.name)) && !strcontains(t.name, "__")])
+    error_message = "${title(local.noun)} names must match ^[a-z][a-z0-9_]*$ with no '__' (silver table silver.<source_id>__<name>)."
+  }
 }
 
 variable "lake" {
@@ -47,9 +61,37 @@ variable "lake" {
 }
 
 variable "silver" {
-  description = "Silver per bronze table: { <name> = { config = <silver config, decoded JSON>, custom = <bool> } }. source_id, table and kind are filled in (if given they must match). custom = true runs the table through custom_job. A table without an entry has no silver. Validated in inputs.tf."
+  description = "Silver per bronze table: { <name> = { config = <silver config, decoded JSON>, custom = <bool> } }. source_id, table and kind are filled in (if given they must match). custom = true runs the table through custom_job. A table without an entry has no silver."
   type        = any
   default     = {}
+
+  validation {
+    condition     = alltrue([for t, s in var.silver : contains(local.table_names, t) && can(s.config.columns)])
+    error_message = "silver: every key must be a ${local.noun} name of the config, with a config (columns, key, ...)."
+  }
+
+  validation {
+    condition = alltrue([
+      for t, s in var.silver : try(s.config.source_id, var.source_id) == var.source_id && try(s.config.table, t) == t && try(s.config.kind, var.kind) == var.kind
+    ])
+    error_message = "silver: a config's source_id, table and kind (if given) must be this source_id, its key and \"${var.kind}\"."
+  }
+
+  # Glue arguments are limited to 260 KB in total (docs/silver/design.md S9); keep each config well under.
+  validation {
+    condition     = alltrue([for s in values(var.silver) : length(base64encode(jsonencode(try(s.config, {})))) <= 100000])
+    error_message = "silver: a rendered config exceeds 100000 bytes of base64 (the Glue arguments limit is 260 KB): shorten it."
+  }
+
+  validation {
+    condition     = var.lake.silver_job_name != null || alltrue([for s in values(var.silver) : try(s.custom, false)])
+    error_message = "silver: tables on the shared job need lake.silver_job_name (lake_platform create_silver_job = true)."
+  }
+
+  validation {
+    condition     = var.custom_job != null || !anytrue([for s in values(var.silver) : try(s.custom, false)])
+    error_message = "custom_job is required while a silver table has custom = true."
+  }
 }
 
 variable "custom_job" {
@@ -70,9 +112,70 @@ variable "custom_job" {
 }
 
 variable "schedules" {
-  description = "One scheduled DAG <source_id>__<name> per group: { <name> = { mode (incremental | full), tables, schedule (Airflow cron or preset), timezone (default UTC), loop (default false), page_size (kind db only) } }. loop = true ingests through the drain-loop state machine, page_size through the paged-snapshot state machine, else one Lambda invocation. Typed any so an unknown attribute fails rather than being dropped; validated in inputs.tf."
+  description = "One scheduled DAG <source_id>__<name> per group: { <name> = { mode (incremental | full), tables, schedule (Airflow cron or preset), timezone (default UTC), loop (default false), page_size (kind db only) } }. loop = true ingests through the drain-loop state machine, page_size through the paged-snapshot state machine, else one Lambda invocation. Typed any so an unknown attribute fails rather than being dropped."
   type        = any
   default     = {}
+
+  # Each group read as main.tf's local.schedules reads it (a validation cannot use that local).
+  validation {
+    condition     = alltrue([for s in values(var.schedules) : can(keys(s)) && length(setsubtract(keys(s), concat(local.schedule_keys, ["page_size"]))) == 0])
+    error_message = "A schedules group's attributes are ${join(", ", local.schedule_keys)}. expression and orchestrator are gone: Airflow is the only scheduler (docs/orchestration/design.md O7)."
+  }
+
+  validation {
+    condition     = local.kind.paged_snapshot || alltrue([for s in values(var.schedules) : !contains(try(keys(s), []), "page_size")])
+    error_message = "page_size (a paged snapshot) is for kind = \"db\" only: an API source has no paged snapshot."
+  }
+
+  validation {
+    condition     = alltrue([for g in keys(var.schedules) : can(regex("^[a-z][a-z0-9_]*$", g)) && !strcontains(g, "__") && g != "manual"])
+    error_message = "Group names (DAG ids <source_id>__<name>) must match ^[a-z][a-z0-9_]*$ with no '__', and not be \"manual\"."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.schedules) : contains(["incremental", "full"], try(tostring(s.mode), "-")) && length(try(tolist(s.tables), [])) > 0])
+    error_message = "A group has mode incremental or full and at least one table (backfills run from the manual DAG)."
+  }
+
+  validation {
+    condition     = alltrue(flatten([for s in values(var.schedules) : [for t in try(tolist(s.tables), []) : contains(local.table_names, t)]]))
+    error_message = "A group's tables must be ${local.noun} names of the config."
+  }
+
+  validation {
+    condition = alltrue(flatten([
+      for s in values(var.schedules) : [
+        for t in try(tolist(s.tables), []) : contains(local.incremental_tables, t) if try(s.mode, null) == "incremental"
+      ]
+    ]))
+    error_message = "An incremental group may only name ${local.kind.incremental_noun}: a snapshot ${local.noun} runs mode=full only."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.schedules) : !try(tobool(s.loop), false) || try(s.mode, null) == "incremental"])
+    error_message = "Only incremental groups may loop."
+  }
+
+  validation {
+    condition = !local.kind.loop_needs_sorted || alltrue(flatten([
+      for s in values(var.schedules) : [
+        for r in local.tables : try(r.incremental.sorted_ascending, false) if try(tobool(s.loop), false) && contains(try(tolist(s.tables), []), try(r.name, ""))
+      ]
+    ]))
+    error_message = "loop = true needs every resource of the group to be incremental with sorted_ascending = true: split loading is off otherwise, and one run must finish inside the timeout."
+  }
+
+  validation {
+    condition = alltrue([
+      for s in values(var.schedules) : try(s.page_size, null) == null || (try(s.mode, null) == "full" && length(try(tolist(s.tables), [])) == 1 && !try(tobool(s.loop), false))
+    ])
+    error_message = "page_size (a paged snapshot) needs mode = full, exactly one table and no loop."
+  }
+
+  validation {
+    condition     = alltrue([for s in values(var.schedules) : try(s.schedule, null) != null])
+    error_message = "Every group needs a schedule (Airflow cron or preset)."
+  }
 }
 
 variable "dag_bucket" {

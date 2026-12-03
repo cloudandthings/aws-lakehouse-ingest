@@ -351,7 +351,7 @@ run "expression_is_rejected" {
     schedules = { branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *", expression = "rate(1 day)" } }
   }
 
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.schedules]
 }
 
 # --- Validation ------------------------------------------------------------------------
@@ -361,7 +361,7 @@ run "incremental_group_with_snapshot_table" {
   variables {
     schedules = { incremental = { mode = "incremental", tables = ["branches"], schedule = "@hourly" } }
   }
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.schedules]
 }
 
 run "page_size_needs_one_full_table" {
@@ -369,7 +369,7 @@ run "page_size_needs_one_full_table" {
   variables {
     schedules = { weekly_full = { mode = "full", tables = ["transactions", "branches"], schedule = "@weekly", page_size = 1000 } }
   }
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.schedules]
 }
 
 run "table_name_with_double_underscore" {
@@ -381,7 +381,7 @@ run "table_name_with_double_underscore" {
     silver    = {}
     schedules = {}
   }
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.config]
 }
 
 run "silver_kind_must_be_db" {
@@ -389,7 +389,7 @@ run "silver_kind_must_be_db" {
   variables {
     silver = { branches = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_branches.json")), { kind = "api" }) } }
   }
-  expect_failures = [terraform_data.inputs]
+  expect_failures = [var.silver]
 }
 
 run "source_id_with_double_underscore" {
