@@ -100,6 +100,36 @@ def test_a_pipeline_that_does_not_loop_invokes_the_function():
     assert ingest_route("incremental", loop=False) == "ingest"
 
 
+# --- ingest_route on a db pipeline's main DAG with the data source's state machines (spec 6.4) ---
+
+
+@pytest.mark.parametrize("page_size", ["500000", 500000])
+def test_a_full_run_with_page_size_starts_the_paged_snapshot(page_size):
+    assert ingest_route("full", page_size=page_size) == "ingest_snapshot"
+
+
+@pytest.mark.parametrize("mode", ["incremental", "backfill"])
+def test_page_size_is_ignored_for_other_modes(mode):
+    """A schedule's page_size is the param's default: a manual incremental or backfill run keeps it."""
+    assert ingest_route(mode, page_size="500000") == "ingest"
+    assert ingest_route(mode, page_size="500000", loop=True) == ("ingest_loop" if mode == "incremental" else "ingest")
+
+
+def test_a_full_run_without_page_size_invokes_the_function():
+    assert ingest_route("full", page_size="null", windows="null") == "ingest"
+
+
+@pytest.mark.parametrize("page_size", ["0", '"big"', "2.5", "true"])
+def test_a_paged_snapshot_that_cannot_run_fails_the_task(page_size):
+    with pytest.raises(ValueError, match="page_size"):
+        ingest_route("full", page_size=page_size)
+
+
+def test_a_pipelines_windowed_backfill_runs_its_one_table():
+    """A pipeline is one table: its route passes no tables."""
+    assert ingest_route("backfill", windows="12", window_start="null", window_end="null", page_size="null") == "ingest_windows"
+
+
 # --- The scaffolding in a DagBag (needs the airflow group) ------------------------------------
 
 DEMO_DAG = """
