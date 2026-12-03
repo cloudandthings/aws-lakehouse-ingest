@@ -118,6 +118,11 @@ it until it is migrated). Two modules, both written by you:
   `silver` (`config`, or `custom` for its own Glue job), and its own `schedule`. It renders the
   table's bronze config, which its DAG sends inline in the event (the function carries no
   `CONFIG_JSON`), its silver config and its DAG file `dags/<source_id>__<table>.yaml`.
+  Instead of `bronze.standard`, `bronze.custom = { function_arn, timeout_s, config }` points
+  the table at a Lambda function you build and deploy, for authentication or pagination the
+  shared function cannot handle; it must land exactly what the shared function would
+  ([bronze-contract.md](bronze-contract.md#custom-ingestion)). The `orders_export` pipeline
+  in the example shows one; a data source without a `client` serves only such pipelines.
 
 Each pipeline has its own dlt pipeline name, `<source_id>__<name>`: derived, never
 configurable. dlt keeps a cursor under that name, so **per-table names start every cursor
