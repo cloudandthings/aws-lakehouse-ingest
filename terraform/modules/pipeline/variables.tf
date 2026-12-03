@@ -12,11 +12,11 @@ variable "data_source" {
     # db: the paged-snapshot and windowed-backfill state machines (null: not built).
     snapshot_state_machine = optional(any)
     backfill_state_machine = optional(any)
-    pool               = optional(any)
-    dag_bucket         = optional(string)
-    dag_prefix         = optional(string, "dags")
-    airflow            = optional(any, {})
-    tags               = optional(map(string), {})
+    pool                   = optional(any)
+    dag_bucket             = optional(string)
+    dag_prefix             = optional(string, "dags")
+    airflow                = optional(any, {})
+    tags                   = optional(map(string), {})
   })
 }
 

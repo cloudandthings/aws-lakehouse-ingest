@@ -1,5 +1,5 @@
 # One pipeline's DAG file (docs/orchestration/design.md O16): its main DAG <source_id>__<name>,
-# ingest_needed -> [ingest_route ->] ingest | ingest_loop -> silver__<name>. Rendered instead of a
+# ingest_needed -> [ingest_route ->] ingest | ingest_loop | ingest_snapshot | ingest_windows -> silver__<name>. Rendered instead of a
 # source's group and manual DAGs (main.tf) when var.pipeline is set.
 
 locals {
@@ -22,16 +22,67 @@ locals {
   # A looping schedule, the main one or an extra one, drains incremental runs through the data
   # source's drain loop (O6); any other mode, which a manual run may pick, invokes the function once
   # (ingest_route decides, from the run's mode and loop params).
-  pipeline_loop  = try(local.p.schedule.loop, false) || anytrue([for k, e in try(local.p.extra_schedules, {}) : e.loop])
-  pipeline_after = local.pipeline_loop ? "ingest_route" : "ingest_needed"
+  pipeline_loop = try(local.p.schedule.loop, false) || anytrue([for k, e in try(local.p.extra_schedules, {}) : e.loop])
+
+  # db, with the data source's state machines (O6: more than one invocation is a Step Function):
+  # a full run with page_size is a paged snapshot, a backfill with windows a windowed backfill.
+  # Any run may ask (a schedule, a trigger's conf, a manual run), so ingest_route decides.
+  pipeline_snapshot = try(local.p.snapshot_arn, null) != null
+  pipeline_windows  = try(local.p.backfill_arn, null) != null
+
+  pipeline_routed = local.pipeline_loop || local.pipeline_snapshot || local.pipeline_windows
+  pipeline_after  = local.pipeline_routed ? "ingest_route" : "ingest_needed"
 
   pipeline_route = {
     task_id         = "ingest_route"
     operator        = "airflow.providers.standard.operators.python.BranchPythonOperator"
     python_callable = var.airflow.ingest_route_callable
-    op_kwargs       = { mode = "{{ params.mode }}", loop = "{{ params.loop }}" }
-    dependencies    = ["ingest_needed"]
+    op_kwargs = merge(
+      { mode = "{{ params.mode }}" },
+      local.pipeline_loop ? { loop = "{{ params.loop }}" } : {},
+      local.pipeline_snapshot ? { page_size = "{{ params.page_size | tojson }}" } : {},
+      local.pipeline_windows ? { windows = "{{ params.windows | tojson }}" } : {},
+    )
+    dependencies = ["ingest_needed"]
   }
+
+  # The state machines' execution input (the bronze_db templates): one table, the run date and
+  # the pipeline's _parallel config inline (a raw block, as in the event).
+  pipeline_parallel_input = {
+    for k, v in { page_size = "params.page_size", windows = "params.windows" } : k => !(local.pipeline_snapshot || local.pipeline_windows) ? null : join("", [
+      "{",
+      "\"source_id\": ${jsonencode(var.source_id)}, ",
+      "\"table\": ${jsonencode(local.p.name)}, ",
+      "\"${k}\": {{ ${v} | tojson }}, ",
+      "\"partition_date\": \"${local.run_date}\", ",
+      "\"config\": {% raw %}${local.p.parallel_config}{% endraw %}",
+      "}",
+    ])
+  }
+
+  pipeline_ingest_snapshot = !local.pipeline_snapshot ? null : merge(local.aws_conn, {
+    task_id             = "ingest_snapshot"
+    operator            = local.sfn_operator
+    state_machine_arn   = local.p.snapshot_arn
+    state_machine_input = local.pipeline_parallel_input.page_size
+    deferrable          = true
+    waiter_delay        = 60
+    waiter_max_attempts = var.airflow.ingest_timeout_min
+    pool                = local.p.pool
+    dependencies        = ["ingest_route"]
+  })
+
+  pipeline_ingest_windows = !local.pipeline_windows ? null : merge(local.aws_conn, {
+    task_id             = "ingest_windows"
+    operator            = local.sfn_operator
+    state_machine_arn   = local.p.backfill_arn
+    state_machine_input = local.pipeline_parallel_input.windows
+    deferrable          = true
+    waiter_delay        = 60
+    waiter_max_attempts = var.airflow.ingest_timeout_min
+    pool                = local.p.pool
+    dependencies        = ["ingest_route"]
+  })
 
   pipeline_ingest = local.p == null ? null : merge(local.aws_conn, {
     task_id         = "ingest"
@@ -57,8 +108,11 @@ locals {
     dependencies        = [local.pipeline_after]
   })
 
-  pipeline_ingest_tasks = local.p == null ? [] : (
-    local.pipeline_loop ? ["ingest", "ingest_loop"] : ["ingest"]
+  pipeline_ingest_tasks = local.p == null ? [] : concat(
+    ["ingest"],
+    local.pipeline_loop ? ["ingest_loop"] : [],
+    local.pipeline_snapshot ? ["ingest_snapshot"] : [],
+    local.pipeline_windows ? ["ingest_windows"] : [],
   )
 
   pipeline_silver = try(local.p.silver, null) == null ? null : merge(local.aws_conn, {
@@ -137,6 +191,24 @@ locals {
         description = "Drain an incremental run through the drain loop (ignored for any other mode)."
       }
     } : {},
+    local.pipeline_snapshot ? {
+      page_size = {
+        __type__    = "airflow.sdk.Param"
+        default     = try(local.p.schedule.page_size, null)
+        type        = ["null", "integer"]
+        minimum     = 1
+        description = "mode=full: rows per page of a paged snapshot, many pages in parallel on the paged-snapshot state machine (ignored for any other mode)."
+      }
+    } : {},
+    local.pipeline_windows ? {
+      windows = {
+        __type__    = "airflow.sdk.Param"
+        default     = null
+        type        = ["null", "integer"]
+        minimum     = 1
+        description = "mode=backfill: split the table's whole cursor range into this many windows and run them in parallel on the windowed-backfill state machine. Leave window_start and window_end empty."
+      }
+    } : {},
   )
 
   # One trigger DAG per extra schedule (spec 6.4): it only starts the main DAG with the entry's mode
@@ -182,9 +254,11 @@ locals {
       params          = local.pipeline_params
       tasks = concat(
         [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, force_ingest = "{{ params.force_ingest }}" } })],
-        local.pipeline_loop ? [local.pipeline_route] : [],
+        local.pipeline_routed ? [local.pipeline_route] : [],
         [local.pipeline_ingest],
         local.pipeline_loop ? [local.pipeline_ingest_loop] : [],
+        local.pipeline_snapshot ? [local.pipeline_ingest_snapshot] : [],
+        local.pipeline_windows ? [local.pipeline_ingest_windows] : [],
         local.pipeline_silver == null ? [] : [local.pipeline_silver],
       )
     }
