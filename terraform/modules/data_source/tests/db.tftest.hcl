@@ -224,3 +224,65 @@ run "state_machines_on_the_parallel_function" {
     error_message = "The shared and the parallel function's security groups, both to allow in the database's ingress."
   }
 }
+
+run "airflow_policy_starts_every_state_machine" {
+  command = plan
+
+  variables {
+    snapshot_state_machine = {}
+    backfill_state_machine = {}
+  }
+
+  override_resource {
+    target          = module.bronze_db[0].module.parallel[0].aws_lambda_function.this
+    override_during = plan
+    values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel" }
+  }
+
+  override_resource {
+    target          = module.bronze_db[0].aws_sfn_state_machine.snapshot[0]
+    override_during = plan
+    values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot" }
+  }
+
+  override_resource {
+    target          = module.bronze_db[0].aws_sfn_state_machine.backfill[0]
+    override_during = plan
+    values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill" }
+  }
+
+  assert {
+    condition = jsondecode(output.airflow_policy_json) == {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid      = "InvokeIngestion"
+          Effect   = "Allow"
+          Action   = ["lambda:InvokeFunction"]
+          Resource = ["arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking"]
+        },
+        {
+          Sid    = "StartIngestion"
+          Effect = "Allow"
+          Action = ["states:StartExecution"]
+          Resource = [
+            "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-loop",
+            "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot",
+            "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill",
+          ]
+        },
+        {
+          Sid    = "WatchIngestion"
+          Effect = "Allow"
+          Action = ["states:DescribeExecution"]
+          Resource = [
+            "arn:aws:states:eu-west-1:123456789012:execution:bronze-db-core-banking-loop:*",
+            "arn:aws:states:eu-west-1:123456789012:execution:bronze-db-core-banking-parallel-snapshot:*",
+            "arn:aws:states:eu-west-1:123456789012:execution:bronze-db-core-banking-parallel-backfill:*",
+          ]
+        },
+      ]
+    }
+    error_message = "The Airflow role may invoke the shared function and start and watch the drain loop, snapshot and backfill state machines; not invoke the parallel function (only its state machines do)."
+  }
+}

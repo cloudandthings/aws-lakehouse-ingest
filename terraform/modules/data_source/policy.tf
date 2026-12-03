@@ -4,7 +4,13 @@
 
 locals {
   lambda_arns        = local.bronze == null ? [] : [local.bronze.function_arn]
-  state_machine_arns = local.bronze == null ? [] : [local.bronze.loop_state_machine_arn]
+  # db: the paged-snapshot and windowed-backfill state machines too. Not the parallel function:
+  # only its state machines invoke it.
+  state_machine_arns = local.bronze == null ? [] : compact([
+    local.bronze.loop_state_machine_arn,
+    try(local.bronze.snapshot_state_machine_arn, null),
+    try(local.bronze.backfill_state_machine_arn, null),
+  ])
   execution_arns     = [for a in local.state_machine_arns : "${replace(a, ":stateMachine:", ":execution:")}:*"]
 
   airflow_statements = concat(
