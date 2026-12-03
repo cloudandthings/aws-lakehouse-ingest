@@ -518,8 +518,8 @@ it.
   any pipeline.
 - **Not available**: the db paged-snapshot and windowed-backfill state machines, which need the
   standard function's `plan` / `finalize` modes; `page_size` and `windows` are rejected.
-- **The event is the standard one plus `table` and `bronze_root`**, which a custom function has
-  no standard config to read them from; `config` is `bronze.custom.config` as given. The standard
+- **The event is the standard one plus `table` and `bronze_root`**: a custom function has no
+  standard config to read them from. `config` is `bronze.custom.config` as given. The standard
   function's event gains neither: `bronze_db` rejects unknown event keys.
 - **`loop = true` uses the data source's one drain loop.** The execution input names the function
   to drain (`{"function": <arn>, "event": ...}`); without `function` it drains the shared one, so
