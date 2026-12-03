@@ -81,6 +81,24 @@ def test_a_windowed_backfill_that_cannot_run_fails_the_task(mode, windows, table
         ingest_route(mode, windows, tables, start, "null")
 
 
+# --- ingest_route on a pipeline's main DAG with loop = true (docs/orchestration/design.md O16) ---
+
+
+@pytest.mark.parametrize("loop", [True, "True", "true"])
+def test_a_looping_pipeline_drains_an_incremental_run(loop):
+    assert ingest_route("incremental", loop=loop) == "ingest_loop"
+
+
+@pytest.mark.parametrize("mode", ["full", "backfill"])
+def test_a_looping_pipeline_invokes_the_function_once_for_other_modes(mode):
+    """The drain loop re-invokes until a run lands nothing: a full or backfill run would land again."""
+    assert ingest_route(mode, loop=True) == "ingest"
+
+
+def test_a_pipeline_that_does_not_loop_invokes_the_function():
+    assert ingest_route("incremental", loop=False) == "ingest"
+
+
 # --- The scaffolding in a DagBag (needs the airflow group) ------------------------------------
 
 DEMO_DAG = """

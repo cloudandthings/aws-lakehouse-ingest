@@ -1,6 +1,6 @@
 # One pipeline's DAG file (docs/orchestration/design.md O16): its main DAG <source_id>__<name>,
-# ingest_needed -> ingest -> silver__<name>. Rendered instead of a source's group and manual DAGs
-# (main.tf) when var.pipeline is set.
+# ingest_needed -> [ingest_route ->] ingest | ingest_loop -> silver__<name>. Rendered instead of a
+# source's group and manual DAGs (main.tf) when var.pipeline is set.
 
 locals {
   p = var.pipeline
@@ -19,16 +19,46 @@ locals {
     "}",
   ])
 
+  # A looping schedule drains incremental runs through the data source's drain loop (O6); any
+  # other mode, which a manual run may pick, invokes the function once (ingest_route decides).
+  pipeline_loop  = try(local.p.schedule.loop, false)
+  pipeline_after = local.pipeline_loop ? "ingest_route" : "ingest_needed"
+
+  pipeline_route = {
+    task_id         = "ingest_route"
+    operator        = "airflow.providers.standard.operators.python.BranchPythonOperator"
+    python_callable = var.airflow.ingest_route_callable
+    op_kwargs       = { mode = "{{ params.mode }}", loop = true }
+    dependencies    = ["ingest_needed"]
+  }
+
   pipeline_ingest = local.p == null ? null : merge(local.aws_conn, {
     task_id         = "ingest"
     operator        = local.lambda_operator
     function_name   = local.p.function_arn
     payload         = local.pipeline_event
     botocore_config = local.lambda_botocore
-    # The data source's budget (O16): every ingestion against it takes a slot.
+    # The data source's budget (O16): every ingestion against it takes a slot, the drain loop's
+    # for its whole run (the pool counts deferred tasks).
     pool         = local.p.pool
-    dependencies = ["ingest_needed"]
+    dependencies = [local.pipeline_after]
   })
+
+  pipeline_ingest_loop = local.p == null ? null : merge(local.aws_conn, {
+    task_id             = "ingest_loop"
+    operator            = local.sfn_operator
+    state_machine_arn   = local.p.drain_loop_arn
+    state_machine_input = "{\"event\": ${local.pipeline_event}}"
+    deferrable          = true
+    waiter_delay        = 60
+    waiter_max_attempts = var.airflow.ingest_timeout_min
+    pool                = local.p.pool
+    dependencies        = [local.pipeline_after]
+  })
+
+  pipeline_ingest_tasks = local.p == null ? [] : (
+    local.pipeline_loop ? ["ingest", "ingest_loop"] : ["ingest"]
+  )
 
   pipeline_silver = try(local.p.silver, null) == null ? null : merge(local.aws_conn, {
     task_id  = "silver__${local.p.name}"
@@ -57,7 +87,7 @@ locals {
       name     = "silver.${var.source_id}__${local.p.name}"
       uri      = "iceberg://glue_catalog/silver/${var.source_id}__${local.p.name}"
     }]
-    dependencies = ["ingest"]
+    dependencies = local.pipeline_ingest_tasks
     }, var.airflow.silver_pool == null ? {} : {
     # No pool by default (O16): max_active_runs = 1 already serialises one pipeline's silver.
     pool = var.airflow.silver_pool
@@ -107,7 +137,9 @@ locals {
       params = local.pipeline_params
       tasks = concat(
         [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, force_ingest = "{{ params.force_ingest }}" } })],
+        local.pipeline_loop ? [local.pipeline_route] : [],
         [local.pipeline_ingest],
+        local.pipeline_loop ? [local.pipeline_ingest_loop] : [],
         local.pipeline_silver == null ? [] : [local.pipeline_silver],
       )
     }

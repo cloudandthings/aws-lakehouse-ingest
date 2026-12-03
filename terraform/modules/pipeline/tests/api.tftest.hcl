@@ -739,3 +739,62 @@ run "no_silver_table" {
     error_message = "silver = null: no silver table."
   }
 }
+
+run "loop_starts_the_drain_loop" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__orders_raw.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_loop", "silver__orders_raw"]
+    error_message = "loop = true: ingest_route picks ingest_loop (the drain loop) or ingest (one invocation), then silver."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].operator == "airflow.providers.standard.operators.python.BranchPythonOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].python_callable == "lake_airflow.ingest_route"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].op_kwargs == { mode = "{{ params.mode }}", loop = true }
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].dependencies == ["ingest_needed"]
+    )
+    error_message = "ingest_route gets the run's mode: only an incremental run drains, any other invokes once."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].state_machine_arn == "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-vendor-loop"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].pool == "ingest__vendor"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].deferrable == true
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].waiter_max_attempts == 720
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].dependencies == ["ingest_route"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].dependencies == ["ingest_route"]
+    )
+    error_message = "ingest_loop starts the data source's shared drain loop, deferred, in the ingest pool."
+  }
+
+  assert {
+    condition = jsondecode(replace(replace(replace(replace(
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].state_machine_input,
+      "{{ params.window_start | tojson }}", "null"), "{{ params.window_end | tojson }}", "null"),
+      "{% raw %}", ""), "{% endraw %}", "")) == {
+      event = {
+        source_id      = "vendor"
+        mode           = "{{ params.mode }}"
+        window_start   = null
+        window_end     = null
+        partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+        config         = jsondecode(file("../../../tests/fixtures/configs/api/vendor__orders_raw.json"))
+      }
+    }
+    error_message = "The drain loop gets {\"event\": <the event ingest sends>}, the config inline."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[4].dependencies == ["ingest", "ingest_loop"]
+    error_message = "Silver waits for whichever ingest ran (none_failed)."
+  }
+}
