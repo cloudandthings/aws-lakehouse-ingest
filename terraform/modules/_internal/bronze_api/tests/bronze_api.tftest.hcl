@@ -146,3 +146,54 @@ run "state_machine_role_create_xor_existing" {
 
   expect_failures = [var.roles]
 }
+
+run "data_source_function_has_no_config" {
+  command = plan
+
+  variables {
+    config    = null
+    source_id = "vendor"
+    data_source = {
+      bronze_root = "s3://lake/bronze/"
+      client = {
+        base_url  = "https://api.vendor.example/v2/"
+        paginator = { type = "single_page" }
+        auth      = { type = "bearer", token = { secret_id = "ingest/vendor" } }
+      }
+    }
+    reserved_concurrency = 3
+  }
+
+  assert {
+    condition     = output.config_json == null && module.function.config_json == null
+    error_message = "A data source's shared function gets no CONFIG_JSON: each event carries its pipeline's config."
+  }
+
+  assert {
+    condition = jsonencode(output.grants) == jsonencode({
+      s3_data_urls = ["s3://lake/bronze/vendor", "s3://lake/bronze/_quarantine/vendor__*"]
+      secret_ids   = ["ingest/vendor"]
+    })
+    error_message = "Grants come from the data source: its dataset, its pipelines' quarantine folders, the client's secrets."
+  }
+
+  assert {
+    condition     = output.loop_state_machine_arn != null && output.reserved_concurrency == 3
+    error_message = "A shared function always has the drain loop, and the reserved concurrency it is given."
+  }
+
+  assert {
+    condition     = aws_cloudwatch_metric_alarm.broken_page.metric_name == "BrokenPage.vendor"
+    error_message = "One BrokenPage metric per data source."
+  }
+}
+
+run "config_or_data_source" {
+  command = plan
+
+  variables {
+    data_source = { bronze_root = "s3://lake/bronze", client = null }
+  }
+
+  expect_failures = [var.config]
+}
