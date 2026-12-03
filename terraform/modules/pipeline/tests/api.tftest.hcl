@@ -798,3 +798,37 @@ run "loop_starts_the_drain_loop" {
     error_message = "Silver waits for whichever ingest ran (none_failed)."
   }
 }
+
+# --- The DAG files tests/orchestration/test_airflow.py loads into a DagBag ----------------------
+
+run "dag_file_scheduled" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__orders_raw.yaml"))
+    error_message = "The scheduled, looping orders_raw pipeline renders the DAG file the DagBag test loads."
+  }
+}
+
+run "dag_file_manual_only" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "countries_raw"
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__countries_raw.yaml"))
+    error_message = "The manual-only countries_raw pipeline renders the DAG file the DagBag test loads."
+  }
+}
