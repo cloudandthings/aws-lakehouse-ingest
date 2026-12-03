@@ -1,0 +1,138 @@
+# Rendered by terraform/modules/pipeline (tests/custom.tftest.hcl asserts it still is); test data for
+# the DagBag tests in tests/orchestration/test_airflow.py. Regenerate from the run's dag_yaml output.
+"vendor__orders_custom":
+  "catchup": false
+  "description": "vendor.orders_custom: incremental on */15 * * * *; manual runs (backfill,
+    ad hoc full reload, silver for a past run_date) through the params."
+  "max_active_runs": 1
+  "params":
+    "force_ingest":
+      "__type__": "airflow.sdk.Param"
+      "default": false
+      "description": "Ingest even though run_date is not today (re-landing a past
+        date's full snapshot)."
+      "type": "boolean"
+    "loop":
+      "__type__": "airflow.sdk.Param"
+      "default": true
+      "description": "Drain an incremental run through the drain loop (ignored for
+        any other mode)."
+      "type": "boolean"
+    "mode":
+      "__type__": "airflow.sdk.Param"
+      "default": "incremental"
+      "description": "Bronze mode to ingest, and the bronze mode folder silver reads.
+        mode=backfill needs window_start and window_end."
+      "enum":
+      - "incremental"
+      - "full"
+      - "backfill"
+    "run_date":
+      "__type__": "airflow.sdk.Param"
+      "default": null
+      "description": "Run date YYYY-MM-DD (default: the UTC date of the run). Ingestion
+        runs only for today (UTC); a past date re-runs silver for that date's bronze."
+      "format": "date"
+      "type":
+      - "null"
+      - "string"
+    "window_end":
+      "__type__": "airflow.sdk.Param"
+      "default": null
+      "description": "mode=backfill: window end (exclusive)."
+      "type":
+      - "null"
+      - "string"
+      - "integer"
+    "window_start":
+      "__type__": "airflow.sdk.Param"
+      "default": null
+      "description": "mode=backfill: window start (inclusive), ISO-8601 or an integer
+        cursor."
+      "type":
+      - "null"
+      - "string"
+      - "integer"
+  "schedule": "*/15 * * * *"
+  "start_date": "2026-01-01"
+  "tags":
+  - "source:vendor"
+  - "source_system:vendor"
+  - "kind:api"
+  - "bronze:custom"
+  "tasks":
+  - "ignore_downstream_trigger_rules": false
+    "op_kwargs":
+      "force_ingest": "{{ params.force_ingest }}"
+      "run_date": "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))
+        }}"
+    "operator": "airflow.providers.standard.operators.python.ShortCircuitOperator"
+    "python_callable": "lake_airflow.ingest_needed"
+    "task_id": "ingest_needed"
+  - "dependencies":
+    - "ingest_needed"
+    "op_kwargs":
+      "loop": "{{ params.loop }}"
+      "mode": "{{ params.mode }}"
+    "operator": "airflow.providers.standard.operators.python.BranchPythonOperator"
+    "python_callable": "lake_airflow.ingest_route"
+    "task_id": "ingest_route"
+  - "botocore_config":
+      "connect_timeout": 30
+      "read_timeout": 660
+      "retries":
+        "total_max_attempts": 1
+      "tcp_keepalive": true
+    "dependencies":
+    - "ingest_route"
+    "function_name": "arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"
+    "operator": "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
+    "payload": "{\"source_id\": \"vendor\", \"table\": \"orders_custom\", \"bronze_root\":
+      \"s3://example-bronze-bucket/bronze\", \"mode\": \"{{ params.mode }}\", \"window_start\":
+      {{ params.window_start | tojson }}, \"window_end\": {{ params.window_end | tojson
+      }}, \"partition_date\": \"{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))
+      }}\", \"config\": {% raw %}{\"pages\":[1,2],\"tenant\":\"acme\",\"token\":{\"key\":\"api_token\",\"secret_id\":\"ingest/vendor\"}}{%
+      endraw %}}"
+    "pool": "ingest__vendor"
+    "task_id": "ingest"
+  - "deferrable": true
+    "dependencies":
+    - "ingest_route"
+    "operator": "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+    "pool": "ingest__vendor"
+    "state_machine_arn": "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-vendor-loop"
+    "state_machine_input": "{\"function\": \"arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest\",
+      \"event\": {\"source_id\": \"vendor\", \"table\": \"orders_custom\", \"bronze_root\":
+      \"s3://example-bronze-bucket/bronze\", \"mode\": \"{{ params.mode }}\", \"window_start\":
+      {{ params.window_start | tojson }}, \"window_end\": {{ params.window_end | tojson
+      }}, \"partition_date\": \"{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))
+      }}\", \"config\": {% raw %}{\"pages\":[1,2],\"tenant\":\"acme\",\"token\":{\"key\":\"api_token\",\"secret_id\":\"ingest/vendor\"}}{%
+      endraw %}}}"
+    "task_id": "ingest_loop"
+    "waiter_delay": 60
+    "waiter_max_attempts": 720
+  - "deferrable": true
+    "dependencies":
+    - "ingest"
+    - "ingest_loop"
+    "job_name": "acme-silver"
+    "operator": "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
+    "outlets":
+    - "__type__": "airflow.sdk.Asset"
+      "name": "silver.vendor__orders_custom"
+      "uri": "iceberg://glue_catalog/silver/vendor__orders_custom"
+    "run_job_kwargs":
+      "NumberOfWorkers": 2
+      "Timeout": 60
+      "WorkerType": "G.1X"
+    "script_args":
+      "--bronze_root": "s3://example-bronze-bucket/bronze"
+      "--mode": "{{ params.mode }}"
+      "--partition_date": "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))
+        }}"
+      "--pipeline_config": "eyJjb2x1bW5zIjpbeyJuYW1lIjoib3JkZXJfaWQiLCJwYXRoIjoiJC5vcmRlcklkIiwidHlwZSI6InN0cmluZyJ9LHsibmFtZSI6InN0YXR1cyIsInBhdGgiOiIkLnN0YXR1cyIsInR5cGUiOiJzdHJpbmcifSx7Im5hbWUiOiJhbW91bnQiLCJwYXRoIjoiJC5kZXRhaWwuYW1vdW50LnZhbHVlIiwidHlwZSI6ImRlY2ltYWwoMTgsMikifSx7Im5hbWUiOiJjdXJyZW5jeSIsInBhdGgiOiIkLmRldGFpbC5hbW91bnQuY3VycmVuY3kiLCJ0eXBlIjoic3RyaW5nIn0seyJuYW1lIjoidXBkYXRlZF9hdCIsInBhdGgiOiIkLnVwZGF0ZWRBdCIsInR5cGUiOiJ0aW1lc3RhbXAifV0sImN1cnNvciI6InVwZGF0ZWRfYXQiLCJrZXkiOlsib3JkZXJfaWQiXSwia2luZCI6ImFwaSIsInNvdXJjZV9pZCI6InZlbmRvciIsInRhYmxlIjoib3JkZXJzX2N1c3RvbSIsIndyaXRlX21vZGUiOiJzY2QxIn0="
+      "--warehouse": "s3://example-bronze-bucket/silver"
+    "task_id": "silver__orders_custom"
+    "trigger_rule": "none_failed"
+    "wait_for_completion": true
+  "timezone": "UTC"

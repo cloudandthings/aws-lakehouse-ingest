@@ -468,3 +468,25 @@ run "custom_extra_loop_needs_the_data_sources_drain_loop" {
 
   expect_failures = [var.extra_schedules]
 }
+
+# --- The DAG file tests/orchestration/test_airflow.py loads into a DagBag ----------------------
+
+run "dag_file_custom" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "orders_custom"
+    silver = {
+      config = {
+        for k, v in jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) : k => v if !contains(["source_id", "table", "kind"], k)
+      }
+    }
+    schedule = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__orders_custom.yaml"))
+    error_message = "The looping custom-ingestion orders_custom pipeline renders the DAG file the DagBag test loads."
+  }
+}
