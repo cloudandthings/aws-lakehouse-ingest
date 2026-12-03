@@ -108,3 +108,29 @@ run "client_builds_the_shared_drain_loop" {
     error_message = "The drain loop runs under the data source's states role."
   }
 }
+
+run "no_client_builds_nothing" {
+  command = plan
+
+  variables {
+    client                    = null
+    function                  = null
+    create_function_role      = false
+    create_state_machine_role = false
+  }
+
+  assert {
+    condition     = output.function == null && output.drain_loop == null && output.state_machine_role_arn == null && output.grants == null
+    error_message = "Without a client there is no shared function, drain loop or role: custom-ingestion pipelines only."
+  }
+
+  assert {
+    condition     = length(module.bronze_api) == 0
+    error_message = "No bronze component is built without a client."
+  }
+
+  assert {
+    condition     = output.source_id == "vendor" && output.kind == "api" && output.client == null
+    error_message = "The data source still identifies itself to its pipelines."
+  }
+}
