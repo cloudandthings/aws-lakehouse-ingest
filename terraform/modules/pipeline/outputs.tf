@@ -13,6 +13,11 @@ output "schedule" {
   value       = local.schedule
 }
 
+output "extra_schedules" {
+  description = "The extra schedules, defaults filled in: each is a trigger DAG <source_id>__<name>__<key>."
+  value       = local.extra_schedules
+}
+
 output "dag_bucket" {
   description = "Bucket of the pipeline's DAG file (null: output only), the data source's unless overridden."
   value       = local.dag_bucket

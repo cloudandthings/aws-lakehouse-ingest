@@ -60,7 +60,7 @@ variable "manual" {
 }
 
 variable "pipeline" {
-  description = "One pipeline's DAG file (docs/orchestration/design.md O16) instead of a source's groups and manual DAG (leave those empty): its main DAG <source_id>__<name>. name is the table; source_system_name and bronze (standard | custom) are tags; config is the bronze config (JSON) the event carries inline; function_arn is what ingest invokes, drain_loop_arn what ingest_loop starts (schedule.loop); pool is the ingest pool; modes are the mode param's choices and default_mode its default when there is no schedule; schedule null is manual runs only; silver is the silver task: config the job's --pipeline_config (a custom job's is optional), job_name the Glue job, custom a pipeline's own job (the task passes no sizing: the job's own applies); null is no silver task."
+  description = "One pipeline's DAG file (docs/orchestration/design.md O16) instead of a source's groups and manual DAG (leave those empty): its main DAG <source_id>__<name>. name is the table; source_system_name and bronze (standard | custom) are tags; config is the bronze config (JSON) the event carries inline; function_arn is what ingest invokes, drain_loop_arn what ingest_loop starts (schedule.loop); pool is the ingest pool; modes are the mode param's choices and default_mode its default when there is no schedule; schedule null is manual runs only; extra_schedules each render a trigger DAG <source_id>__<name>__<key> starting the main DAG with conf { mode, loop, page_size }; silver is the silver task: config the job's --pipeline_config (a custom job's is optional), job_name the Glue job, custom a pipeline's own job (the task passes no sizing: the job's own applies); null is no silver task."
   type = object({
     name               = string
     source_system_name = string
@@ -77,6 +77,13 @@ variable "pipeline" {
       mode     = string
       loop     = bool
     }))
+    extra_schedules = optional(map(object({
+      cron      = string
+      timezone  = string
+      mode      = string
+      loop      = bool
+      page_size = optional(number)
+    })), {})
     silver = optional(object({
       config   = optional(string)
       job_name = string

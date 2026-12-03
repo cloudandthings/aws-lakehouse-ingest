@@ -12,6 +12,12 @@
       "description": "Ingest even though run_date is not today (re-landing a past
         date's full snapshot)."
       "type": "boolean"
+    "loop":
+      "__type__": "airflow.sdk.Param"
+      "default": true
+      "description": "Drain an incremental run through the drain loop (ignored for any
+        other mode)."
+      "type": "boolean"
     "mode":
       "__type__": "airflow.sdk.Param"
       "default": "incremental"
@@ -66,7 +72,7 @@
   - "dependencies":
     - "ingest_needed"
     "op_kwargs":
-      "loop": true
+      "loop": "{{ params.loop }}"
       "mode": "{{ params.mode }}"
     "operator": "airflow.providers.standard.operators.python.BranchPythonOperator"
     "python_callable": "lake_airflow.ingest_route"

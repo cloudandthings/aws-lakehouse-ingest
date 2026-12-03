@@ -768,7 +768,7 @@ run "loop_starts_the_drain_loop" {
     condition = (
       yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].operator == "airflow.providers.standard.operators.python.BranchPythonOperator"
       && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].python_callable == "lake_airflow.ingest_route"
-      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].op_kwargs == { mode = "{{ params.mode }}", loop = true }
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].op_kwargs == { mode = "{{ params.mode }}", loop = "{{ params.loop }}" }
       && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].dependencies == ["ingest_needed"]
     )
     error_message = "ingest_route gets the run's mode: only an incremental run drains, any other invokes once."
@@ -808,6 +808,208 @@ run "loop_starts_the_drain_loop" {
     condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[4].dependencies == ["ingest", "ingest_loop"]
     error_message = "Silver waits for whichever ingest ran (none_failed)."
   }
+}
+
+# --- Extra schedules (spec 6.4): one trigger DAG per entry, starting the main DAG ----------------
+
+run "extra_schedules_render_trigger_dags" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+    extra_schedules = {
+      weekly_full = { cron = "0 3 * * 0", timezone = "Europe/Paris", mode = "full" }
+      hourly      = { cron = "@hourly", mode = "incremental" }
+    }
+  }
+
+  assert {
+    condition     = output.dag_ids == tolist(["vendor__orders_raw", "vendor__orders_raw__hourly", "vendor__orders_raw__weekly_full"])
+    error_message = "One trigger DAG <source_id>__<name>__<key> per entry beside the main DAG."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.schedule == "0 3 * * 0"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.timezone == "Europe/Paris"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__hourly.timezone == "UTC"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__hourly.catchup == false
+    )
+    error_message = "A trigger DAG runs on its entry's cron and timezone (default UTC)."
+  }
+
+  assert {
+    condition = (
+      length(yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tasks) == 1
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tasks[0].operator == "airflow.providers.standard.operators.trigger_dagrun.TriggerDagRunOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tasks[0].trigger_dag_id == "vendor__orders_raw"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tasks[0].conf == { mode = "full", loop = false }
+      && yamldecode(output.dag_yaml).vendor__orders_raw__hourly.tasks[0].conf == { mode = "incremental", loop = false }
+    )
+    error_message = "The one task starts the main DAG with conf { mode, loop } (page_size only when set)."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tags == yamldecode(output.dag_yaml).vendor__orders_raw.tags
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.max_active_runs == 1
+    )
+    error_message = "Trigger DAGs carry the pipeline's tags."
+  }
+
+  assert {
+    condition     = output.extra_schedules.hourly == { cron = "@hourly", timezone = "UTC", mode = "incremental", loop = false, page_size = null }
+    error_message = "extra_schedules output has defaults filled in."
+  }
+}
+
+run "no_extra_schedules_no_trigger_dags" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "0 * * * *", mode = "incremental" }
+  }
+
+  assert {
+    condition     = output.dag_ids == tolist(["vendor__orders_raw"]) && length(output.extra_schedules) == 0
+    error_message = "No extra_schedules: only the main DAG."
+  }
+}
+
+run "extra_schedule_on_a_manual_only_pipeline" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    extra_schedules = {
+      nightly = { cron = "@daily", mode = "incremental" }
+    }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.schedule == null && yamldecode(output.dag_yaml).vendor__orders_raw__nightly.schedule == "@daily"
+    error_message = "A pipeline with no main schedule can still have extra schedules."
+  }
+}
+
+run "extra_looping_schedule_gives_the_main_dag_a_loop_route" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "full" }
+    extra_schedules = {
+      drain = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+    }
+  }
+
+  assert {
+    condition = (
+      [for t in yamldecode(output.dag_yaml).vendor__orders_raw.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_loop", "silver__orders_raw"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.loop.default == false
+      && yamldecode(output.dag_yaml).vendor__orders_raw__drain.tasks[0].conf == { mode = "incremental", loop = true }
+    )
+    error_message = "An extra schedule that loops needs ingest_route and ingest_loop on the main DAG; its loop param defaults to the main schedule's."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].op_kwargs == { mode = "{{ params.mode }}", loop = "{{ params.loop }}" }
+    error_message = "The route honours the run's loop param, which a trigger's conf sets."
+  }
+}
+
+run "extra_schedule_rejects_a_bad_mode" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { cron = "@weekly", mode = "backfill" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_schedule_key_must_make_a_dag_id" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { "weekly full" = { cron = "@weekly", mode = "full" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_schedule_key_has_no_double_underscore" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { "a__b" = { cron = "@weekly", mode = "full" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_schedule_needs_a_cron" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { mode = "full" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_schedule_rejects_unknown_attributes" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { cron = "@weekly", mode = "full", cronn = "x" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "only_incremental_extra_schedules_loop" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { cron = "@weekly", mode = "full", loop = true } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_incremental_schedule_needs_an_incremental_resource" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver          = null
+    extra_schedules = { often = { cron = "@hourly", mode = "incremental" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_page_size_is_db_only" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { cron = "@weekly", mode = "full", page_size = 100000 } }
+  }
+
+  expect_failures = [var.extra_schedules]
 }
 
 # --- The DAG files tests/orchestration/test_airflow.py loads into a DagBag ----------------------
