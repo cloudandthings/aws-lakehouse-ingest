@@ -1028,6 +1028,23 @@ run "dag_file_scheduled" {
   }
 }
 
+run "dag_file_extra_schedules" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+    extra_schedules = {
+      weekly_full = { cron = "0 3 * * 0", timezone = "Europe/Paris", mode = "full" }
+    }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__orders_raw_extra.yaml"))
+    error_message = "The orders_raw pipeline with a weekly full reload renders the DAG file the DagBag test loads."
+  }
+}
+
 run "dag_file_manual_only" {
   command = plan
 
