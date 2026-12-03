@@ -29,7 +29,7 @@ output "log_group_name" {
 }
 
 output "config_json" {
-  description = "The rendered config, as passed in CONFIG_JSON."
+  description = "The rendered config, as passed in CONFIG_JSON (null without a config)."
   value       = local.config_json
 }
 

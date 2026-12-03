@@ -205,3 +205,16 @@ run "function_role_create_xor_existing" {
 
   expect_failures = [var.create_function_role]
 }
+
+run "no_config_no_config_json" {
+  command = plan
+
+  variables {
+    config = null
+  }
+
+  assert {
+    condition     = aws_lambda_function.this.environment[0].variables == tomap({ SAFETY_MARGIN_S = "120", LOG_LEVEL = "INFO" }) && output.config_json == null
+    error_message = "Without a config the function gets no CONFIG_JSON (the event carries the config)."
+  }
+}
