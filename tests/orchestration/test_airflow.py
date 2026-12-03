@@ -341,6 +341,109 @@ def test_a_triggered_incremental_run_drains_only_when_its_conf_says_so(with_airf
     assert routed(mode="incremental", loop=False) == "ingest"
 
 
+# --- A db pipeline with the data source's state machines (spec 6.4) ---------------------------
+# tests/fixtures/dags/core_banking__transactions.yaml (terraform/modules/pipeline/tests/db.tftest.hcl
+# asserts it): incremental every 15 minutes through the drain loop, plus weekly_full, a paged snapshot.
+
+
+def load_db_pipeline_dags(scaffolding, tmp_path: Path):
+    text = (ROOT / "tests" / "fixtures" / "dags" / "core_banking__transactions.yaml").read_text()
+    return scaffolding.load_dags({"core_banking__transactions": text}, tmp_path / "dags")
+
+
+def run_params(dag, **conf) -> dict:
+    """A run's params as Airflow folds a trigger's conf (or a manual run's form) into them: validated."""
+    params = copy.deepcopy(dag.params)
+    params.update(conf)
+    params.validate()
+    return {name: params[name] for name in params}
+
+
+def routed(dag, params: dict) -> str:
+    return ingest_route(**{k: render(dag, v, **params) for k, v in dag.get_task("ingest_route").op_kwargs.items()})
+
+
+def parallel_input(dag, task_id: str, params: dict) -> dict:
+    """The rendered execution input, its config checked as bronze_db reads it."""
+    from bronze.db.config import SourceConfig
+
+    execution = json.loads(render(dag, dag.get_task(task_id).state_machine_input, **params))
+    assert SourceConfig.from_dict(execution["config"]).pipeline_name == "core_banking__transactions_parallel"
+    assert execution["config"]["tables"][0]["name"] == execution["table"] == "transactions"
+    return {k: v for k, v in execution.items() if k != "config"}
+
+
+@pytest.mark.airflow
+def test_a_db_pipeline_dag_and_its_trigger_dag_load(with_airflow, tmp_path):
+    dags, errors = load_db_pipeline_dags(with_airflow, tmp_path)
+
+    assert errors == []
+    assert set(dags) == {"core_banking__transactions", "core_banking__transactions__weekly_full"}
+    main = dags["core_banking__transactions"]
+    assert {main.get_task(t).pool for t in ("ingest", "ingest_loop", "ingest_snapshot", "ingest_windows")} == {"ingest__core_banking"}
+    assert main.get_task("silver__transactions").upstream_task_ids == {"ingest", "ingest_loop", "ingest_snapshot", "ingest_windows"}
+    [trigger] = dags["core_banking__transactions__weekly_full"].tasks
+    assert (trigger.trigger_dag_id, trigger.conf) == ("core_banking__transactions", {"mode": "full", "loop": False, "page_size": 500000})
+
+
+@pytest.mark.airflow
+def test_a_scheduled_db_run_drains_through_the_loop(with_airflow, tmp_path):
+    dags, _ = load_db_pipeline_dags(with_airflow, tmp_path)
+    main = dags["core_banking__transactions"]
+
+    assert routed(main, run_params(main)) == "ingest_loop"
+
+
+@pytest.mark.airflow
+def test_the_weekly_trigger_takes_a_paged_snapshot(with_airflow, tmp_path):
+    """The trigger's conf makes the main DAG's run a full one with page_size: the paged-snapshot
+    state machine gets the execution input its template documents, the _parallel config inline."""
+    dags, _ = load_db_pipeline_dags(with_airflow, tmp_path)
+    main = dags["core_banking__transactions"]
+    [trigger] = dags["core_banking__transactions__weekly_full"].tasks
+    params = run_params(main, **trigger.conf)
+
+    assert routed(main, params) == "ingest_snapshot"
+    assert parallel_input(main, "ingest_snapshot", params) == {
+        "source_id": "core_banking",
+        "table": "transactions",
+        "page_size": 500000,
+        "partition_date": "2026-11-30",
+    }
+    assert render(main, main.get_task("silver__transactions").script_args["--mode"], **params) == "full"
+
+
+@pytest.mark.airflow
+def test_a_manual_backfill_with_windows_runs_the_windowed_backfill(with_airflow, tmp_path):
+    dags, _ = load_db_pipeline_dags(with_airflow, tmp_path)
+    main = dags["core_banking__transactions"]
+    params = run_params(main, mode="backfill", windows=12)
+
+    assert routed(main, params) == "ingest_windows"
+    assert parallel_input(main, "ingest_windows", params) == {
+        "source_id": "core_banking",
+        "table": "transactions",
+        "windows": 12,
+        "partition_date": "2026-11-30",
+    }
+    assert render(main, main.get_task("silver__transactions").script_args["--mode"], **params) == "backfill"
+
+
+@pytest.mark.airflow
+def test_a_manual_backfill_with_a_window_invokes_the_function(with_airflow, tmp_path):
+    from bronze.db.config import RunRequest
+
+    dags, _ = load_db_pipeline_dags(with_airflow, tmp_path)
+    main = dags["core_banking__transactions"]
+    params = run_params(main, mode="backfill", window_start="2026-01-01T00:00:00", window_end="2026-02-01T00:00:00")
+
+    assert routed(main, params) == "ingest"
+    event = json.loads(render(main, main.get_task("ingest").payload, **params))
+    request = RunRequest.from_event(event)
+    assert (request.mode, request.partition_date) == ("backfill", date(2026, 11, 30))
+    assert event["config"]["pipeline_name"] == "core_banking__transactions"
+
+
 # --- The examples' rendered configs ----------------------------------------------------------
 
 
@@ -375,6 +478,19 @@ def test_a_pipeline_modules_rendered_configs_pass(tmp_path):
     )
     assert tf_configs.check_outputs(rendered, tmp_path / "dags") == []
     assert len(json.loads(example("vendor__orders_raw.json"))["resources"]) == 1
+
+
+def test_a_db_pipelines_rendered_configs_pass(tmp_path):
+    """terraform/modules/pipeline/tests/db.tftest.hcl asserts its bronze config equals this fixture,
+    and its _parallel config the same under <source_id>__<name>_parallel."""
+    config = example("core_banking__transactions.json")
+    parallel = json.dumps(json.loads(config) | {"pipeline_name": "core_banking__transactions_parallel"})
+    rendered = outputs(
+        configs={"core_banking__transactions": config, "core_banking__transactions_parallel": parallel},
+        silver_configs={"core_banking": {"transactions": example("silver_core_banking_transactions.json")}},
+    )
+    assert tf_configs.check_outputs(rendered, tmp_path / "dags") == []
+    assert len(json.loads(config)["tables"]) == 1
 
 
 def test_an_invalid_bronze_config_names_its_source(tmp_path):

@@ -368,3 +368,27 @@ run "a_snapshot_table_has_no_windowed_backfill" {
     error_message = "The route gets the mode and page_size only."
   }
 }
+
+# --- The DAG file tests/orchestration/test_airflow.py loads into a DagBag -----------------------
+
+run "dag_file_with_state_machines" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+    extra_schedules = {
+      weekly_full = { cron = "0 4 * * 0", mode = "full", page_size = 500000 }
+    }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/core_banking__transactions.yaml"))
+    error_message = "transactions, incremental through the drain loop plus a weekly paged snapshot, renders the DAG file the DagBag tests load."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__transactions__weekly_full.tasks[0].conf == { mode = "full", loop = false, page_size = 500000 }
+    error_message = "The weekly trigger starts the main DAG with a full run and page_size: a paged snapshot."
+  }
+}
