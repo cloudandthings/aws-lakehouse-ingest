@@ -127,7 +127,8 @@ def test_a_paged_snapshot_that_cannot_run_fails_the_task(page_size):
 
 def test_a_pipelines_windowed_backfill_runs_its_one_table():
     """A pipeline is one table: its route passes no tables."""
-    assert ingest_route("backfill", windows="12", window_start="null", window_end="null", page_size="null") == "ingest_windows"
+    route = ingest_route("backfill", windows="12", window_start="null", window_end="null", page_size="null")
+    assert route == "ingest_windows"
 
 
 # --- The scaffolding in a DagBag (needs the airflow group) ------------------------------------
@@ -380,10 +381,12 @@ def test_a_db_pipeline_dag_and_its_trigger_dag_load(with_airflow, tmp_path):
     assert errors == []
     assert set(dags) == {"core_banking__transactions", "core_banking__transactions__weekly_full"}
     main = dags["core_banking__transactions"]
-    assert {main.get_task(t).pool for t in ("ingest", "ingest_loop", "ingest_snapshot", "ingest_windows")} == {"ingest__core_banking"}
-    assert main.get_task("silver__transactions").upstream_task_ids == {"ingest", "ingest_loop", "ingest_snapshot", "ingest_windows"}
+    ingests = {"ingest", "ingest_loop", "ingest_snapshot", "ingest_windows"}
+    assert {main.get_task(t).pool for t in ingests} == {"ingest__core_banking"}
+    assert main.get_task("silver__transactions").upstream_task_ids == ingests
     [trigger] = dags["core_banking__transactions__weekly_full"].tasks
-    assert (trigger.trigger_dag_id, trigger.conf) == ("core_banking__transactions", {"mode": "full", "loop": False, "page_size": 500000})
+    assert trigger.trigger_dag_id == "core_banking__transactions"
+    assert trigger.conf == {"mode": "full", "loop": False, "page_size": 500000}
 
 
 @pytest.mark.airflow
