@@ -25,8 +25,9 @@ modules/
 examples/              one environment each, commented step by step (docs/terraform.md explains the concepts)
   api/                 kind api, shopfront: a data_source and one pipeline per table: orders (incremental, drain
                        loop), products and customers (daily full), silver with cleaning, scd2 and scd1, a custom silver job
-  db/                  kind db, inventory (Postgres): stock_movements (incremental loop + weekly paged snapshot),
-                       warehouses (nightly full), silver with cleaning, append and scd2, windowed backfill
+  db/                  kind db, inventory (Postgres): a data_source and one pipeline per table: stock_movements
+                       (incremental loop + a weekly paged snapshot through extra_schedules), warehouses (nightly
+                       full), silver with cleaning, append and scd2, windowed backfill
 ```
 
 Author a pipeline with `pipeline` (`kind = "api"` or `"db"`); the `_internal/bronze_api` and
