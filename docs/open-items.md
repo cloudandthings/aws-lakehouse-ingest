@@ -5,9 +5,10 @@ What has not been validated yet, across both packages.
 1. Run against **real S3** and a **real Lambda** (db: in a VPC against production
    databases): IAM minimal set, s3fs credentials from the function role, timing,
    cold-start import time. The Terraform has not been applied to a real account, so no
-   state machine has run on Step Functions: the db snapshot and backfill definitions run
-   only through the small ASL interpreter in `tests/db/test_db_asl.py` (Retry and Catch
-   not simulated).
+   state machine has run on Step Functions: the db snapshot and backfill definitions and the
+   drain loop run only through the small ASL interpreter in `tests/asl.py`
+   (`tests/db/test_db_asl.py`, `tests/orchestration/test_drain_loop.py`; Retry and Catch not
+   simulated).
 2. **Lambda memory**: api with the largest realistic page, db with peak RSS on the
    largest real table; set the function memory from the measurement.
 3. **Glue 6.0** run of `silver_glue` (tested locally on pyspark 4.1.1 with an Iceberg

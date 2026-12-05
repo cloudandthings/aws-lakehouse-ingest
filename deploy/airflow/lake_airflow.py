@@ -48,8 +48,8 @@ def ingest_route(
     count = _json(windows)
     if count is not None:
         return _windows_route(mode, count, windows, window_start, window_end)
-    if mode == "full" and _json(page_size) is not None:
-        size = _json(page_size)
+    size = _json(page_size)
+    if mode == "full" and size is not None:
         if not _positive_int(size):
             raise ValueError(f"page_size must be a positive integer (rows per page), got {page_size!r}")
         return "ingest_snapshot"

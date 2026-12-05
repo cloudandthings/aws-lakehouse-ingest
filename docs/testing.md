@@ -95,7 +95,10 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
   `silver:args`; runs `mise`).
 - orchestration: `tests/orchestration/test_airflow.py`: `ingest_needed` and `ingest_route`
   from `deploy/airflow/`, the checks `scripts/tf_configs.py` runs on rendered configs, and
-  (airflow group) a pipeline DAG loaded into a `DagBag`.
+  (airflow group) a pipeline DAG loaded into a `DagBag`. `test_drain_loop.py` runs the drain
+  loop's template (`terraform/modules/_internal/drain_loop/templates/loop.asl.json.tftpl`) on the
+  execution input the DAG fixtures send, standard and custom ingestion, through the ASL
+  interpreter in `tests/asl.py` (which `tests/db/test_db_asl.py` uses too).
 - repo: `tests/repo/`: the Terraform state machine templates take only the module's two
   variables (`test_terraform_examples.py`; `tests/db/test_db_asl.py` runs the rendered templates
   against the handler), and the docs index and Terraform variable names in the docs

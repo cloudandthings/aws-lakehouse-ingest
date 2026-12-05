@@ -13,7 +13,7 @@ modules/
   data_source/         once per access path to a source system (kind api or db): its connection, the shared
                        bronze function(s), drain loop and state machines, roles, alarms, the ingest pool
   pipeline/            once per table: one bronze ingestion (standard or custom), zero or one silver
-                       (standard or custom), its schedules and its DAG file
+                       (standard or custom), its schedules and its DAG file (db: its table's EMF alarms)
   _internal/           what the modules are built from: components (one concern) and
                        building blocks (one AWS resource family with this repo's defaults)
     bronze_api/        component: the data source's API function + drain loop + states role + alarms
@@ -282,7 +282,8 @@ concurrency is `max_concurrency` (1). Lambda allows 4 KB of environment variable
 holds only `SAFETY_MARGIN_S`, `LOG_LEVEL` and `extra_environment`. Fixed by the modules: container image,
 Lambda's own async retries off (a failed run lands nothing and holds the
 cursor; the next run retries), `Errors` alarm, a failure alarm on every state
-machine, and on api data sources a `BrokenPageError` log-metric alarm (names in
+machine, on api data sources a `BrokenPageError` log-metric alarm, and on each db pipeline with
+standard ingestion an alarm per `bronze_db` EMF error metric of its table (names in
 [docs/deployment.md](../docs/deployment.md#alarms)). db functions are x86_64 in a VPC; their subnets need a
 path to S3 and Secrets Manager (VPC endpoints or NAT).
 
@@ -305,7 +306,8 @@ and CloudWatch. `extra_security_group_ids` adds further groups.
 for a schedule with `loop = true`. Only incremental events may loop: a full or backfill run returns
 `is_empty: false` whenever it lands rows. The loop fixes `partition_date` once (the event's own, else the
 UTC date the execution started) and passes it to every invocation. Start it with `{"event": <Lambda event>}`
-(a custom pipeline also names its `function`). db: the parallel function has none.
+(a custom pipeline also names its `function`). db: the parallel function has none. The definition is
+`_internal/drain_loop/templates/loop.asl.json.tftpl`; `tests/orchestration/test_drain_loop.py` runs it.
 
 **Paged snapshots** (db, `snapshot_state_machine`): the state machine is
 `_internal/bronze_db/templates/db_snapshot.asl.json.tftpl` rendered with the parallel function's ARN and
