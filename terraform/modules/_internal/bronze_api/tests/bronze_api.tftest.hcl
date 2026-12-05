@@ -1,4 +1,4 @@
-# Offline: mocked AWS provider, plan only. The config is the repo's sample.
+# Offline: mocked AWS provider, plan only. A data source's shared function.
 
 mock_provider "aws" {
   override_during = plan
@@ -30,67 +30,57 @@ variables {
   # Roles are off by default; these tests exercise the created-role path.
   roles = { create_function_role = true, create_state_machine_role = true }
 
-  source_id = "vendor_orders"
-  config    = jsondecode(file("../../../../tests/fixtures/configs/api/vendor_orders.json"))
-  function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
+  source_id = "vendor"
+  data_source = {
+    bronze_root = "s3://lake/bronze/"
+    client = {
+      base_url  = "https://api.vendor.example/v2/"
+      paginator = { type = "single_page" }
+      auth      = { type = "bearer", token = { secret_id = "ingest/vendor" } }
+    }
+  }
+  reserved_concurrency = 3
+  function             = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
 }
 
-run "grants_from_config" {
+run "grants_from_the_data_source" {
   command = plan
 
   assert {
     condition = jsonencode(output.grants) == jsonencode({
-      s3_data_urls = ["s3://example-bronze-bucket/bronze/vendor", "s3://example-bronze-bucket/bronze/_quarantine/vendor_orders"]
+      s3_data_urls = ["s3://lake/bronze/vendor", "s3://lake/bronze/_quarantine/vendor__*"]
       secret_ids   = ["ingest/vendor"]
     })
-    error_message = "Grants follow bucket_url, dataset_name, pipeline_name and client.auth secret references."
+    error_message = "Grants come from the data source: its dataset, its pipelines' quarantine folders, the client's secrets."
   }
 
   assert {
-    condition     = jsondecode(output.config_json) == var.config
-    error_message = "The function receives the config document unchanged."
-  }
-
-  assert {
-    condition     = output.function_name == "bronze-api-vendor-orders"
+    condition     = output.function_name == "bronze-api-vendor"
     error_message = "Default function name."
   }
 
   assert {
-    condition     = aws_cloudwatch_metric_alarm.broken_page.metric_name == "BrokenPage.vendor_orders"
-    error_message = "BrokenPageError alarm per pipeline."
+    condition     = aws_cloudwatch_metric_alarm.broken_page.metric_name == "BrokenPage.vendor"
+    error_message = "One BrokenPage metric per data source."
   }
 }
 
-run "quarantine_url_override" {
-  command = plan
-
-  variables {
-    config = merge(jsondecode(file("../../../../tests/fixtures/configs/api/vendor_orders.json")), { quarantine_url = "s3://q-bucket/q/" })
-  }
-
-  assert {
-    condition     = output.grants.s3_data_urls[1] == "s3://q-bucket/q/_quarantine/vendor_orders"
-    error_message = "quarantine_url replaces bucket_url for quarantine writes."
-  }
-}
-
-run "incremental_source_gets_the_drain_loop" {
+run "drain_loop_and_states_role" {
   command = plan
 
   assert {
-    condition     = output.loop_state_machine_arn != null
-    error_message = "A source with an incremental resource gets the drain loop, with no schedule asking for it."
+    condition     = output.loop_state_machine_arn != null && output.reserved_concurrency == 3
+    error_message = "The function always has the drain loop, and the reserved concurrency it is given."
   }
 
   assert {
-    condition     = module.states_role.role_name == "bronze-api-vendor-orders-states"
-    error_message = "The source owns one created states role, <function_name>-states."
+    condition     = module.states_role.role_name == "bronze-api-vendor-states"
+    error_message = "The data source owns one created states role, <function_name>-states."
   }
 
   assert {
-    condition     = module.drain_loop[0].role_arn == module.states_role.role_arn && output.state_machine_role_arn == module.states_role.role_arn && output.state_machine_role_arn != null
-    error_message = "The drain loop runs under the source's states role."
+    condition     = module.drain_loop.role_arn == module.states_role.role_arn && output.state_machine_role_arn == module.states_role.role_arn && output.state_machine_role_arn != null
+    error_message = "The drain loop runs under the data source's states role."
   }
 
   assert {
@@ -98,21 +88,7 @@ run "incremental_source_gets_the_drain_loop" {
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders",
       "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders:*",
     ])
-    error_message = "The states role may invoke the source's function, and only it."
-  }
-}
-
-run "snapshot_only_source_gets_no_drain_loop" {
-  command = plan
-
-  variables {
-    config    = jsondecode(file("../../../../tests/fixtures/configs/api/vendor_countries.json"))
-    source_id = "vendor_countries"
-  }
-
-  assert {
-    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null && module.states_role.role_name == null
-    error_message = "A source with only snapshot resources gets neither the drain loop nor its role."
+    error_message = "The states role may invoke the function, and only it."
   }
 }
 
@@ -132,7 +108,7 @@ run "existing_roles" {
   }
 
   assert {
-    condition     = module.drain_loop[0].role_arn == var.roles.existing_state_machine_role_arn && module.states_role.role_name == null
+    condition     = module.drain_loop.role_arn == var.roles.existing_state_machine_role_arn && module.states_role.role_name == null
     error_message = "No states role is created and nothing is attached to the one brought in."
   }
 }
@@ -145,4 +121,14 @@ run "state_machine_role_create_xor_existing" {
   }
 
   expect_failures = [var.roles]
+}
+
+run "bronze_root_is_s3" {
+  command = plan
+
+  variables {
+    data_source = { bronze_root = "/tmp/bronze", client = null }
+  }
+
+  expect_failures = [var.data_source]
 }

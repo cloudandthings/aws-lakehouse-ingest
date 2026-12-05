@@ -22,7 +22,7 @@ resource "aws_cloudwatch_metric_alarm" "snapshot_failed" {
   count = var.snapshot_state_machine ? 1 : 0
 
   alarm_name          = "${local.functions.parallel.name}-snapshot-failed"
-  alarm_description   = "A paged snapshot of ${local.functions.parallel.pipeline_name} failed. Without finalize no manifest is written, so silver ignores its pages: re-run the snapshot."
+  alarm_description   = "A paged snapshot of ${local.parallel_subject} failed. Without finalize no manifest is written, so silver ignores its pages: re-run the snapshot."
   namespace           = "AWS/States"
   metric_name         = "ExecutionsFailed"
   dimensions          = { StateMachineArn = aws_sfn_state_machine.snapshot[0].arn }

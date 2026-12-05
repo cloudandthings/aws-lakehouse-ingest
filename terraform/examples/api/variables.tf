@@ -29,6 +29,11 @@ variable "shopfront_base_url" {
   default     = "https://api.shopfront.example/v1/"
 }
 
+variable "orders_export_function_arn" {
+  description = "ARN of your own Lambda function that ingests shopfront's orders export (custom ingestion, docs/bronze-contract.md): built and deployed outside this example."
+  type        = string
+}
+
 variable "glue_artifacts_dir" {
   description = "`mise run silver:package` output (default build/silver in the repo root): silver_glue.zip and the job scripts."
   type        = string

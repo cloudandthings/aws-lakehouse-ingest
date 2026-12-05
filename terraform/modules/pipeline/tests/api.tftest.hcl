@@ -1,5 +1,5 @@
-# Offline: mocked AWS provider, plan only. kind = "api", a mixed source: incremental orders
-# (drain loop) and daily-full countries, with the repo's sample configs.
+# Offline: mocked AWS provider, plan only. One api table as a pipeline on a data source built by
+# the data_source module (the first run), with the repo's sample configs.
 
 mock_provider "aws" {
   override_during = plan
@@ -28,32 +28,23 @@ mock_provider "aws" {
 }
 
 variables {
-  # Roles are off by default; these tests exercise the created-role path.
+  # The data source (first run): the client of the sample config.
+  source_id                 = "vendor"
+  kind                      = "api"
+  client                    = jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).client
+  function                  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
   create_function_role      = true
   create_state_machine_role = true
-
-  source_id = "vendor"
-  kind      = "api"
-  config    = jsondecode(file("../../../tests/fixtures/configs/api/vendor.json"))
-  function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
-
   lake = {
-    bucket                      = "lake"
-    bronze_root                 = "s3://lake/bronze"
-    warehouse                   = "s3://lake/silver"
-    artifacts_root              = "s3://lake/artifacts"
+    bucket                      = "example-bronze-bucket"
+    bronze_root                 = "s3://example-bronze-bucket/bronze"
+    warehouse                   = "s3://example-bronze-bucket/silver"
+    artifacts_root              = "s3://example-bronze-bucket/artifacts"
     silver_job_name             = "acme-silver"
     glue_role_arn               = "arn:aws:iam::123456789012:role/acme-silver-glue"
-    silver_glue_zip             = "s3://lake/artifacts/glue/silver_glue.zip"
+    silver_glue_zip             = "s3://example-bronze-bucket/artifacts/glue/silver_glue.zip"
     glue_security_configuration = null
-    common_arguments = {
-      "--extra-py-files"                   = "s3://lake/artifacts/glue/silver_glue.zip"
-      "--datalake-formats"                 = "iceberg"
-      "--conf"                             = "spark.sql.extensions=x"
-      "--warehouse"                        = "s3://lake/silver"
-      "--enable-continuous-cloudwatch-log" = "true"
-      "--job-language"                     = "python"
-    }
+    common_arguments            = { "--warehouse" = "s3://example-bronze-bucket/silver" }
     glue_job_defaults = {
       glue_version      = "6.0"
       worker_type       = "G.1X"
@@ -63,591 +54,1160 @@ variables {
     }
   }
 
-  silver = {
-    orders_raw    = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) }
-    countries_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) }
+  # The pipeline: the sample's orders resource, without its name.
+  name = "orders_raw"
+  bronze = {
+    standard = {
+      for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[0] : k => v if k != "name"
+    }
   }
-
-  schedules = {
-    incremental = { mode = "incremental", tables = ["orders_raw"], schedule = "*/15 * * * *", loop = true }
-    snapshot    = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" }
-  }
-
-  dag_bucket = "airflow-dags"
+  silver = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) }
 }
 
-run "scheduled_dags" {
+run "data_source" {
   command = plan
 
+  module {
+    source = "../data_source"
+  }
+}
+
+run "renders_the_bronze_config" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  # The fixture is what tf:configs' checks validate with config.py (tests/orchestration/test_airflow.py).
   assert {
-    condition     = toset(keys(yamldecode(output.dag_yaml))) == toset(["vendor__incremental", "vendor__snapshot", "vendor__manual"])
-    error_message = "One DAG per schedule group, plus <src>__manual for a source with incremental tables."
+    condition     = jsondecode(output.bronze_config) == jsondecode(file("../../../tests/fixtures/configs/api/vendor__orders_raw.json"))
+    error_message = "One resource named after the pipeline, dlt pipeline name <source_id>__<name>, the data source's client with its secret references unresolved, bucket_url the lake's bronze root, dataset_name the source_id."
+  }
+}
+
+run "renders_the_silver_config" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
   }
 
   assert {
-    condition     = yamldecode(output.dag_yaml).vendor__incremental.schedule == "*/15 * * * *" && yamldecode(output.dag_yaml).vendor__snapshot.schedule == "0 2 * * *"
-    error_message = "Each group's DAG runs on its schedule."
+    condition     = jsondecode(output.silver_config) == jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json"))
+    error_message = "The silver config as given (its source_id, table and kind match the pipeline)."
   }
+}
 
-  assert {
-    condition     = [for t in yamldecode(output.dag_yaml).vendor__incremental.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__orders_raw"]
-    error_message = "ingest_needed -> ingest -> one silver task per table of the group."
-  }
+run "silver_config_gets_its_table_filled_in" {
+  command = plan
 
-  # Incremental with loop = true: the drain-loop state machine, waited for (deferrable).
-  assert {
-    condition = (
-      yamldecode(output.dag_yaml).vendor__incremental.tasks[1].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
-      && yamldecode(output.dag_yaml).vendor__incremental.tasks[1].state_machine_arn == output.loop_state_machine_arn
-      && yamldecode(output.dag_yaml).vendor__incremental.tasks[1].deferrable
-    )
-    error_message = "A looping group starts the drain-loop state machine and waits for it."
-  }
-
-  assert {
-    condition = jsondecode(yamldecode(output.dag_yaml).vendor__incremental.tasks[1].state_machine_input) == {
-      event = {
-        source_id      = "vendor"
-        mode           = "incremental"
-        tables         = ["orders_raw"]
-        partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+  variables {
+    data_source = run.data_source
+    silver = {
+      config = {
+        for k, v in jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) : k => v if !contains(["source_id", "table", "kind"], k)
       }
     }
-    error_message = "The loop gets {\"event\": <Lambda event>} with the group's tables and the run date."
-  }
-
-  # The snapshot group: one Lambda invocation with `tables`.
-  assert {
-    condition = (
-      yamldecode(output.dag_yaml).vendor__snapshot.tasks[1].operator == "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
-      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[1].function_name == output.function_arn
-    )
-    error_message = "A single-invocation group invokes the Lambda directly."
   }
 
   assert {
-    condition = jsondecode(yamldecode(output.dag_yaml).vendor__snapshot.tasks[1].payload) == {
-      source_id      = "vendor"
-      mode           = "full"
-      tables         = ["countries_raw"]
-      partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
-    }
-    error_message = "The snapshot DAG passes its own tables, mode=full and the run date."
+    condition     = jsondecode(output.silver_config) == jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json"))
+    error_message = "source_id, table and kind are filled in from the data source and the pipeline name."
   }
 }
 
-run "silver_tasks" {
-  command = plan
-
-  assert {
-    condition     = jsondecode(output.silver_configs.orders_raw) == jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json"))
-    error_message = "The rendered silver config is the table's config with source_id, table and kind (here already given)."
-  }
-
-  assert {
-    condition = jsondecode(base64decode(yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].script_args["--pipeline_config"])) == merge(
-      jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), { source_id = "vendor", table = "countries_raw", kind = "api" }
-    )
-    error_message = "The Glue task carries the rendered config base64 in --pipeline_config."
-  }
-
-  assert {
-    condition = yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].script_args == {
-      "--pipeline_config" = base64encode(output.silver_configs.countries_raw)
-      "--mode"            = "full"
-      "--partition_date"  = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
-      "--bronze_root"     = "s3://lake/bronze"
-      "--warehouse"       = "s3://lake/silver"
-    }
-    error_message = "Silver reads the group's mode folder for the run date (docs/silver/design.md S9)."
-  }
-
-  assert {
-    condition = (
-      yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].operator == "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
-      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].job_name == "acme-silver"
-      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].trigger_rule == "none_failed"
-      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].pool == "silver__vendor"
-      && yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].dependencies == ["ingest"]
-    )
-    error_message = "One shared-job Glue task per table, none_failed behind ingest, in the source's pool."
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].run_job_kwargs == { WorkerType = "G.1X", NumberOfWorkers = 2, Timeout = 60 }
-    error_message = "Sizing goes into run_job_kwargs (defaults when the config has no glue)."
-  }
-
-  assert {
-    condition = yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].outlets == [{
-      __type__ = "airflow.sdk.Asset"
-      name     = "silver.vendor__countries_raw"
-      uri      = "iceberg://glue_catalog/silver/vendor__countries_raw"
-    }]
-    error_message = "Each Glue task emits an Asset for its silver table."
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).vendor__snapshot.tasks[0].ignore_downstream_trigger_rules == false
-    error_message = "ingest_needed skips ingest only; silver's none_failed decides (O5)."
-  }
-
-  assert {
-    condition     = output.dag_s3_uri == "s3://airflow-dags/dags/vendor.yaml"
-    error_message = "The YAML is written to <dag_bucket>/<dag_prefix>/<source_id>.yaml."
-  }
-}
-
-run "manual_dag" {
-  command = plan
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).vendor__manual.schedule == null
-    error_message = "The manual DAG is triggered by hand."
-  }
-
-  assert {
-    condition     = toset(keys(yamldecode(output.dag_yaml).vendor__manual.params)) == toset(["mode", "window_start", "window_end", "tables", "run_date", "force_ingest"])
-    error_message = "Manual params per O8."
-  }
-
-  assert {
-    condition = yamldecode(output.dag_yaml).vendor__manual.tasks[1].payload == join("", [
-      "{{ {\"source_id\": \"vendor\", \"mode\": params.mode, ",
-      "\"tables\": params.tables or ([\"orders_raw\"] if params.mode != \"full\" else none), ",
-      "\"window_start\": params.window_start or none, \"window_end\": params.window_end or none, ",
-      "\"partition_date\": (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))} | tojson }}",
-    ])
-    error_message = "The manual ingest builds the Lambda event from the params."
-  }
-
-  assert {
-    condition     = [for t in yamldecode(output.dag_yaml).vendor__manual.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__countries_raw", "silver__orders_raw"]
-    error_message = "The manual DAG runs silver for every table."
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).vendor__manual.tasks[2].script_args["--mode"] == "{{ params.mode }}"
-    error_message = "Manual silver reads the mode that was ingested."
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).vendor__manual.tasks[0].op_kwargs.force_ingest == "{{ params.force_ingest }}"
-    error_message = "force_ingest reaches ingest_needed."
-  }
-}
-
-# --- Names (O2) and light validation --------------------------------------------------
-
-run "source_id_with_double_underscore" {
-  command = plan
-  variables {
-    source_id = "ven__dor"
-  }
-  expect_failures = [var.source_id]
-}
-
-run "source_id_upper_case" {
-  command = plan
-  variables {
-    source_id = "Vendor"
-  }
-  expect_failures = [var.source_id]
-}
-
-run "resource_name_with_double_underscore" {
-  command = plan
-  variables {
-    config = merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")), {
-      resources = [merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1], { name = "countries__raw" })]
-    })
-    silver    = {}
-    schedules = {}
-  }
-  expect_failures = [var.config]
-}
-
-run "dataset_name_is_the_source_id" {
-  command = plan
-  variables {
-    config = merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")), { dataset_name = "other" })
-  }
-  expect_failures = [var.config]
-}
-
-run "group_name_with_double_underscore" {
-  command = plan
-  variables {
-    schedules = { "daily__full" = { mode = "full", tables = ["countries_raw"], schedule = "@daily" } }
-  }
-  expect_failures = [var.schedules]
-}
-
-run "group_named_manual" {
-  command = plan
-  variables {
-    schedules = { manual = { mode = "full", tables = ["countries_raw"], schedule = "@daily" } }
-  }
-  expect_failures = [var.schedules]
-}
-
-run "group_with_unknown_table" {
-  command = plan
-  variables {
-    schedules = { snapshot = { mode = "full", tables = ["nope"], schedule = "@daily" } }
-  }
-  expect_failures = [var.schedules]
-}
-
-run "incremental_group_with_snapshot_table" {
-  command = plan
-  variables {
-    schedules = { incremental = { mode = "incremental", tables = ["countries_raw"], schedule = "@hourly" } }
-  }
-  expect_failures = [var.schedules]
-}
-
-run "silver_for_unknown_table" {
-  command = plan
-  variables {
-    silver = { nope = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) } }
-  }
-  expect_failures = [var.silver]
-}
-
-run "silver_config_names_another_table" {
-  command = plan
-  variables {
-    silver = { orders_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) } }
-  }
-  expect_failures = [var.silver]
-}
-
-run "silver_config_too_large" {
-  command = plan
-  variables {
-    silver = {
-      countries_raw = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), { filter = join("", [for i in range(1000) : "true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND true AND "]) }) }
-    }
-  }
-  expect_failures = [var.silver]
-}
-
-run "shared_job_needed" {
-  command = plan
-  variables {
-    lake = merge(var.lake, { silver_job_name = null })
-  }
-  expect_failures = [var.silver]
-}
-
-run "custom_table_needs_custom_job" {
-  command = plan
-  variables {
-    silver = { countries_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), custom = true } }
-  }
-  expect_failures = [var.silver]
-}
-
-# --- The Airflow role's policy (O10) ----------------------------------------------------
-
-run "airflow_policy" {
-  command = plan
-
-  assert {
-    condition = toset(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource])) == toset([
-      output.function_arn,
-      output.loop_state_machine_arn,
-      replace("${output.loop_state_machine_arn}:*", ":stateMachine:", ":execution:"),
-      "arn:aws:glue:eu-west-1:123456789012:job/acme-silver",
-    ])
-    error_message = "The Airflow policy covers exactly the pipeline's Lambda, state machine (and its executions) and Glue jobs."
-  }
-
-  assert {
-    condition = jsonencode({
-      for s in jsondecode(output.airflow_policy_json).Statement : s.Sid => sort(s.Action)
-      }) == jsonencode({
-      InvokeIngestion = ["lambda:InvokeFunction"]
-      RunSilver       = ["glue:BatchStopJobRun", "glue:GetJob", "glue:GetJobRun", "glue:GetJobRuns", "glue:StartJobRun"]
-      StartIngestion  = ["states:StartExecution"]
-      WatchIngestion  = ["states:DescribeExecution"]
-    })
-    error_message = "Only what the DAGs' operators call."
-  }
-}
-
-run "airflow_policy_without_state_machines" {
+run "no_silver" {
   command = plan
 
   variables {
-    schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" } }
+    data_source = run.data_source
+    silver      = null
   }
 
   assert {
-    condition     = [for s in jsondecode(output.airflow_policy_json).Statement : s.Sid] == ["InvokeIngestion", "RunSilver"]
-    error_message = "No Step Functions grant when no DAG starts a state machine."
+    condition     = output.silver_config == null
+    error_message = "silver = null: a bronze-only pipeline."
   }
 }
 
-# --- A custom silver job (silver S1) ---------------------------------------------------
-
-run "custom_job" {
+run "schedule_defaults" {
   command = plan
 
   variables {
-    silver = {
-      orders_raw    = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")) }
-      countries_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), custom = true }
-    }
-    custom_job = { script = "tests/fixtures/custom_silver.py", arguments = { "--extra" = "1" } }
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
   }
 
   assert {
-    condition     = output.silver_jobs == { orders_raw = "acme-silver", countries_raw = "silver-vendor" }
-    error_message = "A custom table runs the pipeline's own job, the rest the shared one."
+    condition     = output.schedule == { cron = "*/15 * * * *", timezone = "UTC", mode = "incremental", loop = true, page_size = null }
+    error_message = "A schedule with timezone UTC and no page_size by default."
+  }
+}
+
+run "manual_only" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
   }
 
   assert {
-    condition     = yamldecode(output.dag_yaml).vendor__snapshot.tasks[2].job_name == "silver-vendor"
-    error_message = "The custom table's Glue task names the custom job."
+    condition     = output.schedule == null
+    error_message = "schedule = null (the default): a manual-only pipeline."
+  }
+}
+
+# --- Delivery and Airflow defaults: the data source's, overridden per pipeline -----------------
+
+run "data_source_with_defaults" {
+  command = plan
+
+  module {
+    source = "../data_source"
+  }
+
+  variables {
+    dag_bucket = "airflow-dags"
+    airflow    = { start_date = "2026-02-01", aws_conn_id = "aws_lake", tags = ["team:x"] }
+    tags       = { team = "x", env = "dev" }
+  }
+}
+
+run "inherits_the_data_sources_defaults" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_with_defaults
+  }
+
+  assert {
+    condition     = output.dag_bucket == "airflow-dags" && output.dag_prefix == "dags"
+    error_message = "DAG delivery defaults to the data source's."
+  }
+
+  assert {
+    condition     = output.airflow == run.data_source_with_defaults.airflow
+    error_message = "Airflow settings default to the data source's."
+  }
+
+  assert {
+    condition     = output.tags == tomap({ team = "x", env = "dev" })
+    error_message = "Tags default to the data source's."
+  }
+}
+
+run "overrides_the_data_sources_defaults" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_with_defaults
+    dag_prefix  = "dags/vendor"
+    airflow     = { silver_pool = "silver", ingest_timeout_min = 60, tags = ["table:orders"] }
+    tags        = { env = "prod", owner = "y" }
+  }
+
+  assert {
+    condition     = output.dag_bucket == "airflow-dags" && output.dag_prefix == "dags/vendor"
+    error_message = "dag_prefix overridden, dag_bucket inherited."
   }
 
   assert {
     condition = (
-      output.custom_job.name == "silver-vendor"
-      && output.custom_job.role_arn == var.lake.glue_role_arn
-      && output.custom_job.glue_version == "6.0"
-      && output.custom_job.worker_type == "G.1X"
-      && output.custom_job.number_of_workers == 2
-      && output.custom_job.timeout == 60
-      && output.custom_job.max_retries == 0
-      && output.custom_job.max_concurrent_runs == 2
-      && output.custom_job.security_configuration == null
-      && output.custom_job.command_name == "glueetl"
-      && output.custom_job.python_version == "3"
-      && output.custom_job.script_location == "s3://lake/artifacts/glue/pipelines/vendor/custom_silver.py"
+      output.airflow.silver_pool == "silver" && output.airflow.ingest_timeout_min == 60
+      && output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake"
+      && output.airflow.ingest_needed_callable == "lake_airflow.ingest_needed"
     )
-    error_message = "The custom job is a Glue 6.0 G.1X x 2 job under the lake's Glue role, two runs per custom table, its script uploaded under the lake's artifacts/."
+    error_message = "Airflow settings given override the data source's; the others are inherited."
   }
 
   assert {
-    condition = output.custom_job.default_arguments == tomap({
-      "--extra-py-files"                   = "s3://lake/artifacts/glue/silver_glue.zip"
-      "--datalake-formats"                 = "iceberg"
-      "--conf"                             = "spark.sql.extensions=x"
-      "--warehouse"                        = "s3://lake/silver"
-      "--enable-continuous-cloudwatch-log" = "true"
-      "--job-language"                     = "python"
-      "--bronze_root"                      = "s3://lake/bronze"
-      "--extra"                            = "1"
-    })
-    error_message = "The custom job gets the shared job's arguments and silver_glue.zip, --bronze_root, plus its own."
+    condition     = output.airflow.tags == tolist(["team:x", "table:orders"])
+    error_message = "Airflow tags merge: the data source's, then the pipeline's."
   }
 
   assert {
-    condition     = contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:glue:eu-west-1:123456789012:job/silver-vendor")
-    error_message = "The Airflow policy covers the custom job."
+    condition     = output.tags == tomap({ team = "x", env = "prod", owner = "y" })
+    error_message = "Tags merge, the pipeline's over the data source's."
   }
 }
 
-run "custom_job_takes_lake_arguments" {
+# --- Validation failures: each fails on the variable it is about ------------------------------
+
+run "data_source_without_client" {
   command = plan
+
+  module {
+    source = "../data_source"
+  }
 
   variables {
-    silver = {
-      countries_raw = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")), custom = true }
-    }
-    custom_job = { script = "tests/fixtures/custom_silver.py", arguments = { "--job-language" = "scala-not-really" } }
-    lake = merge(var.lake, {
-      common_arguments            = merge(var.lake.common_arguments, { "--new-shared" = "on" })
-      glue_job_defaults           = merge(var.lake.glue_job_defaults, { glue_version = "7.0" })
-      glue_security_configuration = "acme-lake"
-    })
-  }
-
-  assert {
-    condition = (
-      output.custom_job.default_arguments["--new-shared"] == "on"
-      && output.custom_job.default_arguments["--job-language"] == "scala-not-really"
-      && output.custom_job.glue_version == "7.0"
-      && output.custom_job.security_configuration == "acme-lake"
-    )
-    error_message = "A new shared argument, a Glue version bump or a security configuration in the lake reaches the custom job; custom_job.arguments override shared ones."
-  }
-}
-
-# --- The drain loop and the ingest operator (O7) ------------------------------------------
-
-run "drain_loop_without_a_looping_group" {
-  command = plan
-
-  variables {
-    schedules = {
-      incremental = { mode = "incremental", tables = ["orders_raw"], schedule = "@hourly" }
-      snapshot    = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" }
-    }
-  }
-
-  assert {
-    condition     = output.loop_state_machine_arn != null
-    error_message = "A source with an incremental resource gets the drain loop though no group loops."
-  }
-
-  assert {
-    condition = (
-      yamldecode(output.dag_yaml).vendor__incremental.tasks[1].operator == "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
-      && yamldecode(output.dag_yaml).vendor__incremental.tasks[1].function_name == output.function_arn
-    )
-    error_message = "Without loop the incremental group invokes the Lambda once, not the drain loop."
-  }
-
-  assert {
-    condition     = [for s in jsondecode(output.airflow_policy_json).Statement : s.Sid] == ["InvokeIngestion", "RunSilver"]
-    error_message = "Airflow is allowed only what its DAGs start: no Step Functions grant when no group loops."
-  }
-}
-
-run "snapshot_only_source_has_no_drain_loop" {
-  command = plan
-
-  variables {
-    config    = jsondecode(file("../../../tests/fixtures/configs/api/vendor_countries.json"))
-    silver    = {}
-    schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *" } }
-  }
-
-  assert {
-    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null
-    error_message = "A source with only snapshot resources gets neither the drain loop nor its role."
-  }
-}
-
-run "loop_needs_sorted_resources" {
-  command = plan
-
-  variables {
-    config = merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")), {
-      resources = [
-        for r in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources : merge(r, {
-          for k in ["incremental"] : k => merge(r.incremental, { sorted_ascending = false }) if r.name == "orders_raw"
-        })
-      ]
-    })
-  }
-
-  expect_failures = [var.schedules]
-}
-
-run "expression_is_rejected" {
-  command = plan
-
-  variables {
-    schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *", expression = "rate(1 day)" } }
-  }
-
-  expect_failures = [var.schedules]
-}
-
-run "config_required" {
-  command = plan
-  variables {
-    config = null
-  }
-  expect_failures = [var.config]
-}
-
-# --- kind and the per-kind objects ------------------------------------------------------
-
-run "api_defaults" {
-  command = plan
-
-  assert {
-    condition     = module.bronze_api[0].memory_mb == 1536 && module.bronze_api[0].architecture == "arm64"
-    error_message = "An api function gets 1536 MB and arm64 unless function.memory_mb and api.architecture say otherwise."
-  }
-
-  assert {
-    condition = (
-      output.security_group_id == null
-      && output.parallel_function_name == null
-      && output.parallel_security_group_id == null
-      && output.parallel_config_json == null
-      && output.snapshot_state_machine_arn == null
-      && output.backfill_state_machine_arn == null
-    )
-    error_message = "The db-only outputs are null for kind api."
-  }
-}
-
-run "api_settings" {
-  command = plan
-
-  variables {
-    function = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1", memory_mb = 3008 }
-    api      = { architecture = "x86_64" }
-  }
-
-  assert {
-    condition     = module.bronze_api[0].memory_mb == 3008 && module.bronze_api[0].architecture == "x86_64"
-    error_message = "function.memory_mb and api.architecture reach the function."
-  }
-}
-
-run "kind_must_be_api_or_db" {
-  command = plan
-  variables {
-    kind = "rest"
-  }
-  expect_failures = [var.kind]
-}
-
-run "db_object_is_rejected_for_api" {
-  command = plan
-  variables {
-    db = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"], cidr_blocks = ["10.0.0.10/32"] }
-  }
-  expect_failures = [var.db]
-}
-
-run "page_size_is_rejected_for_api" {
-  command = plan
-  variables {
-    schedules = { snapshot = { mode = "full", tables = ["countries_raw"], schedule = "0 2 * * *", page_size = 1000 } }
-  }
-  expect_failures = [var.schedules]
-}
-
-# --- Roles: created (above) or brought in -----------------------------------------------
-
-run "existing_roles" {
-  command = plan
-
-  variables {
-    create_function_role            = false
-    create_state_machine_role       = false
-    existing_function_role_arn      = "arn:aws:iam::123456789012:role/iam-repo-vendor-function"
-    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/iam-repo-vendor-states"
-  }
-
-  assert {
-    condition     = output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
-    error_message = "The pipeline runs on the roles it is given."
-  }
-}
-
-run "function_role_create_xor_existing" {
-  command = plan
-  variables {
-    existing_function_role_arn = "arn:aws:iam::123456789012:role/iam-repo-vendor-function"
-  }
-  expect_failures = [var.create_function_role]
-}
-
-run "state_machine_role_create_xor_existing" {
-  command = plan
-  variables {
+    client                    = null
+    function                  = null
+    create_function_role      = false
     create_state_machine_role = false
   }
-  expect_failures = [var.create_state_machine_role]
+}
+
+run "standard_needs_a_connection" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_without_client
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "standard_has_no_pipeline_name" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { standard = { path = "orders", records_path = "data", pipeline_name = "vendor_orders" } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "standard_has_no_name" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { standard = { name = "orders", path = "orders", records_path = "data" } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "bronze_is_not_both" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      standard = { path = "orders", records_path = "data" }
+      custom   = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:mine", timeout_s = 900, config = {} }
+    }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "bronze_is_not_neither" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = {}
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "bronze_rejects_unknown_keys" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { standrad = { path = "orders", records_path = "data" } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "name_has_no_double_underscore" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "orders__raw"
+  }
+
+  expect_failures = [var.name]
+}
+
+run "silver_is_not_both" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = {
+      config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json"))
+      custom = { script = "glue/orders.py" }
+    }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_is_not_neither" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = {}
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "custom_silver_needs_a_script" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { arguments = { "--x" = "1" } } }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "custom_silver_rejects_unknown_attributes" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py", worker_type = "G.2X" } }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_config_needs_columns" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { config = { key = ["order_id"] } }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_config_is_about_this_table" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")), { table = "countries_raw" }) }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_config_reads_the_data_sources_kind" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")), { kind = "db" }) }
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "silver_config_needs_the_shared_job" {
+  command = plan
+
+  variables {
+    data_source = merge(run.data_source, { lake = merge(run.data_source.lake, { silver_job_name = null }) })
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "schedule_rejects_unknown_keys" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { schedule = "@daily", mode = "full" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "schedule_needs_a_cron" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { mode = "full" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "schedule_mode_is_incremental_or_full" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "backfill" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "only_incremental_schedules_loop" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "full", loop = true }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "incremental_schedule_needs_an_incremental_resource" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver   = null
+    schedule = { cron = "@daily", mode = "incremental" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "loop_needs_a_sorted_resource" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      standard = merge(
+        { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[0] : k => v if k != "name" },
+        { incremental = merge(jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[0].incremental, { sorted_ascending = false }) },
+      )
+    }
+    schedule = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "page_size_is_db_only" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@weekly", mode = "full", page_size = 100000 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+# --- The main DAG: one file per pipeline, <dag_prefix>/<source_id>__<name>.yaml -----------------
+
+run "main_dag" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "0 * * * *", mode = "incremental" }
+  }
+
+  assert {
+    condition     = output.dag_ids == tolist(["vendor__orders_raw"])
+    error_message = "One main DAG, <source_id>__<name>."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__orders_raw.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__orders_raw"]
+    error_message = "ingest_needed -> ingest -> silver__<name>."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].operator == "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].function_name == "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].dependencies == ["ingest_needed"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].botocore_config == { read_timeout = 960, connect_timeout = 30, tcp_keepalive = true, retries = { total_max_attempts = 1 } }
+    )
+    error_message = "ingest invokes the data source's shared function once; botocore waits a minute past its timeout and never retries."
+  }
+
+  # The payload is a Jinja template: the params render into it, the config is a raw block.
+  assert {
+    condition = jsondecode(replace(replace(replace(replace(
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].payload,
+      "{{ params.window_start | tojson }}", "null"), "{{ params.window_end | tojson }}", "null"),
+      "{% raw %}", ""), "{% endraw %}", "")) == {
+      source_id      = "vendor"
+      mode           = "{{ params.mode }}"
+      window_start   = null
+      window_end     = null
+      partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+      config         = jsondecode(file("../../../tests/fixtures/configs/api/vendor__orders_raw.json"))
+    }
+    error_message = "The event carries the pipeline's bronze config inline, the mode and window params, and the run date."
+  }
+}
+
+run "main_dag_schedule_params_and_pool" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "0 2 * * *", timezone = "Europe/London", mode = "full" }
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.schedule == "0 2 * * *"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.timezone == "Europe/London"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.max_active_runs == 1
+      && yamldecode(output.dag_yaml).vendor__orders_raw.catchup == false
+    )
+    error_message = "Scheduled by schedule.cron in its timezone; max_active_runs = 1 guards the pipeline's state."
+  }
+
+  assert {
+    condition     = sort(keys(yamldecode(output.dag_yaml).vendor__orders_raw.params)) == tolist(["force_ingest", "mode", "run_date", "window_end", "window_start"])
+    error_message = "Manual runs fold into the main DAG: params run_date, mode, window_start, window_end, force_ingest."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.params.mode.default == "full"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.mode.enum == ["incremental", "full", "backfill"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.force_ingest.default == false
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.window_start.default == null
+    )
+    error_message = "mode defaults to the schedule's; an incremental resource may also run incremental and backfill."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[0].op_kwargs.force_ingest == "{{ params.force_ingest }}"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].script_args["--mode"] == "{{ params.mode }}"
+    )
+    error_message = "ingest_needed honours force_ingest; silver reads the run's mode folder."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].pool == "ingest__vendor"
+    error_message = "The ingest task runs in the data source's pool ingest__<source_id>."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tags == ["source:vendor", "source_system:vendor", "kind:api", "bronze:standard"]
+    error_message = "Tagged with the source, source system, kind and bronze ingestion."
+  }
+}
+
+run "manual_only_dag" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.schedule == null
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.mode.default == "incremental"
+    )
+    error_message = "schedule = null: no schedule; a manual run of an incremental resource defaults to incremental."
+  }
+}
+
+run "snapshot_resource_runs_full_only" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "countries_raw"
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver = null
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__countries_raw.params.mode.enum == ["full"]
+      && yamldecode(output.dag_yaml).vendor__countries_raw.params.mode.default == "full"
+    )
+    error_message = "A snapshot resource runs mode = full only."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__countries_raw.tasks : t.task_id] == ["ingest_needed", "ingest"]
+    error_message = "silver = null: no silver task."
+  }
+}
+
+run "silver_task" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "full" }
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].operator == "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].job_name == "acme-silver"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].script_args == {
+        "--pipeline_config" = base64encode(output.silver_config)
+        "--mode"            = "{{ params.mode }}"
+        "--partition_date"  = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+        "--bronze_root"     = "s3://example-bronze-bucket/bronze"
+        "--warehouse"       = "s3://example-bronze-bucket/silver"
+      }
+    )
+    error_message = "silver__<name> runs the lake's shared job on the pipeline's silver config, for the run's mode and date."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].trigger_rule == "none_failed"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].outlets == [{
+        __type__ = "airflow.sdk.Asset"
+        name     = "silver.vendor__orders_raw"
+        uri      = "iceberg://glue_catalog/silver/vendor__orders_raw"
+      }]
+    )
+    error_message = "Silver runs after a skipped ingest (none_failed) and emits the Asset silver.<source_id>__<name>."
+  }
+
+  assert {
+    condition     = !contains(keys(yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2]), "pool")
+    error_message = "No silver pool by default: max_active_runs = 1 already serialises one pipeline's silver."
+  }
+
+  assert {
+    condition     = output.silver_table == "silver.vendor__orders_raw"
+    error_message = "The silver table is silver.<source_id>__<name>."
+  }
+
+  assert {
+    condition     = output.dag_key == "dags/vendor__orders_raw.yaml"
+    error_message = "The DAG file is <dag_prefix>/<source_id>__<name>.yaml."
+  }
+}
+
+run "silver_task_sizing_from_the_config" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")), {
+      glue = { worker_type = "G.2X", workers = 4, timeout_min = 90 }
+    }) }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].run_job_kwargs == { WorkerType = "G.2X", NumberOfWorkers = 4, Timeout = 90 }
+    error_message = "The shared job's run takes its worker type, count and timeout from the silver config's glue (S9)."
+  }
+}
+
+run "silver_pool_and_delivery_overrides" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_with_defaults
+    dag_prefix  = "dags/vendor"
+    airflow     = { silver_pool = "silver", tags = ["table:orders"] }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].pool == "silver"
+    error_message = "airflow.silver_pool puts the silver task in that pool."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tags == ["source:vendor", "source_system:vendor", "kind:api", "bronze:standard", "team:x", "table:orders"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.start_date == "2026-02-01"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].aws_conn_id == "aws_lake"
+    )
+    error_message = "The merged Airflow settings apply: tags appended, start_date and aws_conn_id inherited."
+  }
+
+  assert {
+    condition     = output.dag_key == "dags/vendor/vendor__orders_raw.yaml"
+    error_message = "The DAG file goes under the pipeline's dag_prefix."
+  }
+}
+
+run "no_silver_table" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = null
+  }
+
+  assert {
+    condition     = output.silver_table == null
+    error_message = "silver = null: no silver table."
+  }
+}
+
+run "loop_starts_the_drain_loop" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__orders_raw.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_loop", "silver__orders_raw"]
+    error_message = "loop = true: ingest_route picks ingest_loop (the drain loop) or ingest (one invocation), then silver."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].operator == "airflow.providers.standard.operators.python.BranchPythonOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].python_callable == "lake_airflow.ingest_route"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].op_kwargs == { mode = "{{ params.mode }}", loop = "{{ params.loop }}" }
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].dependencies == ["ingest_needed"]
+    )
+    error_message = "ingest_route gets the run's mode: only an incremental run drains, any other invokes once."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].state_machine_arn == "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-vendor-loop"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].pool == "ingest__vendor"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].deferrable == true
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].waiter_max_attempts == 720
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].dependencies == ["ingest_route"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].dependencies == ["ingest_route"]
+    )
+    error_message = "ingest_loop starts the data source's shared drain loop, deferred, in the ingest pool."
+  }
+
+  assert {
+    condition = jsondecode(replace(replace(replace(replace(
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[3].state_machine_input,
+      "{{ params.window_start | tojson }}", "null"), "{{ params.window_end | tojson }}", "null"),
+      "{% raw %}", ""), "{% endraw %}", "")) == {
+      event = {
+        source_id      = "vendor"
+        mode           = "{{ params.mode }}"
+        window_start   = null
+        window_end     = null
+        partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+        config         = jsondecode(file("../../../tests/fixtures/configs/api/vendor__orders_raw.json"))
+      }
+    }
+    error_message = "The drain loop gets {\"event\": <the event ingest sends>}, the config inline."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[4].dependencies == ["ingest", "ingest_loop"]
+    error_message = "Silver waits for whichever ingest ran (none_failed)."
+  }
+}
+
+# --- Extra schedules (spec 6.4): one trigger DAG per entry, starting the main DAG ----------------
+
+run "extra_schedules_render_trigger_dags" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+    extra_schedules = {
+      weekly_full = { cron = "0 3 * * 0", timezone = "Europe/Paris", mode = "full" }
+      hourly      = { cron = "@hourly", mode = "incremental" }
+    }
+  }
+
+  assert {
+    condition     = output.dag_ids == tolist(["vendor__orders_raw", "vendor__orders_raw__hourly", "vendor__orders_raw__weekly_full"])
+    error_message = "One trigger DAG <source_id>__<name>__<key> per entry beside the main DAG."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.schedule == "0 3 * * 0"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.timezone == "Europe/Paris"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__hourly.timezone == "UTC"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__hourly.catchup == false
+    )
+    error_message = "A trigger DAG runs on its entry's cron and timezone (default UTC)."
+  }
+
+  assert {
+    condition = (
+      length(yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tasks) == 1
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tasks[0].operator == "airflow.providers.standard.operators.trigger_dagrun.TriggerDagRunOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tasks[0].trigger_dag_id == "vendor__orders_raw"
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tasks[0].conf == { mode = "full", loop = false }
+      && yamldecode(output.dag_yaml).vendor__orders_raw__hourly.tasks[0].conf == { mode = "incremental", loop = false }
+    )
+    error_message = "The one task starts the main DAG with conf { mode, loop } (page_size only when set)."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.tags == yamldecode(output.dag_yaml).vendor__orders_raw.tags
+      && yamldecode(output.dag_yaml).vendor__orders_raw__weekly_full.max_active_runs == 1
+    )
+    error_message = "Trigger DAGs carry the pipeline's tags."
+  }
+
+  assert {
+    condition     = output.extra_schedules.hourly == { cron = "@hourly", timezone = "UTC", mode = "incremental", loop = false, page_size = null }
+    error_message = "extra_schedules output has defaults filled in."
+  }
+}
+
+run "no_extra_schedules_no_trigger_dags" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "0 * * * *", mode = "incremental" }
+  }
+
+  assert {
+    condition     = output.dag_ids == tolist(["vendor__orders_raw"]) && length(output.extra_schedules) == 0
+    error_message = "No extra_schedules: only the main DAG."
+  }
+}
+
+run "extra_schedule_on_a_manual_only_pipeline" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    extra_schedules = {
+      nightly = { cron = "@daily", mode = "incremental" }
+    }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.schedule == null && yamldecode(output.dag_yaml).vendor__orders_raw__nightly.schedule == "@daily"
+    error_message = "A pipeline with no main schedule can still have extra schedules."
+  }
+
+  # Airflow adds a conf key the main DAG has no param for as a new param, silently: send only
+  # keys the main DAG declares, so a trigger's conf always means what it says.
+  assert {
+    condition = (
+      !contains(keys(yamldecode(output.dag_yaml).vendor__orders_raw.params), "loop")
+      && yamldecode(output.dag_yaml).vendor__orders_raw__nightly.tasks[0].conf == { mode = "incremental" }
+    )
+    error_message = "Nothing loops: the main DAG has no loop param, and the trigger's conf no loop."
+  }
+}
+
+run "extra_looping_schedule_gives_the_main_dag_a_loop_route" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@daily", mode = "full" }
+    extra_schedules = {
+      drain = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+    }
+  }
+
+  assert {
+    condition = (
+      [for t in yamldecode(output.dag_yaml).vendor__orders_raw.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_loop", "silver__orders_raw"]
+      && yamldecode(output.dag_yaml).vendor__orders_raw.params.loop.default == false
+      && yamldecode(output.dag_yaml).vendor__orders_raw__drain.tasks[0].conf == { mode = "incremental", loop = true }
+    )
+    error_message = "An extra schedule that loops needs ingest_route and ingest_loop on the main DAG; its loop param defaults to the main schedule's."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].op_kwargs == { mode = "{{ params.mode }}", loop = "{{ params.loop }}" }
+    error_message = "The route honours the run's loop param, which a trigger's conf sets."
+  }
+}
+
+run "extra_schedule_rejects_a_bad_mode" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { cron = "@weekly", mode = "backfill" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_schedule_key_must_make_a_dag_id" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { "weekly full" = { cron = "@weekly", mode = "full" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_schedule_key_has_no_double_underscore" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { "a__b" = { cron = "@weekly", mode = "full" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_schedule_needs_a_cron" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { mode = "full" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_schedule_rejects_unknown_attributes" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { cron = "@weekly", mode = "full", cronn = "x" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "only_incremental_extra_schedules_loop" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { cron = "@weekly", mode = "full", loop = true } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_incremental_schedule_needs_an_incremental_resource" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver          = null
+    extra_schedules = { often = { cron = "@hourly", mode = "incremental" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "extra_page_size_is_db_only" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly = { cron = "@weekly", mode = "full", page_size = 100000 } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+# --- The DAG files tests/orchestration/test_airflow.py loads into a DagBag ----------------------
+
+run "dag_file_scheduled" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__orders_raw.yaml"))
+    error_message = "The scheduled, looping orders_raw pipeline renders the DAG file the DagBag test loads."
+  }
+}
+
+run "dag_file_extra_schedules" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+    extra_schedules = {
+      weekly_full = { cron = "0 3 * * 0", timezone = "Europe/Paris", mode = "full" }
+    }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__orders_raw_extra.yaml"))
+    error_message = "The orders_raw pipeline with a weekly full reload renders the DAG file the DagBag test loads."
+  }
+}
+
+run "dag_file_manual_only" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "countries_raw"
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_countries.json")) }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__countries_raw.yaml"))
+    error_message = "The manual-only countries_raw pipeline renders the DAG file the DagBag test loads."
+  }
+}
+
+# --- Custom silver (spec 9): the pipeline's own Glue job ------------------------------------------
+
+run "custom_silver_job" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { custom = {
+      script      = "tests/fixtures/custom_silver.py"
+      arguments   = { "--extra" = "1" }
+      role_arn    = "arn:aws:iam::123456789012:role/custom-glue"
+      max_retries = 1
+    } }
+  }
+
+  assert {
+    condition     = output.silver_job.name == "silver-vendor-orders-raw" && output.silver_job.role_arn == "arn:aws:iam::123456789012:role/custom-glue"
+    error_message = "The job is silver-<source_id>-<name> (underscores as dashes), running as custom.role_arn."
+  }
+
+  assert {
+    condition     = output.silver_job.script_location == "s3://example-bronze-bucket/artifacts/glue/pipelines/vendor/orders_raw/custom_silver.py"
+    error_message = "The script is uploaded under the pipeline's own artifacts prefix."
+  }
+
+  assert {
+    condition = (
+      output.silver_job.default_arguments["--bronze_root"] == "s3://example-bronze-bucket/bronze"
+      && output.silver_job.default_arguments["--extra"] == "1"
+      && output.silver_job.default_arguments["--warehouse"] == "s3://example-bronze-bucket/silver"
+      && !contains(keys(output.silver_job.default_arguments), "--pipeline_config")
+    )
+    error_message = "The lake's common arguments, --bronze_root and custom.arguments; no --pipeline_config without config."
+  }
+
+  assert {
+    condition     = output.silver_job.max_concurrent_runs == 2 && output.silver_job.max_retries == 1
+    error_message = "max_concurrent_runs = 2 (a run and a re-run); max_retries from the custom block."
+  }
+
+  assert {
+    condition     = output.silver_config == null && output.silver_table == "silver.vendor__orders_raw"
+    error_message = "A custom silver has no silver config document, but still emits the table's Asset."
+  }
+}
+
+run "custom_silver_role_defaults_to_the_lakes" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py" } }
+  }
+
+  assert {
+    condition     = output.silver_job.role_arn == "arn:aws:iam::123456789012:role/acme-silver-glue"
+    error_message = "Without role_arn the job runs as the lake's Glue role."
+  }
+}
+
+run "custom_silver_config_is_passed_as_pipeline_config" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py", config = { tenant = "acme" } } }
+  }
+
+  assert {
+    condition     = jsondecode(base64decode(output.silver_job.default_arguments["--pipeline_config"])) == { tenant = "acme" }
+    error_message = "custom.config reaches the job base64 in --pipeline_config, as given."
+  }
+
+  assert {
+    condition     = jsondecode(base64decode(yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].script_args["--pipeline_config"])) == { tenant = "acme" }
+    error_message = "The DAG's silver task passes it too."
+  }
+}
+
+run "no_custom_silver_job_for_a_shared_silver" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition     = output.silver_job == null && output.airflow_policy_json == null
+    error_message = "silver.config runs the lake's shared job: no job, no policy of the pipeline's."
+  }
+}
+
+run "custom_silver_dag_task" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "countries_raw"
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/api/vendor.json")).resources[1] : k => v if k != "name" }
+    }
+    silver = { custom = { script = "tests/fixtures/custom_silver.py", config = { tenant = "acme" } } }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__countries_raw.tasks[2].task_id == "silver__countries_raw" && yamldecode(output.dag_yaml).vendor__countries_raw.tasks[2].job_name == "silver-vendor-countries-raw"
+    error_message = "The silver task runs the pipeline's custom job, not the shared one."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__countries_custom.yaml"))
+    error_message = "The custom-silver countries_raw pipeline renders the DAG file the DagBag test loads."
+  }
+}
+
+run "custom_silver_policy" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py" } }
+  }
+
+  assert {
+    condition = jsondecode(output.airflow_policy_json).Statement == [{
+      Sid      = "RunSilver"
+      Effect   = "Allow"
+      Action   = ["glue:StartJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:GetJob", "glue:BatchStopJobRun"]
+      Resource = ["arn:aws:glue:eu-west-1:123456789012:job/silver-vendor-orders-raw"]
+    }]
+    error_message = "The policy grants the job-run actions on exactly the pipeline's custom job."
+  }
 }

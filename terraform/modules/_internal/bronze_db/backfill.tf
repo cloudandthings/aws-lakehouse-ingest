@@ -22,7 +22,7 @@ resource "aws_cloudwatch_metric_alarm" "backfill_failed" {
   count = var.backfill_state_machine ? 1 : 0
 
   alarm_name          = "${local.functions.parallel.name}-backfill-failed"
-  alarm_description   = "A windowed backfill of ${local.functions.parallel.pipeline_name} failed. Backfill is stateless and appends: clear the run date's mode=backfill partition before re-running."
+  alarm_description   = "A windowed backfill of ${local.parallel_subject} failed. Backfill is stateless and appends: clear the run date's mode=backfill partition before re-running."
   namespace           = "AWS/States"
   metric_name         = "ExecutionsFailed"
   dimensions          = { StateMachineArn = aws_sfn_state_machine.backfill[0].arn }

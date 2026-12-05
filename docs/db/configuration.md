@@ -1,13 +1,16 @@
 # Database config reference (`bronze_db`)
 
-One config document = one database connection = one dlt pipeline = one Lambda function.
+One config document = one database connection = one dlt pipeline. In a deployment the config is
+rendered by Terraform from the `data_source` module's `connection` and the `pipeline` module's
+`bronze.standard` (one table), written in HCL
+([terraform/examples/db/inventory.tf](../../terraform/examples/db/inventory.tf)), and each run's DAG
+sends it inline in the event's `config` to the data source's shared function.
 Unknown keys are rejected, and every static rule fails with `ConfigError` and a message
-that says how to fix it. The config is read from the environment variable `CONFIG_JSON`
-(what the Terraform modules set; it wins), else inline in the event as `config`, else from
-`${CONFIG_URI}/${source_id}.json` (any fsspec URL; see [../deployment.md](../deployment.md#environment)).
-In a deployment the config is the `config` of the source's `pipeline` module block, written in
-HCL ([terraform/examples/db/inventory.tf](../../terraform/examples/db/inventory.tf)); Terraform
-renders it into `CONFIG_JSON`. Test sample (test data, not deployment config):
+that says how to fix it. A function run outside the Terraform modules may instead take it from the
+environment variable `CONFIG_JSON` (which wins over the event's `config`) or from
+`${CONFIG_URI}/${source_id}.json` (any fsspec URL, read when neither is given; see
+[../deployment.md](../deployment.md#environment)); the modules set neither.
+Test sample (test data, not deployment config):
 `tests/fixtures/configs/db/core_banking.json` ([../testing.md](../testing.md#test-configs)).
 
 ```json

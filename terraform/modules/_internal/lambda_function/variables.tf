@@ -1,15 +1,10 @@
 # Building block: one container-image Lambda function with its log group, error alarm and
 # event invoke config, and its role when create_function_role is true. The callers (the bronze
-# components) derive the S3 grants and secrets from the source config and set the defaults.
+# components) derive the S3 grants and secrets from the source and set the defaults.
 
 variable "function_name" {
   description = "Lambda function name; also names the created role, the log group and the error alarm."
   type        = string
-}
-
-variable "config" {
-  description = "The source config document (decoded JSON). Passed as-is in CONFIG_JSON; the handler validates it. With the other variables it must fit Lambda's 4 KB environment."
-  type        = any
 }
 
 variable "image_uri" {

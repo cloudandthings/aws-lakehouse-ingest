@@ -1,45 +1,44 @@
-# One database source = one config document + one VPC function (docs/deployment.md), its drain
-# loop when a table has a cursor, and a parallel function with the paged-snapshot and
-# windowed-backfill state machines when either is asked for. Both functions share one function
-# role and every state machine one states role (states_role.tf), when the module creates them.
+# A data source's shared functions (docs/orchestration/design.md O16): one VPC function and its
+# drain loop, and a parallel function with the paged-snapshot and windowed-backfill state
+# machines when either is asked for. No config: each event carries its pipeline's, and the state
+# machines forward it. Both functions share one function role and every state machine one states
+# role (states_role.tf), when the module creates them.
 # The image is x86_64 only: ibm_db has no aarch64 wheel.
 
 locals {
   function_name = coalesce(var.function.function_name, "bronze-db-${replace(var.source_id, "_", "-")}")
-  pipeline_name = var.config.pipeline_name
 
-  # Data, _dlt_loads, _dlt_pipeline_state and _manifests all live under <bucket_url>/<dataset_name>.
-  s3_data_urls = ["${trimsuffix(var.config.bucket_url, "/")}/${var.config.dataset_name}"]
+  connection = var.data_source.connection
+
+  # Data, _dlt_loads, _dlt_pipeline_state and _manifests all live under <bronze_root>/<source_id>
+  # (every pipeline's dataset_name being the source_id).
+  s3_data_urls = ["${trimsuffix(var.data_source.bronze_root, "/")}/${var.source_id}"]
 
   # {"secret_id": ...} references directly under connection (username, password, ...).
   secret_ids = distinct(concat(
-    compact([for v in values(var.config.connection) : try(v.secret_id, null)]),
+    compact([for v in values(local.connection) : try(v.secret_id, null)]),
     var.extra_secret_ids,
   ))
 
-  db_port = coalesce(var.db_port, try(var.config.connection.port, null))
-
-  tables = toset([for t in var.config.tables : t.name])
-
-  # The drain loop exists whenever a table has a cursor; Airflow chooses per group whether to
-  # start it (docs/orchestration/design.md O7). The parallel function never drains.
-  drain_loop = anytrue([for t in var.config.tables : try(t.cursor, null) != null])
+  db_port = coalesce(var.db_port, try(local.connection.port, null))
 
   # Paged snapshots and windowed backfills run in parallel and write dlt state rows: their own
-  # function, unreserved, under their own pipeline_name; same dataset, so silver reads them too.
-  # A second function rather than a second state machine on the first: the config
-  # (pipeline_name) is the function's CONFIG_JSON, and the main function keeps reserved
-  # concurrency 1.
-  parallel        = var.snapshot_state_machine || var.backfill_state_machine
-  parallel_config = merge(var.config, { pipeline_name = "${local.pipeline_name}_parallel" })
+  # function, unreserved, under their own pipeline_name (each pipeline's <source_id>__<name>_parallel
+  # config, sent in the execution input); same dataset, so silver reads them too. A second
+  # function rather than a second state machine on the first: the main function keeps its
+  # reserved concurrency.
+  parallel = var.snapshot_state_machine || var.backfill_state_machine
 
-  # What differs per function: its own security group and EMF alarms.
+  # What differs per function: its own security group.
   functions = merge(
-    { main = { name = local.function_name, source_id = var.source_id, pipeline_name = local.pipeline_name } },
+    { main = { name = local.function_name, source_id = var.source_id } },
     local.parallel ? {
-      parallel = { name = "${local.function_name}-parallel", source_id = "${var.source_id}_parallel", pipeline_name = local.parallel_config.pipeline_name }
+      parallel = { name = "${local.function_name}-parallel", source_id = "${var.source_id}_parallel" }
     } : {},
   )
+
+  # Whose state machine execution failed, for the alarm descriptions.
+  parallel_subject = "a ${var.source_id} pipeline (<source_id>__<name>_parallel, named in the execution input's config)"
 }
 
 # --- Network --------------------------------------------------------------------------
@@ -96,7 +95,6 @@ module "function" {
   source = "../lambda_function"
 
   function_name = local.function_name
-  config        = var.config
 
   image_uri            = var.function.image_uri
   architecture         = "x86_64"
@@ -132,7 +130,6 @@ module "parallel" {
   count  = local.parallel ? 1 : 0
 
   function_name = local.functions.parallel.name
-  config        = local.parallel_config
 
   image_uri            = var.function.image_uri
   architecture         = "x86_64"
@@ -163,7 +160,6 @@ module "parallel" {
 
 module "drain_loop" {
   source = "../drain_loop"
-  count  = local.drain_loop ? 1 : 0
 
   function_name       = module.function.function_name
   function_arn        = module.function.function_arn

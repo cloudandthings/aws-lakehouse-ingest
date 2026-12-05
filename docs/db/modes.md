@@ -10,7 +10,7 @@ mistyped event fails instead of being ignored.
 
 | Key | Used by |
 |---|---|
-| `source_id` | Every event, unless `config` is given or the function has `CONFIG_JSON` (which the Terraform modules set): config file `${CONFIG_URI}/<source_id>.json`; a plain name, no `/`, not starting with `.`. |
+| `source_id` | Every event, unless `config` is given or the function has `CONFIG_JSON` (which the Terraform modules do not set: a deployed function gets `config` in every event): config file `${CONFIG_URI}/<source_id>.json`; a plain name, no `/`, not starting with `.`. |
 | `config` | Every event: an inline config instead of `source_id`. Ignored when `CONFIG_JSON` is set. |
 | `mode` | `incremental` (default), `full`, `backfill`, `validate`, `plan`, `finalize`. |
 | `partition_date` | Every event: the run date (`YYYY-MM-DD`), the `year=/month=/day=` of the bronze path in every mode. Absent: the UTC date when the invocation starts. A future date fails; a past date is allowed. Required on a page (copy the plan's); `plan` returns the date it was given. |
@@ -59,7 +59,7 @@ that one run date, so the whole backfill is one folder.
 An incremental run gets a budget of Lambda's remaining time minus `SAFETY_MARGIN_S`
 (default 120, never under 60 s); `max_time_s` caps it further. The result says
 `time_limited`; the drain-loop state machine re-invokes while `is_empty` is false (the
-Airflow DAG of a schedule group with `loop = true` starts it,
+Airflow DAG of a pipeline whose schedule has `loop = true` starts it,
 [../deployment.md](../deployment.md#orchestration)).
 
 | Table | What happens at the budget |

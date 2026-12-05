@@ -35,15 +35,19 @@ block. Two constraints shape everything below:
 
 ### O1. Terraform is the source of truth
 
+**Superseded in part by [O16](#o16-one-pipeline-per-table-grouped-by-data-source)**: a pipeline
+is one table, and its bronze config travels inline in the event, not in `CONFIG_JSON`.
+
 A pipeline is authored once, as a Terraform module block (`pipeline`, with
 `kind = "api"` or `"db"`, O8). Terraform renders every runtime document from it: the bronze config,
 each table's silver config, and the DAG YAML. Each runtime still validates its own strict
 JSON (`config.py` stays authoritative).
 
-- **Bronze config:** delivered in the **`CONFIG_JSON`** environment variable, read by the
-  handler before `event["config"]` and `CONFIG_URI`. Env-var only: a Terraform
-  `precondition` fails `plan` when the rendered config exceeds the 4 KB limit. The S3
-  config object and config bucket are removed.
+- **Bronze config** (*superseded by O16*: each run's DAG now sends the pipeline's config inline
+  in the event's `config`, and Terraform sets no `CONFIG_JSON`): was delivered in the
+  **`CONFIG_JSON`** environment variable, read by the handler before `event["config"]` and
+  `CONFIG_URI`, with a Terraform `precondition` on its 4 KB limit. The S3 config object and
+  config bucket removed then stay removed.
 - **Silver config:** base64 JSON in the DAG YAML as the Glue `--pipeline_config` argument
   ([silver S9](../silver/design.md#s9-job-arguments)).
 - **Validation before apply:** the modules output every rendered document; `mise run
@@ -156,6 +160,10 @@ caller's own trigger outside these modules.
 
 ### O8. DAGs
 
+**Superseded by [O16](#o16-one-pipeline-per-table-grouped-by-data-source)**: one main DAG per
+pipeline with the manual params, trigger DAGs for extra schedules, the ingest pool per data
+source, and no silver pool by default. The task chain and Asset outlets below carry over.
+
 Generated as **dag-factory 1.1.0 YAML** by the Terraform module `pipeline` (for either
 kind; the YAML comes from its `_internal/dags` component). For each source:
 
@@ -196,6 +204,10 @@ designed and set aside:
 - **Provider operators wired with Jinja** (`xcom_pull` + `fromjson` in templated fields).
 
 ### O10. Delivery to Airflow
+
+**Superseded in part by [O16](#o16-one-pipeline-per-table-grouped-by-data-source)**: one DAG file
+per pipeline, `<dag_prefix>/<source_id>__<name>.yaml`, and IAM policy outputs per data source and
+per pipeline.
 
 - Each pipeline module writes `dags/<src>.yaml` to a bucket and prefix you pass in (your
   S3 sync picks it up) and also outputs the rendered YAML.
@@ -260,6 +272,11 @@ Airflow, which owns failure notification.
 
 ### O14. HCL in the module block is the only config input (supersedes `config_dir`)
 
+**Superseded in part by [O16](#o16-one-pipeline-per-table-grouped-by-data-source)**: HCL in the
+module blocks stays the only config input, but the blocks are one `data_source` per data source
+and one `pipeline` per table, so the closing paragraph's reasons for one module per source no
+longer hold.
+
 A source's bronze config, silver configs and schedule groups are the `pipeline` module's
 `config`, `silver` and `schedules` variables, written inline in HCL in its module block. The
 module reads no files. Convention: one `.tf` file per source, holding only its module block.
@@ -308,6 +325,10 @@ function (reserved concurrency 1 and the drain loop), one dlt state (`pipeline_n
 
 ### O15. Two public modules: `lake_platform` and `pipeline`
 
+**Superseded in part by [O16](#o16-one-pipeline-per-table-grouped-by-data-source)**: three
+public modules, `lake_platform`, `data_source` (one per data source, with the `kind`) and
+`pipeline` (one per table). The `_internal/` rule and the IAM role rule stay.
+
 `terraform/modules/` exposes `lake_platform` (once per environment) and `pipeline` (once per
 source, `kind = "api" | "db"`). Everything else lives in `_internal/`: components (one concern
 of a source: bronze Lambda side, silver, DAGs) and building blocks (one AWS resource family
@@ -323,6 +344,278 @@ what it builds. Earlier names `pipeline_api`, `pipeline_db`, `pipeline_dags` and
 input of one module. IAM roles follow one rule: no module creates a role unless its
 `create_*_role` input is true.
 
+### O16. One pipeline per table, grouped by data source
+
+**Status:** decided 2026-12-03, built: the `data_source` and `pipeline` modules, with the per-source module
+(`legacy_pipeline`), schedule groups, the `<source_id>__manual` DAG, the shared silver map and custom job,
+the `silver__<source_id>` pool and `CONFIG_JSON` rendering removed. O1, O8, O10, O14 and O15 are kept as history,
+each with a pointer here for the part this decision replaces. Terms are the
+[glossary](../glossary.md)'s: source system, data source, kind, pipeline, custom ingestion, dlt
+pipeline name.
+
+**Why the per-source module goes.** One `pipeline` block is one data source with many tables,
+tied together by name across four variables: `config.resources` / `config.tables` lists the
+tables, `silver` is a map keyed by them (with a `custom` flag routing a table to the block's one
+`custom_job`), `schedules.<group>.tables` picks each DAG's tables, and one `<source_id>__manual`
+DAG covers all of them. Every cross-reference needs a validation, a table's behaviour is spread
+over four places, one custom silver script serves unrelated tables, and a schedule group couples
+tables that have nothing else in common (one ingest call, one failure, one retry). Operators
+think **one pipeline = one bronze table → at most one silver table, on its schedule(s)**; the
+modules now match.
+
+#### The split: data source and pipeline
+
+| Module | One per | Owns |
+|---|---|---|
+| `lake_platform` | lake | unchanged (O11) |
+| `data_source` (new) | data source | `kind`, `source_system_name`, the optional connection and its secrets, networking (db), the shared bronze function and its state machines, the ingest pool, DAG delivery and Airflow defaults |
+| `pipeline` (reworked) | table | one bronze ingestion (standard or custom), zero or one silver (standard or custom), a schedule plus optional extra schedules, one main DAG |
+
+A **data source** is what tables share: one access path, one kind, one connection, one shared
+function and one concurrency budget. A **pipeline** is what a table owns. With no connection the
+data source builds no function and no state machines, and only custom-ingestion pipelines may
+use it.
+
+A **source system reached two ways is two data sources** (ServiceNow's API and its database
+replica: `servicenow_api` with `kind = "api"`, `servicenow_db` with `kind = "db"`), grouped only
+by a shared `source_system_name` (tags `source_system:<name>`, default `source_id`). The two
+paths share nothing the modules build: different functions, connections and concurrency budgets,
+and different bronze formats and silver tables. Reconciling one entity across them is gold work.
+
+*Considered:*
+
+- **Keep the per-source module** and trim its cross-references. Rejected: the cross-references
+  are the model (a table list plus maps keyed by it), not a detail of it.
+- **One self-contained module per table**, connection and function included. Rejected: the
+  connection and its secrets would be repeated per table, each table would get its own function,
+  and there would be no one place for a budget protecting the data source.
+- **The source system as the grouping unit**, spanning kinds. Rejected: everything a group shares
+  (function, connection, concurrency, bronze format) differs by kind; a source system is a label.
+
+#### Naming
+
+- The module is `data_source`, and the pipeline's variable is `data_source` too: `source` is a
+  Terraform meta-argument of every module block. Accepted cost: "data source" also names
+  Terraform `data` blocks. `connection` was rejected (a data source may have none) and
+  `source_system` names the grouping label.
+- `source_id` keeps its name and meaning: the bronze dataset folder and the config key.
+- A pipeline's `name` is its table: the bronze folder `<source_id>/<name>/`, the DAG
+  `<source_id>__<name>`, the silver table `silver.<source_id>__<name>` (O2). Two pipelines may
+  read one endpoint or table under different names, each with its own state and bronze table.
+- Uniqueness of `<source_id>__<name>` is left to AWS and Airflow name collisions at apply or
+  `DagBag` time. A Terraform validation cannot see other module instances, so a cross-module check
+  would need a registry input that every pipeline had to be added to by hand.
+
+#### Concurrency
+
+- **State safety is per pipeline**: each pipeline has its own dlt pipeline name, and its main DAG
+  has `max_active_runs = 1`, which covers scheduled, extra-scheduled and manual runs alike.
+- **`max_concurrency` on the data source protects the source only**: `1` = one ingestion against
+  it at a time, `N` = up to N, `null` = unlimited.
+- **The mechanism is the Airflow pool `ingest__<source_id>`** (size `max_concurrency`,
+  `include_deferred = true`, so a deferred drain loop or snapshot holds its slot for the whole
+  run). Every pipeline's ingest task, standard or custom, runs in it.
+- **Reserved concurrency on the shared function is the backstop** (= `max_concurrency`). A
+  throttled synchronous invoke is not queued, and the DAG makes one attempt
+  (`total_max_attempts = 1`), so the pool must serialise first. The drain loop keeps its
+  `TooManyRequestsException` retry. The snapshot Map's `MaxConcurrency` on the unreserved parallel
+  function stays a separate, per-execution bound.
+- Pools are still created by hand in Airflow from the Terraform output (no Airflow provider).
+  `max_concurrency = null` outputs `slots = -1`, Airflow's unlimited pool (*researched*: Airflow
+  3.2.2's `Pool.open_slots` returns infinity for `-1`, the scheduler counts its total as infinite,
+  and the REST API's pool model documents "Use -1 for unlimited"), and leaves the shared function
+  unreserved (Lambda's `-1`).
+
+*Considered:*
+
+- **Reserved concurrency alone**, as with one function per source today. Rejected: once tables of
+  one data source are separate DAGs, they collide at the function, and a throttled invoke fails
+  the task instead of waiting. A queue belongs in Airflow, which can wait.
+- **The pool for state safety too.** Rejected: with `max_concurrency > 1` two runs of one
+  pipeline could hold two slots. One pipeline's state is guarded by its own DAG
+  (`max_active_runs = 1`), whatever the budget.
+- **Per-DAG limits** (`max_active_tasks`). Rejected: they bound one DAG, and a data source's
+  budget spans all its pipelines' DAGs.
+
+#### The dlt pipeline name: derived, never configurable
+
+`<source_id>__<name>`, and `<source_id>__<name>_parallel` for paged snapshots and windowed
+backfills (the db invariant that those never share the incremental's state holds). *Considered:*
+an override, for continuity with the per-source `pipeline_name`. Rejected: it would let two
+pipelines share state by mistake, and changing it silently restarts from `initial_value`. New
+names restart every cursor; nothing is deployed, so there is no migration, and the examples and
+docs say so.
+
+#### Config delivery: inline in the event
+
+The pipeline renders its full bronze config (the data source's connection, its one resource or
+table, `bucket_url`, `dataset_name = source_id`, the dlt pipeline name) plus a `_parallel` copy for
+the db state machines. The DAG sends it **inline as the event's `config`**, and the shared
+function sets no `CONFIG_JSON` (this replaces O1's bronze-config bullet; the handlers already fall
+back to `event["config"]`). Every state machine template forwards `config` into each Lambda payload
+it builds. The Python schema is unchanged: a config with exactly one `resources` / `tables` entry,
+so `config.py`, `tests/fixtures/configs/` and `tf:configs` keep working. The config holds secret
+references, never values, so it is safe to show in the Airflow UI.
+
+*Considered:*
+
+- **`CONFIG_JSON` holding every table** of the data source, as today. Rejected: the shared
+  function would be redeployed whenever any pipeline changed, every pipeline's config would sit in
+  one 4 KB variable, and the table list it implies is what this decision removes.
+- **An S3 config object per pipeline.** Rejected again (O1 removed it): another object to deploy
+  and keep in step with the function, and a read on every invocation.
+- **Merging the connection from the environment with the table from the event.** Rejected: two
+  halves and a merge rule to learn, the drift O14 removed from `config_dir`.
+
+#### DAGs
+
+- **One main DAG per pipeline**, `<source_id>__<name>`, scheduled by `schedule`:
+  `ingest_needed → [ingest_route] → ingest | ingest_loop | ingest_windows → silver__<name>`, with
+  `max_active_runs = 1`. `ingest` invokes the function once; `ingest_loop` starts the drain loop
+  and exists when the schedule has `loop = true`. It is a task of its own, picked by
+  `ingest_route` for an incremental run only, because the mode param lets a manual run pick
+  `full` or `backfill`, and the drain loop re-invokes until a run lands nothing, which a full or
+  backfill run never stops doing. Both get the same event: the mode and window params, the run
+  date and the bronze config inline (in a Jinja `raw` block, so nothing in the config is read as
+  a template).
+- **Manual runs fold into the main DAG**: its params are `run_date`, `mode`, `window_start`,
+  `window_end`, `windows` (db with the backfill state machine), `page_size` and `force_ingest`. A
+  backfill is a manual trigger with `mode = backfill`. *Considered:* a manual DAG per pipeline (or
+  per data source, as today). Rejected: `max_active_runs` is per DAG, so a manual backfill could
+  run beside a scheduled run of the same pipeline, on the same state.
+- **`page_size` and `windows` exist only where their state machine does.** `page_size` is also a
+  schedule input, so a variable validation rejects it on a pipeline whose data source lacks the
+  paged-snapshot state machine (or on a custom pipeline). `windows` is no Terraform input, only a
+  run param: the rule there is that the main DAG of a pipeline without the windowed-backfill
+  state machine (no `backfill_state_machine`, a table without a cursor, or custom ingestion) has
+  no `windows` param and no `ingest_windows` task (the pipeline tftests assert both). Airflow
+  adds a conf key the DAG has no param for as a new param, without error, so a hand-written conf
+  with `windows` on such a DAG reaches no route: its `mode = backfill` without bounds invokes the
+  function, which fails the run (`mode=backfill needs window_start and window_end`). *Considered:*
+  rendering the route on every main DAG to reject `windows` there. Rejected: a task on every DAG
+  for a conf only a hand-written trigger could send, which fails anyway.
+- **Extra schedules are trigger DAGs**: each `extra_schedules` entry renders
+  `<source_id>__<name>__<key>`, which starts the main DAG with `conf = { mode, loop, page_size }` (`loop` only when the main
+  DAG has the param, `page_size` only when set: a conf key the DAG has no param for would be
+  added as a new param, silently).
+  The triggered run queues behind any active run, so one pipeline never ingests twice at once (the
+  db example's `stock_movements`, incremental every 15 minutes plus a weekly paged full snapshot,
+  is the case). *Considered:* a main DAG per schedule (two DAGs could ingest one pipeline at once)
+  and one DAG with a combined timetable (an Airflow DAG has one schedule; its runs cannot carry a
+  different mode per cron).
+- **No silver pool by default.** Silver runs per pipeline are already serialised by
+  `max_active_runs = 1`, and the per-source silver pool of size 1 (O8) only made unrelated tables
+  wait for each other. An optional `airflow.silver_pool` sets one.
+- **One DAG file per pipeline**, `<dag_prefix>/<source_id>__<name>.yaml`, holding the main DAG and
+  its trigger DAGs (this replaces O10's `dags/<src>.yaml`). Destroying a pipeline deletes its
+  file. *Considered:* one file per data source. Rejected: adding or removing a pipeline would
+  rewrite a file the data source's other pipelines live in.
+- Tags: `source:<source_id>`, `source_system:<source_system_name>`, `kind:<kind>`,
+  `bronze:<standard|custom>`, plus the merged `airflow.tags`.
+
+O4 and O5 carry over to the main DAG unchanged (`run_date`, `force_ingest`, the ingest-only-today
+rule); where they say "the manual DAG", read the main DAG's params. The drain loop (O6, O7) is
+built once per data source with a connection and shared by its pipelines, since the event carries
+everything.
+
+#### Alarms follow what knows the table
+
+The function, state machine and api `BrokenPageError` alarms stay on the data source (O13). The
+db alarms on the `bronze_db` EMF error metrics (`PreflightFailed`, `ConnectorXFailed`,
+`BackendChanged`) have dimensions `pipeline` and `table`, so they were one per table; the data
+source no longer knows its tables, so each db `pipeline` with standard ingestion creates them for
+its own table, under its dlt pipeline name and, when one of the data source's state machines runs
+it, under `<source_id>__<name>_parallel`, notifying the data source's `alarm_actions` (output for
+this). *Considered:* dropping them (watch the metrics instead). Rejected: a frozen-schema
+`BackendChanged` or a `PreflightFailed` stops a table until someone acts, and the Lambda `Errors`
+alarm does not say which table or why.
+
+#### Inputs the spec left open
+
+The spec names the inputs; these rules and fills were added while building, each a validation on
+the variable it is about (O14):
+
+- **`name` matches `^[a-z][a-z0-9_]*$` with no `__`**, as `source_id` does (O2), so
+  `<source_id>__<name>` splits unambiguously into its two parts.
+- **`bronze.custom.function_arn` is a Lambda function ARN** (optionally with an alias or version):
+  the pipeline's Airflow policy and the drain loop's grant name it as a resource, and a typo would
+  otherwise surface only on the first run.
+- **`bronze.custom.timeout_s` is whole seconds from 1 to 900**, Lambda's limit: the DAG's invoke
+  `read_timeout` is derived from it.
+- **A schedule's `mode` is `incremental` or `full`**: a backfill needs a window, which only a
+  manual run of the main DAG gives.
+- **`silver.config` stays under 100,000 bytes of base64** (the Glue arguments limit,
+  [silver S9](../silver/design.md#s9-job-arguments)).
+- **`silver.config`'s `source_id`, `table` and `kind` are filled in** from the data source and the
+  pipeline's `name`; given, they must match. They are fixed by where the pipeline sits, so writing
+  them could only disagree.
+- **A custom silver job's timeout is 60 minutes**, carried over from the per-source custom job
+  (and the shared job's definition). The shared job's runs override it per config
+  (`glue.timeout_min`, S9); a custom job's runs do not, since its config is the script's own.
+
+#### Custom ingestion: a supplied Lambda ARN, no tooling
+
+A pipeline's `bronze` is exactly one of `standard` (one resource or table entry for the data
+source's function) or `custom = { function_arn, timeout_s, config }`: a Lambda function its
+operator builds and deploys. The modules build nothing for it and ship no helper library, base
+image or checker. The contract (event in, `{ load_ids, is_empty, time_limited }` out, and exactly
+what lands) is documented in the "Custom ingestion" section of
+[../bronze-contract.md](../bronze-contract.md#custom-ingestion), and the author is trusted to meet
+it.
+
+- **Only for authentication or pagination the standard function cannot handle.** It must land
+  exactly what the standard function of its kind lands (paths, `_dlt_loads`, row schema, db
+  manifests, append-only), so silver and the DAG cannot tell the difference. Nothing requires dlt.
+- **The modules grant only invocation**: `lambda:InvokeFunction` on the ARN in the pipeline's
+  Airflow policy (plus the drain loop when `loop = true`). The function's role, bronze access,
+  secrets and networking are the author's. The ingest pool and `max_active_runs = 1` apply as to
+  any pipeline.
+- **Not available**: the db paged-snapshot and windowed-backfill state machines, which need the
+  standard function's `plan` / `finalize` modes; `page_size` and `windows` are rejected.
+- **The event is the standard one plus `table` and `bronze_root`**: a custom function has no
+  standard config to read them from. `config` is `bronze.custom.config` as given. The standard
+  function's event gains neither: `bronze_db` rejects unknown event keys.
+- **`loop = true` uses the data source's one drain loop.** The execution input names the function
+  to drain (`{"function": <arn>, "event": ...}`); without `function` it drains the shared one, so
+  standard pipelines' input is unchanged. The drain loop exists only on a data source with a
+  connection, so a looping custom pipeline needs one; on a data source without, the schedule is
+  rejected. The pipeline attaches invoke on its ARN to the drain loop's role only when the data
+  source created that role: a role brought in gets nothing attached, as everywhere else (the
+  operator grants it).
+
+*Considered:*
+
+- **A drain loop on a data source without a connection**, for a looping custom pipeline there
+  (spec 5.2 lists the drain loop without qualification and 8.2 has `is_empty` make `loop = true`
+  work). Rejected: spec 5.1 builds no state machines without a connection, and the drain loop
+  lives with the shared function in `_internal/bronze_api` / `bronze_db` (its default target, its
+  role and its `max_loop_iterations` come from `function`). Building it alone would add a
+  state-machine role pair to a data source that otherwise needs no role, and the custom function
+  can drain itself within its own timeout. Revisit when a connectionless data source needs it.
+- **Attaching invoke to a brought-in drain-loop role** (spec 8.4 grants it "for the shared drain
+  loop's role" without qualification). Rejected: no module attaches anything to a role it did
+  not create (O15, `existing_*_role_arn` "Nothing is attached to it"); the IAM repo that owns the
+  role grants `lambda:InvokeFunction` on the custom ARN, as it grants everything else.
+
+- **The modules build the function** from a code path or image. Rejected: a custom function's
+  language, packaging, dependencies, networking and role are open-ended, and building them would
+  make the modules a general Lambda builder.
+- **A hook inside the standard function** (a `module:function` named in config). Rejected, as
+  [silver S1](../silver/design.md#s1-one-shared-job-one-custom-job-per-exception) rejected one:
+  custom code would be bound to the standard image and its dlt pin.
+- **Tooling** (a helper library, base image or format checker). Rejected: a second interface to
+  version beside the standard functions, for a contract small enough to document.
+- **A custom bronze format with custom silver to read it.** Rejected: bronze stays one format per
+  kind, so the shared silver reader, the completeness rule and every operator doc hold for every
+  pipeline.
+
+**Why this differs from custom silver (S1).** Custom silver is a Glue job the modules build
+(`silver-<source_id>-<name>`, one per pipeline, by `_internal/glue_job`): its runtime is fixed
+(Glue, one script file, the shared `silver_glue.zip` on hand), so building it costs one upload, and
+its output is a silver table only it writes, so it may transform freely. Custom ingestion is the
+reverse: its runtime is open-ended, so the modules do not build it, and its output is bronze that
+the shared silver reader consumes, so its format is fixed.
+
 ## Build order
 
 1. Python 3.13 across the repo
@@ -333,6 +626,8 @@ input of one module. IAM roles follow one rule: no module creates a role unless 
 6. Terraform: `lake_platform`, the windowed-backfill state machine, the pipeline module
    (first built as `pipeline_api` / `pipeline_db`, now the single `pipeline`, O15)
 7. Airflow scaffolding, SP2
+8. One pipeline per table (O16): the `data_source` module, then `pipeline` with standard bronze
+   and silver, db parity, custom silver, custom ingestion, cleanup
 
 ## Spikes
 

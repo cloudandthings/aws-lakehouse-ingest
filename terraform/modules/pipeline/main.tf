@@ -1,215 +1,131 @@
-# One pipeline (docs/orchestration/design.md O1, O8): a source's bronze function(s), each
-# table's silver config and its Airflow DAGs, from one module block. kind picks the bronze
-# component: _internal/bronze_api (a REST API) or _internal/bronze_db (a database: the main
-# function, and a parallel one for paged snapshots and windowed backfills when needed). Every
-# rule on the inputs is a variable validation (variables.tf), so a wrong input fails there alone:
-# nothing that reads it is evaluated.
-# This module is wiring only: what it builds lives in the _internal/ components.
-
-# The two kinds differ in the config's table list (api: `resources`, an incremental resource has
-# `incremental`; db: `tables`, an incremental table has a `cursor`), in what a loop needs (api:
-# sorted resources) and in page_size (db only: a paged snapshot). local.kinds holds every such
-# difference: ask the entry (local.kind) rather than compare kind names. What still compares
-# names: the variable validations of api and db (a validation is about the variable it guards)
-# and the count on each bronze component (the dispatch itself).
+# One pipeline (docs/orchestration/design.md O16): one table of a data source, its bronze
+# ingestion and its optional silver. Every rule on the inputs is a variable validation
+# (variables.tf), so a wrong input fails there alone: nothing that reads it is evaluated.
 
 locals {
+  source_id = var.data_source.source_id
+
+  # The dlt pipeline name: always derived, never configurable (an override would let two
+  # pipelines share state by mistake). Part of the state identity, with dataset_name and bucket_url.
+  dlt_pipeline_name = "${local.source_id}__${var.name}"
+
+  # The bronze config differs by kind in its connection key and its table list; ask the entry.
   kinds = {
-    # tables_key: the config's table list; incremental_key: the key that makes an entry
-    # incremental; required_keys: the config's required keys besides tables_key; memory_mb:
-    # the function's default; loop_needs_sorted: split loading applies only when every entry
-    # of the run is sorted (docs/api/runs.md); paged_snapshot: page_size, a paged snapshot on
-    # the parallel function.
-    api = {
-      tables_key        = "resources"
-      noun              = "resource"
-      incremental_key   = "incremental"
-      incremental_noun  = "incremental resources"
-      required_keys     = ["pipeline_name"]
-      memory_mb         = 1536
-      loop_needs_sorted = true
-      paged_snapshot    = false
-    }
-    db = {
-      tables_key        = "tables"
-      noun              = "table"
-      incremental_key   = "cursor"
-      incremental_noun  = "tables with a cursor"
-      required_keys     = ["pipeline_name", "connection"]
-      memory_mb         = 1024
-      loop_needs_sorted = false
-      paged_snapshot    = true
-    }
+    api = { connection_key = "client", tables_key = "resources" }
+    db  = { connection_key = "connection", tables_key = "tables" }
   }
-  kind = local.kinds[var.kind]
-}
+  kind = local.kinds[var.data_source.kind]
 
-# What the checks and the wiring read from config and schedules. A variable's validations
-# (variables.tf) cannot read a local derived from that same variable (a cycle), so they spell
-# their expressions out over the variable; they may read these locals of the other variables.
-locals {
-  tables_key = local.kind.tables_key
-  noun       = local.kind.noun
-
-  schedule_keys = concat(["mode", "tables", "schedule", "timezone", "loop"], local.kind.paged_snapshot ? ["page_size"] : [])
-
-  tables      = try(var.config[local.tables_key], [])
-  table_names = [for t in local.tables : try(t.name, "")]
-
-  # api: a resource with `incremental`; db: a table with a `cursor`. Everything else is a snapshot.
-  incremental_tables = [for t in local.tables : try(t.name, "") if try(t[local.kind.incremental_key], null) != null]
-
-  schedules = {
-    for g, s in var.schedules : g => {
-      mode      = try(tostring(s.mode), null)
-      tables    = try(tolist(s.tables), [])
-      schedule  = try(tostring(s.schedule), null)
-      timezone  = try(coalesce(s.timezone, "UTC"), "UTC")
-      loop      = try(coalesce(tobool(s.loop), false), false)
-      page_size = try(tonumber(s.page_size), null)
-    }
+  # The full bronze config of a standard pipeline: the data source's connection (secret
+  # references unresolved) and the pipeline's one table. Its DAG sends it inline in the event.
+  bronze_config = try(var.bronze.standard, null) == null ? null : {
+    pipeline_name               = local.dlt_pipeline_name
+    dataset_name                = local.source_id
+    bucket_url                  = var.data_source.lake.bronze_root
+    (local.kind.connection_key) = var.data_source[local.kind.connection_key]
+    (local.kind.tables_key)     = [merge(var.bronze.standard, { name = var.name })]
   }
+
+  # db: the same config under <source_id>__<name>_parallel, for the data source's paged-snapshot
+  # and windowed-backfill state machines (their executions run many invocations at once and write
+  # dlt state rows: never under the incremental's name). Its DAG sends it in the execution input.
+  parallel_bronze_config = var.data_source.kind == "db" && local.bronze_config != null ? merge(local.bronze_config, { pipeline_name = "${local.dlt_pipeline_name}_parallel" }) : null
 }
 
 locals {
-  # Silver reads <bronze_root>/<source_id>/<table>: the lake decides bucket_url, source_id the dataset.
-  config = merge(var.config, {
-    bucket_url   = var.lake.bronze_root
-    dataset_name = var.source_id
+  # Silver reads <bronze_root>/<source_id>/<name> with the data source's reader (kind).
+  silver_config = try(var.silver.config, null) == null ? null : merge(var.silver.config, {
+    source_id = local.source_id
+    table     = var.name
+    kind      = var.data_source.kind
   })
-
-  function = merge(var.function, {
-    memory_mb = coalesce(var.function.memory_mb, local.kind.memory_mb)
-  })
-  api = var.api == null ? { architecture = "arm64" } : var.api
-
-  roles = {
-    create_function_role            = var.create_function_role
-    existing_function_role_arn      = var.existing_function_role_arn
-    create_state_machine_role       = var.create_state_machine_role
-    existing_state_machine_role_arn = var.existing_state_machine_role_arn
-  }
-}
-
-module "bronze_api" {
-  source = "../_internal/bronze_api"
-  count  = var.kind == "api" ? 1 : 0
-
-  source_id = var.source_id
-  config    = local.config
-  # function carries max_loop_iterations: the drain loop exists for any incremental resource;
-  # a group's loop only picks the DAG's ingest operator below (docs/orchestration/design.md O7).
-  function = merge(local.function, local.api)
-  roles    = local.roles
-
-  extra_secret_ids = var.extra_secret_ids
-  kms_key_arns     = var.kms_key_arns
-
-  alarm_actions = var.alarm_actions
-  tags          = var.tags
-}
-
-module "bronze_db" {
-  source = "../_internal/bronze_db"
-  count  = var.kind == "db" ? 1 : 0
-
-  source_id = var.source_id
-  config    = local.config
-  # function carries max_loop_iterations: the drain loop exists for any cursor table; a
-  # group's loop only picks the DAG's ingest operator below (docs/orchestration/design.md O7).
-  # Paged groups run on the parallel function's state machine instead.
-  function = local.function
-  roles    = local.roles
-
-  vpc_id                   = var.db.vpc_id
-  subnet_ids               = var.db.subnet_ids
-  db_port                  = var.db.port
-  db_cidr_blocks           = var.db.cidr_blocks
-  db_security_group_id     = var.db.security_group_id
-  https_egress_cidr_blocks = var.db.https_egress_cidr_blocks
-  extra_security_group_ids = var.db.extra_security_group_ids
-
-  extra_secret_ids = var.extra_secret_ids
-  kms_key_arns     = var.kms_key_arns
-
-  snapshot_state_machine   = length(local.paged_groups) > 0
-  snapshot_max_concurrency = var.db.snapshot_max_concurrency
-  backfill_state_machine   = var.db.backfill_state_machine
-  backfill_max_concurrency = var.db.backfill_max_concurrency
-
-  alarm_actions = var.alarm_actions
-  tags          = var.tags
 }
 
 locals {
-  # The outputs both components have, from whichever exists; db-only ones are null for api.
-  bronze = merge(concat(module.bronze_api, module.bronze_db)...)
+  # The data source's delivery and Airflow defaults, overridden per pipeline; tags merge.
+  dag_bucket = var.dag_bucket != null ? var.dag_bucket : var.data_source.dag_bucket
+  dag_prefix = var.dag_prefix != null ? var.dag_prefix : var.data_source.dag_prefix
+  airflow = merge(
+    var.data_source.airflow,
+    { for k, v in var.airflow : k => v if v != null && k != "tags" },
+    { tags = distinct(concat(try(var.data_source.airflow.tags, []), var.airflow.tags)) },
+  )
+  tags = merge(var.data_source.tags, var.tags)
+}
 
-  snapshot_state_machine_arn = one(module.bronze_db[*].snapshot_state_machine_arn)
-  backfill_state_machine_arn = one(module.bronze_db[*].backfill_state_machine_arn)
+locals {
+  schedule = var.schedule == null ? null : {
+    cron      = tostring(var.schedule.cron)
+    timezone  = try(coalesce(var.schedule.timezone, "UTC"), "UTC")
+    mode      = tostring(var.schedule.mode)
+    loop      = try(coalesce(tobool(var.schedule.loop), false), false)
+    page_size = try(tonumber(var.schedule.page_size), null)
+  }
 
-  # Paged groups (db) run on the parallel function's snapshot state machine (bronze_db).
-  paged_groups = [for g, s in local.schedules : g if s.page_size != null]
-
-  events = {
-    for g, s in local.schedules : g => (
-      s.page_size == null
-      ? jsonencode({ source_id = var.source_id, mode = s.mode, tables = s.tables })
-      : jsonencode({ source_id = var.source_id, table = s.tables[0], page_size = s.page_size })
-    )
+  extra_schedules = {
+    for k, v in var.extra_schedules : k => {
+      cron      = tostring(v.cron)
+      timezone  = try(coalesce(v.timezone, "UTC"), "UTC")
+      mode      = tostring(v.mode)
+      loop      = try(coalesce(tobool(v.loop), false), false)
+      page_size = try(tonumber(v.page_size), null)
+    }
   }
 }
 
-module "silver" {
-  source = "../_internal/silver"
+locals {
+  # Custom ingestion (spec 8): the operator's own function, its config passed through verbatim.
+  custom_ingest = try(var.bronze.custom, null)
 
-  source_id  = var.source_id
-  kind       = var.kind
-  lake       = var.lake
-  tables     = var.silver
-  custom_job = var.custom_job
-  tags       = var.tags
+  # api: a resource with `incremental`; db: a table with a `cursor`. Anything else is a snapshot,
+  # which runs mode = full only. A custom function decides for itself: every mode is offered.
+  incremental = local.custom_ingest != null || try(var.bronze.standard[var.data_source.kind == "db" ? "cursor" : "incremental"], null) != null
+
+  # db: the data source's state machines, on the _parallel config. Only a table with a cursor
+  # backfills, so only it gets the windowed backfill. Both run the standard function's plan and
+  # finalize modes, so a custom pipeline gets neither.
+  snapshot_arn = var.data_source.kind == "db" && local.custom_ingest == null ? try(var.data_source.snapshot_state_machine.arn, null) : null
+  backfill_arn = var.data_source.kind == "db" && local.custom_ingest == null && local.incremental ? try(var.data_source.backfill_state_machine.arn, null) : null
 }
 
+# The main DAG <source_id>__<name>, in the pipeline's own DAG file <dag_prefix>/<source_id>__<name>.yaml.
 module "dags" {
   source = "../_internal/dags"
 
-  source_id      = var.source_id
-  kind           = var.kind
-  lake           = var.lake
-  silver_configs = module.silver.pipeline_configs
-  silver_jobs    = module.silver.job_names
+  source_id = local.source_id
+  kind      = var.data_source.kind
+  lake      = var.data_source.lake
 
-  groups = {
-    for g, s in local.schedules : g => {
-      mode     = s.mode
-      schedule = s.schedule
-      timezone = s.timezone
-      tables   = s.tables
-      ingest = {
-        target = s.loop || s.page_size != null ? "state_machine" : "lambda"
-        arn = (
-          s.page_size != null ? local.snapshot_state_machine_arn
-          : s.loop ? local.bronze.loop_state_machine_arn
-          : local.bronze.function_arn
-        )
-        event = local.events[g]
-        wrap  = s.loop
-      }
-    }
+  pipeline = {
+    name               = var.name
+    source_system_name = var.data_source.source_system_name
+    bronze             = local.custom_ingest == null ? "standard" : "custom"
+    config             = local.custom_ingest == null ? jsonencode(local.bronze_config) : jsonencode(try(local.custom_ingest.config, {}))
+    # Without a function, bronze.standard's validation fails the plan: these are never used null.
+    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_ingest.function_arn
+    drain_loop_arn  = try(var.data_source.drain_loop.arn, null)
+    parallel_config = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
+    snapshot_arn    = local.snapshot_arn
+    backfill_arn    = local.backfill_arn
+    pool            = var.data_source.pool.name
+    modes           = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
+    default_mode    = local.incremental ? "incremental" : "full"
+    schedule        = local.schedule
+    extra_schedules = local.extra_schedules
+    silver = local.silver_config != null ? {
+      config   = jsonencode(local.silver_config)
+      job_name = var.data_source.lake.silver_job_name
+      custom   = false
+      } : local.custom_silver != null ? {
+      config   = local.custom_silver_config
+      job_name = local.custom_silver_job_name
+      custom   = true
+    } : null
   }
 
-  # Manual incremental and backfill runs default to the incremental tables: a snapshot table
-  # cannot run them.
-  manual = length(local.incremental_tables) == 0 ? null : {
-    function_arn               = local.bronze.function_arn
-    incremental_tables         = local.incremental_tables
-    backfill_state_machine_arn = local.backfill_state_machine_arn
-  }
-
-  lambda_timeout_s = local.function.timeout_s
-  dag_bucket       = var.dag_bucket
-  dag_prefix       = var.dag_prefix
-  airflow          = var.airflow
-  tags             = var.tags
+  lambda_timeout_s = local.custom_ingest == null ? try(var.data_source.function.timeout_s, 900) : local.custom_ingest.timeout_s
+  dag_bucket       = local.dag_bucket
+  dag_prefix       = local.dag_prefix
+  airflow          = local.airflow
+  tags             = local.tags
 }

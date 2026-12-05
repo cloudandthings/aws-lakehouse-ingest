@@ -1,0 +1,139 @@
+# A pipeline takes the whole module as its data_source (data_source = module.<source_id>):
+# these outputs are the object it reads.
+
+output "source_id" {
+  description = "Data source id: the bronze dataset folder and the prefix of its pipelines' names."
+  value       = var.source_id
+}
+
+output "kind" {
+  description = "api or db."
+  value       = var.kind
+}
+
+output "source_system_name" {
+  description = "The source system (default source_id): the pipelines' source_system:<name> tag."
+  value       = local.source_system_name
+}
+
+output "lake" {
+  description = "The lake_platform outputs, as passed in."
+  value       = var.lake
+}
+
+output "client" {
+  description = "kind api: the client the pipelines render into their bronze configs (secret references unresolved). Null without one."
+  value       = var.client
+}
+
+output "connection" {
+  description = "kind db: the connection the pipelines render into their bronze configs (secret references unresolved). Null without one."
+  value       = var.connection
+}
+
+output "function" {
+  description = "The shared bronze function: name, arn, role_arn, timeout_s, memory_mb, architecture, reserved_concurrency, vpc_config (db: subnet_ids, security_group_ids; null for api). Null without a connection (custom-ingestion pipelines only)."
+  value = local.bronze == null ? null : {
+    name                 = local.bronze.function_name
+    arn                  = local.bronze.function_arn
+    role_arn             = local.bronze.role_arn
+    timeout_s            = local.bronze.timeout_s
+    memory_mb            = local.bronze.memory_mb
+    architecture         = local.bronze.architecture
+    reserved_concurrency = local.bronze.reserved_concurrency
+    vpc_config           = try(local.bronze.vpc_config, null)
+  }
+}
+
+output "parallel_function" {
+  description = "kind db: the parallel function the paged-snapshot and windowed-backfill state machines invoke (only they do): name, arn, vpc_config. Unreserved; same image, role and settings as the shared function. Null unless a state machine is built."
+  value = try(local.bronze.parallel_function_arn, null) == null ? null : {
+    name       = local.bronze.parallel_function_name
+    arn        = local.bronze.parallel_function_arn
+    vpc_config = local.bronze.parallel_vpc_config
+  }
+}
+
+output "snapshot_state_machine" {
+  description = "kind db: the paged-snapshot state machine (a pipeline's page_size starts it with its _parallel config): arn, max_concurrency (pages in flight). Null unless snapshot_state_machine."
+  value = try(local.bronze.snapshot_state_machine_arn, null) == null ? null : {
+    arn             = local.bronze.snapshot_state_machine_arn
+    max_concurrency = var.snapshot_state_machine.max_concurrency
+  }
+}
+
+output "backfill_state_machine" {
+  description = "kind db: the windowed-backfill state machine (a pipeline's manual backfill with windows starts it with its _parallel config): arn, max_concurrency (windows in flight). Null unless backfill_state_machine."
+  value = try(local.bronze.backfill_state_machine_arn, null) == null ? null : {
+    arn             = local.bronze.backfill_state_machine_arn
+    max_concurrency = var.backfill_state_machine.max_concurrency
+  }
+}
+
+output "security_group_ids" {
+  description = "kind db: the security groups this module created for the shared and parallel functions; allow them in the database's ingress. Empty otherwise."
+  value       = compact([try(local.bronze.security_group_id, null), try(local.bronze.parallel_security_group_id, null)])
+}
+
+output "drain_loop" {
+  description = "The shared drain-loop state machine (split loading; a pipeline with loop = true starts it with its event, and a custom-ingestion pipeline with its function too): arn, role_arn, role_name (the role's name when this module created it, so a custom-ingestion pipeline can grant it invoke on its function; null when brought in). Null without a connection."
+  value = local.bronze == null ? null : {
+    arn       = local.bronze.loop_state_machine_arn
+    role_arn  = local.bronze.state_machine_role_arn
+    role_name = local.bronze.state_machine_role_name
+  }
+}
+
+output "state_machine_role_arn" {
+  description = "Role of the data source's state machines, created or brought in (null without a connection)."
+  value       = try(local.bronze.state_machine_role_arn, null)
+}
+
+output "grants" {
+  description = "What the shared function's role was granted, from the data source: S3 prefixes (<bronze_root>/<source_id>, and for api the quarantine folders of its pipelines, <bronze_root>/_quarantine/<source_id>__*) and secret ids (the client's or connection's references). Null without a connection."
+  value       = try(local.bronze.grants, null)
+}
+
+output "max_concurrency" {
+  description = "How many ingestions may run against the data source at once (null: unlimited)."
+  value       = var.max_concurrency
+}
+
+output "pool" {
+  description = "The Airflow pool every pipeline's ingest task runs in: name ingest__<source_id>, slots (max_concurrency; -1, Airflow's unlimited, for null), include_deferred (a deferred drain loop holds its slot). Create it in Airflow with these settings."
+  value = {
+    name             = "ingest__${var.source_id}"
+    slots            = coalesce(var.max_concurrency, -1)
+    include_deferred = true
+  }
+}
+
+output "dag_bucket" {
+  description = "Default DAG bucket of the pipelines (null: output only)."
+  value       = var.dag_bucket
+}
+
+output "dag_prefix" {
+  description = "Default key prefix of the pipelines' DAG files."
+  value       = var.dag_prefix
+}
+
+output "airflow" {
+  description = "Default DAG settings of the pipelines (defaults filled in)."
+  value       = var.airflow
+}
+
+output "alarm_actions" {
+  description = "Where alarms notify: this module's, and its db pipelines' alarms on the bronze_db EMF metrics of their table."
+  value       = var.alarm_actions
+}
+
+output "tags" {
+  description = "Default tags of the pipelines (theirs merge over these)."
+  value       = var.tags
+}
+
+output "airflow_policy_json" {
+  description = "IAM policy document (JSON) for the Airflow role, which lives outside this repo: lambda:InvokeFunction on the shared function, states:StartExecution on the shared drain loop (db: and the paged-snapshot and windowed-backfill state machines) and states:DescribeExecution on their executions. Not the parallel function: only its state machines invoke it. Null without a connection (nothing to call)."
+  value       = local.airflow_policy_json
+}
