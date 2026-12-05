@@ -28,13 +28,9 @@ TEMPLATES = Path(__file__).resolve().parents[2] / "terraform" / "modules" / "_in
 FUNCTION_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel"
 
 
-def render(template: str, forward_config: bool = False) -> str:
-    """The template as Terraform's templatefile renders it, with the module's default MaxConcurrency.
-
-    `forward_config` is the module's switch: the `%{ if forward_config }...%{ endif }` blocks stay or go."""
+def render(template: str) -> str:
+    """The template as Terraform's templatefile renders it, with the module's default MaxConcurrency."""
     text = (TEMPLATES / template).read_text()
-    keep = (lambda m: m[1]) if forward_config else ""
-    text = re.sub(r"%\{ if forward_config \}(.*?)%\{ endif \}", keep, text, flags=re.S)
     assert "%{" not in text
     return text.replace("${function_arn}", FUNCTION_ARN).replace("${max_concurrency}", "4")
 
@@ -167,36 +163,6 @@ def run_states(machine: dict, data, invoke, context: dict | None = None):
         name = state["Next"]
 
 
-@pytest.fixture
-def lambda_invoke(tmp_path: Path, bucket: Path, pipelines_dir: str, monkeypatch):
-    """The Lambda function the ASL calls: the handler, with config "core_banking_snapshot" from CONFIG_URI."""
-    monkeypatch.setenv("DLT_DATA_DIR", pipelines_dir)
-    db = SourceDB(tmp_path / "source.sqlite")
-    db.insert(*[(i, f"2026-11-20 08:00:{i:02d}", "JHB", i) for i in range(1, 8)])
-    config_dir = tmp_path / "configs"
-    config_dir.mkdir()
-    monkeypatch.setenv("CONFIG_URI", config_dir.as_uri())
-    (config_dir / "core_banking_snapshot.json").write_text(json.dumps({
-        "pipeline_name": "core_banking_snapshot",  # never the incremental's pipeline name
-        "dataset_name": "core_banking",
-        "bucket_url": bucket.as_uri(),
-        "connection": {"dialect": "sqlite", "path": str(db.path)},
-        "tables": [{"name": "transactions", "table": "Transactions", "primary_key": ["TransactionId"]}],
-    }))
-    backfill = json.loads((config_dir / "core_banking_snapshot.json").read_text())
-    backfill["pipeline_name"] = "core_banking_backfill"
-    backfill["tables"][0]["cursor"] = {"column": "TransactionId", "type": "integer", "initial_value": 1}
-    (config_dir / "core_banking_backfill.json").write_text(json.dumps(backfill))
-    events = []
-
-    def invoke(event: dict) -> dict:
-        events.append(event)
-        return json.loads(json.dumps(handler(event, None)))  # what Lambda would hand back: JSON
-
-    invoke.events = events
-    return invoke
-
-
 def test_example_asl_is_valid_json_with_plan_map_finalize():
     machine = json.loads(ASL)
     states = machine["States"]
@@ -211,7 +177,8 @@ def partitions(bucket: Path) -> set[str]:
 def test_example_asl_passes_the_partition_date_to_plan_and_every_page(bucket, lambda_invoke):
     machine = json.loads(ASL)
     execution_input = {
-        "source_id": "core_banking_snapshot", "table": "transactions", "page_size": 3, "partition_date": "2026-11-02"
+        "source_id": "core_banking", "table": "transactions", "page_size": 3, "partition_date": "2026-11-02",
+        "config": lambda_invoke.config,
     }
     run_states(machine, execution_input, lambda_invoke, execution_context())
     dated = [e["mode"] for e in lambda_invoke.events if e.get("partition_date") == "2026-11-02"]
@@ -221,7 +188,8 @@ def test_example_asl_passes_the_partition_date_to_plan_and_every_page(bucket, la
 
 def test_example_asl_without_a_partition_date_dates_the_run_by_the_execution_start(bucket, lambda_invoke):
     machine = json.loads(ASL)
-    execution_input = {"source_id": "core_banking_snapshot", "table": "transactions", "page_size": 3}
+    execution_input = {"source_id": "core_banking", "table": "transactions", "page_size": 3,
+                       "config": lambda_invoke.config}
     run_states(machine, execution_input, lambda_invoke, execution_context("2026-11-03T23:59:59.123Z"))
     assert {e.get("partition_date") for e in lambda_invoke.events if e["mode"] != "finalize"} == {"2026-11-03"}
     assert partitions(bucket) == {"year=2026/month=11/day=03/mode=full"}
@@ -229,7 +197,8 @@ def test_example_asl_without_a_partition_date_dates_the_run_by_the_execution_sta
 
 def test_example_asl_snapshots_a_table_through_the_handler(bucket, lambda_invoke):
     machine = json.loads(ASL)
-    execution_input = {"source_id": "core_banking_snapshot", "table": "transactions", "page_size": 3}
+    execution_input = {"source_id": "core_banking", "table": "transactions", "page_size": 3,
+                       "config": lambda_invoke.config}
     output = run_states(machine, execution_input, lambda_invoke)
 
     modes = [e["mode"] for e in lambda_invoke.events]
@@ -253,8 +222,8 @@ def test_backfill_asl_is_plan_then_map_over_windows():
 
 def test_backfill_asl_lands_every_window_once_under_the_run_date(bucket, lambda_invoke):
     machine = json.loads(BACKFILL_ASL)
-    execution_input = {"source_id": "core_banking_backfill", "table": "transactions", "windows": 3,
-                       "partition_date": "2026-11-02"}
+    execution_input = {"source_id": "core_banking", "table": "transactions", "windows": 3,
+                       "partition_date": "2026-11-02", "config": lambda_invoke.config}
     run_states(machine, execution_input, lambda_invoke, execution_context())
 
     assert [e["mode"] for e in lambda_invoke.events] == ["plan", "backfill", "backfill", "backfill"]
@@ -266,15 +235,16 @@ def test_backfill_asl_lands_every_window_once_under_the_run_date(bucket, lambda_
 
 def test_backfill_asl_without_a_partition_date_dates_the_run_by_the_execution_start(bucket, lambda_invoke):
     machine = json.loads(BACKFILL_ASL)
-    execution_input = {"source_id": "core_banking_backfill", "table": "transactions", "windows": 2}
+    execution_input = {"source_id": "core_banking", "table": "transactions", "windows": 2,
+                       "config": lambda_invoke.config}
     run_states(machine, execution_input, lambda_invoke, execution_context("2026-11-03T23:59:59.123Z"))
     assert {e["partition_date"] for e in lambda_invoke.events} == {"2026-11-03"}
     assert partitions(bucket) == {"year=2026/month=11/day=03/mode=backfill"}
 
 
 @pytest.fixture
-def inline_invoke(tmp_path: Path, bucket: Path, pipelines_dir: str, monkeypatch):
-    """The shared function with no CONFIG_JSON and no CONFIG_URI: the config arrives in each event."""
+def lambda_invoke(tmp_path: Path, bucket: Path, pipelines_dir: str, monkeypatch):
+    """The data source's shared function (no CONFIG_JSON, no CONFIG_URI): the config arrives in each event."""
     monkeypatch.setenv("DLT_DATA_DIR", pipelines_dir)
     monkeypatch.delenv("CONFIG_JSON", raising=False)
     monkeypatch.delenv("CONFIG_URI", raising=False)
@@ -298,15 +268,9 @@ def inline_invoke(tmp_path: Path, bucket: Path, pipelines_dir: str, monkeypatch)
     return invoke
 
 
-def test_forwarding_off_renders_the_templates_unchanged():
+def test_config_is_in_every_lambda_payload():
     for name in ("db_snapshot.asl.json.tftpl", "db_backfill.asl.json.tftpl"):
-        assert "config" not in json.dumps(json.loads(render(name))["States"])
-
-
-def test_forwarding_on_puts_config_in_every_lambda_payload():
-    for name in ("db_snapshot.asl.json.tftpl", "db_backfill.asl.json.tftpl"):
-        text = render(name, forward_config=True)
-        machine = json.loads(text)
+        machine = json.loads(render(name))
 
         def payloads(states):
             for state in states.values():
@@ -320,36 +284,36 @@ def test_forwarding_on_puts_config_in_every_lambda_payload():
         assert all(p["config.$"] == "$.config" for p in found), name
 
 
-def test_snapshot_asl_runs_on_inline_config_alone(bucket, inline_invoke):
-    machine = json.loads(render("db_snapshot.asl.json.tftpl", forward_config=True))
+def test_snapshot_asl_runs_on_inline_config_alone(bucket, lambda_invoke):
+    machine = json.loads(render("db_snapshot.asl.json.tftpl"))
     execution_input = {"source_id": "core_banking", "table": "transactions", "page_size": 3,
-                       "config": inline_invoke.config}
-    run_states(machine, execution_input, inline_invoke)
+                       "config": lambda_invoke.config}
+    run_states(machine, execution_input, lambda_invoke)
 
-    assert [e["mode"] for e in inline_invoke.events] == ["plan", "full", "full", "full", "finalize"]
-    assert all(e["config"] == inline_invoke.config for e in inline_invoke.events)
+    assert [e["mode"] for e in lambda_invoke.events] == ["plan", "full", "full", "full", "finalize"]
+    assert all(e["config"] == lambda_invoke.config for e in lambda_invoke.events)
     landed = [r for f in files(bucket) for r in pq.read_table(f).to_pylist()]
     assert ids(landed) == [1, 2, 3, 4, 5, 6, 7]
     assert list((bucket / "core_banking" / "_manifests" / "transactions").glob("*.json"))
 
 
-def test_snapshot_asl_with_a_partition_date_keeps_config_too(bucket, inline_invoke):
-    machine = json.loads(render("db_snapshot.asl.json.tftpl", forward_config=True))
+def test_snapshot_asl_with_a_partition_date_keeps_config_too(bucket, lambda_invoke):
+    machine = json.loads(render("db_snapshot.asl.json.tftpl"))
     execution_input = {"source_id": "core_banking", "table": "transactions", "page_size": 4,
-                       "partition_date": "2026-11-02", "config": inline_invoke.config}
-    run_states(machine, execution_input, inline_invoke)
-    assert all("config" in e for e in inline_invoke.events)
+                       "partition_date": "2026-11-02", "config": lambda_invoke.config}
+    run_states(machine, execution_input, lambda_invoke)
+    assert all("config" in e for e in lambda_invoke.events)
     assert partitions(bucket) == {"year=2026/month=11/day=02/mode=full"}
 
 
-def test_backfill_asl_runs_on_inline_config_alone(bucket, inline_invoke):
-    machine = json.loads(render("db_backfill.asl.json.tftpl", forward_config=True))
+def test_backfill_asl_runs_on_inline_config_alone(bucket, lambda_invoke):
+    machine = json.loads(render("db_backfill.asl.json.tftpl"))
     execution_input = {"source_id": "core_banking", "table": "transactions", "windows": 3,
-                       "partition_date": "2026-11-02", "config": inline_invoke.config}
-    run_states(machine, execution_input, inline_invoke)
+                       "partition_date": "2026-11-02", "config": lambda_invoke.config}
+    run_states(machine, execution_input, lambda_invoke)
 
-    assert [e["mode"] for e in inline_invoke.events] == ["plan", "backfill", "backfill", "backfill"]
-    assert all(e["config"] == inline_invoke.config for e in inline_invoke.events)
+    assert [e["mode"] for e in lambda_invoke.events] == ["plan", "backfill", "backfill", "backfill"]
+    assert all(e["config"] == lambda_invoke.config for e in lambda_invoke.events)
     landed = [r for f in files(bucket) for r in pq.read_table(f).to_pylist()]
     assert ids(landed) == [1, 2, 3, 4, 5, 6, 7]
     assert partitions(bucket) == {"year=2026/month=11/day=02/mode=backfill"}

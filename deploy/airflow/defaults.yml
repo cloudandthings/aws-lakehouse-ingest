@@ -1,8 +1,9 @@
 # Merged by dag-factory 1.1.0 into every DAG lake_dags.py builds from this folder's *.yaml
 # (a DAG's own keys win). Deploy it next to lake_dags.py; see docs/orchestration/airflow.md.
 #
-# Pools are not set here: Terraform names one per source, silver__<source_id> (the modules'
-# `pool` output), and puts every silver Glue task in it. Create each pool in Airflow with 1 slot.
+# Pools are not set here: Terraform names one per data source, ingest__<source_id> (the
+# data_source module's `pool` output), and puts every ingestion task of its pipelines in it.
+# Create each pool in Airflow with the slots and include_deferred it outputs.
 default_args:
   owner: data-platform
   # A retry re-invokes the ingest Lambda (incremental state is restored from bronze, so it
