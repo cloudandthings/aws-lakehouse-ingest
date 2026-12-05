@@ -17,8 +17,8 @@
     "Today": {
       "Type": "Pass",
       "Parameters": {
-        "source_id.$": "$.source_id",%{ if forward_config }
-        "config.$": "$.config",%{ endif }
+        "source_id.$": "$.source_id",
+        "config.$": "$.config",
         "table.$": "$.table",
         "windows.$": "$.windows",
         "partition_date.$": "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)"
@@ -32,8 +32,8 @@
       "Parameters": {
         "FunctionName": "${function_arn}",
         "Payload": {
-          "source_id.$": "$.source_id",%{ if forward_config }
-          "config.$": "$.config",%{ endif }
+          "source_id.$": "$.source_id",
+          "config.$": "$.config",
           "mode": "plan",
           "plan": "backfill",
           "tables.$": "States.Array($.table)",
@@ -67,8 +67,8 @@
       "ItemsPath": "$.plan.windows",
       "MaxConcurrency": ${max_concurrency},
       "ItemSelector": {
-        "source_id.$": "$.source_id",%{ if forward_config }
-        "config.$": "$.config",%{ endif }
+        "source_id.$": "$.source_id",
+        "config.$": "$.config",
         "partition_date.$": "$.plan.partition_date",
         "window.$": "$$.Map.Item.Value"
       },
@@ -85,8 +85,8 @@
             "Parameters": {
               "FunctionName": "${function_arn}",
               "Payload": {
-                "source_id.$": "$.source_id",%{ if forward_config }
-                "config.$": "$.config",%{ endif }
+                "source_id.$": "$.source_id",
+                "config.$": "$.config",
                 "mode": "backfill",
                 "tables.$": "States.Array($.window.table)",
                 "window_start.$": "$.window.window_start",

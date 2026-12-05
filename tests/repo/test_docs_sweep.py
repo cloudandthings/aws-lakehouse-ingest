@@ -56,11 +56,13 @@ def test_terraform_variables_named_in_docs_exist():
     for text in texts:
         mentioned |= set(re.findall(r"`((?:create|existing)_\w+)`", text))
         mentioned |= set(re.findall(r"`(\w+_\w+) = (?:true|false)`", text))
-    section = (TF / "README.md").read_text().split("## Pipelines:")[1].split("###")[0]
-    for line in section.splitlines():
-        m = re.match(r"\| ((?:`\w+`(?:, )?)+) \|", line)
-        if m:
-            mentioned |= set(re.findall(r"`(\w+)`", m.group(1)))
+    readme = (TF / "README.md").read_text()
+    for heading in ("### `data_source`", "### `pipeline`"):
+        section = readme.split(heading)[1].split("###")[0]
+        for line in section.splitlines():
+            m = re.match(r"\| ((?:`\w+`(?:, )?)+) \|", line)
+            if m:
+                mentioned |= set(re.findall(r"`(\w+)`", m.group(1)))
     mentioned -= {"Input"}
     assert mentioned, "found no variables to check"
     missing = sorted(mentioned - declared)

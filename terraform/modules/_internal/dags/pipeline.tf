@@ -1,6 +1,5 @@
 # One pipeline's DAG file (docs/orchestration/design.md O16): its main DAG <source_id>__<name>,
-# ingest_needed -> [ingest_route ->] ingest | ingest_loop | ingest_snapshot | ingest_windows -> silver__<name>. Rendered instead of a
-# source's group and manual DAGs (main.tf) when var.pipeline is set.
+# ingest_needed -> [ingest_route ->] ingest | ingest_loop | ingest_snapshot | ingest_windows -> silver__<name>.
 
 locals {
   p = var.pipeline
@@ -8,7 +7,7 @@ locals {
   # The event both targets get: the mode and window params, the run date and the pipeline's whole
   # bronze config inline (O16), so the shared function needs no CONFIG_JSON. A Jinja template; the
   # config sits in a raw block, so nothing in it is read as Jinja.
-  pipeline_event = local.p == null ? null : join("", [
+  pipeline_event = join("", [
     "{",
     "\"source_id\": ${jsonencode(var.source_id)}, ",
     # A custom function (spec 8.2) also gets its table and where bronze lands: it has no
@@ -87,7 +86,7 @@ locals {
     dependencies        = ["ingest_route"]
   })
 
-  pipeline_ingest = local.p == null ? null : merge(local.aws_conn, {
+  pipeline_ingest = merge(local.aws_conn, {
     task_id         = "ingest"
     operator        = local.lambda_operator
     function_name   = local.p.function_arn
@@ -99,7 +98,7 @@ locals {
     dependencies = [local.pipeline_after]
   })
 
-  pipeline_ingest_loop = local.p == null ? null : merge(local.aws_conn, {
+  pipeline_ingest_loop = merge(local.aws_conn, {
     task_id           = "ingest_loop"
     operator          = local.sfn_operator
     state_machine_arn = local.p.drain_loop_arn
@@ -116,7 +115,7 @@ locals {
     dependencies        = [local.pipeline_after]
   })
 
-  pipeline_ingest_tasks = local.p == null ? [] : concat(
+  pipeline_ingest_tasks = concat(
     ["ingest"],
     local.pipeline_loop ? ["ingest_loop"] : [],
     local.pipeline_snapshot ? ["ingest_snapshot"] : [],
@@ -163,7 +162,7 @@ locals {
   })
 
   # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.
-  pipeline_params = local.p == null ? null : merge({
+  pipeline_params = merge({
     run_date = local.run_date_param
     mode = {
       __type__    = "airflow.sdk.Param"
@@ -221,7 +220,7 @@ locals {
 
   # One trigger DAG per extra schedule (spec 6.4): it only starts the main DAG with the entry's mode
   # as conf. max_active_runs = 1 on the main DAG queues the triggered run behind an active one.
-  pipeline_extra_dags = local.p == null ? {} : {
+  pipeline_extra_dags = {
     for k, e in try(local.p.extra_schedules, {}) : "${var.source_id}__${local.p.name}__${k}" => {
       start_date      = var.airflow.start_date
       catchup         = false
@@ -245,12 +244,12 @@ locals {
     operator = "airflow.providers.standard.operators.trigger_dagrun.TriggerDagRunOperator"
   }
 
-  pipeline_tags = local.p == null ? [] : distinct(concat(
+  pipeline_tags = distinct(concat(
     ["source:${var.source_id}", "source_system:${local.p.source_system_name}", "kind:${var.kind}", "bronze:${local.p.bronze}"],
     var.airflow.tags,
   ))
 
-  pipeline_dags = merge(local.pipeline_extra_dags, local.p == null ? {} : {
+  pipeline_dags = merge(local.pipeline_extra_dags, {
     "${var.source_id}__${local.p.name}" = {
       start_date      = var.airflow.start_date
       catchup         = false
@@ -272,5 +271,5 @@ locals {
     }
   })
 
-  pipeline_dag_key = local.p == null ? null : "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}__${local.p.name}.yaml"
+  pipeline_dag_key = "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}__${local.p.name}.yaml"
 }

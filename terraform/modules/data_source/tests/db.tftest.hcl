@@ -105,11 +105,6 @@ run "connection_builds_the_shared_function_in_the_vpc" {
   }
 
   assert {
-    condition     = module.bronze_db[0].config_json == null
-    error_message = "The shared function has no CONFIG_JSON: each pipeline's event carries its config."
-  }
-
-  assert {
     condition     = output.connection.dialect == "mssql" && output.connection.password == { secret_id = "ingest/core_banking", key = "password" }
     error_message = "The connection passes through to the pipelines, secret references unresolved."
   }
@@ -185,11 +180,6 @@ run "state_machines_on_the_parallel_function" {
   }
 
   assert {
-    condition     = module.bronze_db[0].parallel_config_json == null && module.bronze_db[0].config_json == null
-    error_message = "Neither function has CONFIG_JSON: the pipelines send their _parallel config in the execution input."
-  }
-
-  assert {
     condition = (
       output.snapshot_state_machine == { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot", max_concurrency = 4 }
       && output.backfill_state_machine == { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill", max_concurrency = 8 }
@@ -211,7 +201,7 @@ run "state_machines_on_the_parallel_function" {
       && jsondecode(module.bronze_db[0].snapshot_definition).States.Finalize.Parameters.Payload["config.$"] == "$.config"
       && jsondecode(module.bronze_db[0].backfill_definition).States.Plan.Parameters.Payload["config.$"] == "$.config"
     )
-    error_message = "Config forwarding is on: every payload the state machines build carries the execution input's config."
+    error_message = "Every payload the state machines build carries the execution input's config."
   }
 
   assert {

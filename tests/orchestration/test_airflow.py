@@ -41,7 +41,7 @@ def test_force_ingest_runs_a_past_run_date():
 
 @pytest.mark.parametrize(("rendered", "runs"), [("True", True), ("False", False), ("true", True), ("false", False)])
 def test_force_ingest_rendered_by_jinja(rendered, runs):
-    """The manual DAG passes `{{ params.force_ingest }}`: Jinja renders the boolean param as text."""
+    """The main DAG passes `{{ params.force_ingest }}`: Jinja renders the boolean param as text."""
     assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=rendered) is runs
 
 
@@ -52,34 +52,32 @@ def test_unreadable_arguments_fail_the_task(run_date, force_ingest):
         ingest_needed(run_date, force_ingest=force_ingest)
 
 
-# --- ingest_route: the manual DAG's choice between the function and the backfill state machine ----
+# --- ingest_route: the choice between the function and the backfill state machine ---------------
 
 
-def test_a_manual_run_without_windows_invokes_the_function():
-    assert ingest_route("incremental", "null", '["transactions"]') == "ingest"
-    assert ingest_route("backfill", "null", '["transactions"]', '"2026-01-01"', '"2026-02-01"') == "ingest"
+def test_a_run_without_windows_invokes_the_function():
+    assert ingest_route("incremental", "null") == "ingest"
+    assert ingest_route("backfill", "null", '"2026-01-01"', '"2026-02-01"') == "ingest"
 
 
 def test_windows_start_the_windowed_backfill_state_machine():
-    """Jinja renders the params with tojson: a window count, a list of tables, null bounds."""
-    assert ingest_route("backfill", "12", '["transactions"]', "null", "null") == "ingest_windows"
-    assert ingest_route("backfill", 12, ["transactions"]) == "ingest_windows"
+    """Jinja renders the params with tojson: a window count, null bounds."""
+    assert ingest_route("backfill", "12", "null", "null") == "ingest_windows"
+    assert ingest_route("backfill", 12) == "ingest_windows"
 
 
 @pytest.mark.parametrize(
-    ("mode", "windows", "tables", "start", "match"),
+    ("mode", "windows", "start", "match"),
     [
-        ("incremental", "4", '["transactions"]', "null", "mode backfill"),
-        ("backfill", "4", '["transactions", "branches"]', "null", "exactly one table"),
-        ("backfill", "4", "null", "null", "exactly one table"),
-        ("backfill", "0", '["transactions"]', "null", "windows"),
-        ("backfill", '"four"', '["transactions"]', "null", "windows"),
-        ("backfill", "4", '["transactions"]', '"2026-01-01"', "window_start"),
+        ("incremental", "4", "null", "mode backfill"),
+        ("backfill", "0", "null", "windows"),
+        ("backfill", '"four"', "null", "windows"),
+        ("backfill", "4", '"2026-01-01"', "window_start"),
     ],
 )
-def test_a_windowed_backfill_that_cannot_run_fails_the_task(mode, windows, tables, start, match):
+def test_a_windowed_backfill_that_cannot_run_fails_the_task(mode, windows, start, match):
     with pytest.raises(ValueError, match=match):
-        ingest_route(mode, windows, tables, start, "null")
+        ingest_route(mode, windows, start, "null")
 
 
 # --- ingest_route on a pipeline's main DAG with loop = true (docs/orchestration/design.md O16) ---
@@ -126,7 +124,6 @@ def test_a_paged_snapshot_that_cannot_run_fails_the_task(page_size):
 
 
 def test_a_pipelines_windowed_backfill_runs_its_one_table():
-    """A pipeline is one table: its route passes no tables."""
     route = ingest_route("backfill", windows="12", window_start="null", window_end="null", page_size="null")
     assert route == "ingest_windows"
 

@@ -1,11 +1,11 @@
 # API config reference (`bronze_api`)
 
-One JSON document per source = one dlt pipeline = one Lambda function. Unknown keys are
-rejected, so typos fail loudly. Configs live in the function's env `CONFIG_JSON` (what
-Terraform sets; it wins over the other two), at `${CONFIG_URI}/${source_id}.json` (any
+One JSON document per pipeline (one table) = one dlt pipeline. A deployed pipeline's DAG sends it in the event to the data source's shared function. Unknown keys are
+rejected, so typos fail loudly. Configs live in the function's env `CONFIG_JSON` (not set by
+Terraform; it wins over the other two), at `${CONFIG_URI}/${source_id}.json` (any
 fsspec URL), or inline in the event as `config` ([runs.md](runs.md),
-[../deployment.md](../deployment.md#environment)). In a deployment the config is the `config` of
-the source's `pipeline` module block, written in HCL
+[../deployment.md](../deployment.md#environment)). In a deployment the config is rendered by Terraform from the `data_source` module's `client` and the
+`pipeline` module's `bronze.standard` (one resource), written in HCL
 ([terraform/examples/api/shopfront.tf](../../terraform/examples/api/shopfront.tf)). Test samples
 (test data, not deployment config): `tests/fixtures/configs/api/vendor_orders.json`,
 `vendor_countries.json` and `vendor.json` ([../testing.md](../testing.md#test-configs)).

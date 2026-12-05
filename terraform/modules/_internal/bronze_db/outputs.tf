@@ -83,14 +83,9 @@ output "parallel_security_group_id" {
   value       = try(aws_security_group.function["parallel"].id, null)
 }
 
-output "parallel_config_json" {
-  description = "The parallel function's rendered config (its own pipeline_name, <pipeline_name>_parallel; null with data_source: no CONFIG_JSON). Validate before apply."
-  value       = one(module.parallel[*].config_json)
-}
-
 output "loop_state_machine_arn" {
-  description = "Drain-loop state machine ARN (null without a cursor table)."
-  value       = one(module.drain_loop[*].state_machine_arn)
+  description = "Drain-loop state machine ARN ."
+  value       = module.drain_loop.state_machine_arn
 }
 
 output "snapshot_state_machine_arn" {
@@ -99,16 +94,11 @@ output "snapshot_state_machine_arn" {
 }
 
 output "grants" {
-  description = "What the function role was granted, derived from the config (or the data source): S3 prefixes (list/read/write/delete) and secret ids."
+  description = "What the function role was granted, derived from the data source: S3 prefixes (list/read/write/delete) and secret ids."
   value = {
     s3_data_urls = local.s3_data_urls
     secret_ids   = local.secret_ids
   }
-}
-
-output "config_json" {
-  description = "The main function's rendered config, as it receives it in CONFIG_JSON (null with data_source: no CONFIG_JSON). Validate before apply."
-  value       = module.function.config_json
 }
 
 output "snapshot_definition" {

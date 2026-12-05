@@ -1,4 +1,4 @@
-# Offline: mocked AWS provider, plan only. The config is the example's sample.
+# Offline: mocked AWS provider, plan only. A data source's shared functions.
 
 mock_provider "aws" {
   override_during = plan
@@ -33,8 +33,18 @@ variables {
   # Roles are off by default; these tests exercise the created-role path.
   roles = { create_function_role = true, create_state_machine_role = true }
 
-  source_id      = "core_banking"
-  config         = jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json"))
+  source_id = "core_banking"
+  data_source = {
+    bronze_root = "s3://bronze-bucket/bronze"
+    connection = {
+      dialect  = "mssql"
+      host     = "db.example.internal"
+      port     = 1433
+      database = "bank"
+      username = { secret_id = "ingest/core_banking" }
+      password = { secret_id = "ingest/core_banking" }
+    }
+  }
   function       = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
   vpc_id         = "vpc-1"
   subnet_ids     = ["subnet-1"]
@@ -49,17 +59,12 @@ run "incremental" {
       s3_data_urls = ["s3://bronze-bucket/bronze/core_banking"]
       secret_ids   = ["ingest/core_banking"]
     })
-    error_message = "Grants follow bucket_url, dataset_name and the connection's secret references."
+    error_message = "Grants come from the data source: its dataset and the connection's secret references."
   }
 
   assert {
     condition     = aws_vpc_security_group_egress_rule.db_cidr["main 10.0.0.10/32"].from_port == 1433
-    error_message = "DB egress uses connection.port."
-  }
-
-  assert {
-    condition     = length(aws_cloudwatch_metric_alarm.emf) == 6
-    error_message = "Three EMF alarms per table."
+    error_message = "DB egress uses the data source's connection.port."
   }
 
   assert {
@@ -68,7 +73,7 @@ run "incremental" {
   }
 
   assert {
-    condition     = output.parallel_function_name == null && output.parallel_config_json == null && output.parallel_security_group_id == null
+    condition     = output.parallel_function_name == null && output.parallel_security_group_id == null
     error_message = "No paged snapshot, no windowed backfill: no parallel function."
   }
 }
@@ -84,7 +89,6 @@ run "snapshot" {
     condition = aws_sfn_state_machine.snapshot[0].definition == templatefile("templates/db_snapshot.asl.json.tftpl", {
       function_arn    = module.parallel[0].function_arn
       max_concurrency = 4
-      forward_config  = false
     })
     error_message = "The state machine is templates/db_snapshot.asl.json.tftpl on the parallel function, MaxConcurrency 4 by default."
   }
@@ -92,53 +96,6 @@ run "snapshot" {
   assert {
     condition     = aws_cloudwatch_metric_alarm.snapshot_failed[0].metric_name == "ExecutionsFailed" && aws_cloudwatch_metric_alarm.snapshot_failed[0].namespace == "AWS/States"
     error_message = "The snapshot state machine alarms on a failed execution."
-  }
-}
-
-run "snapshot_forwards_config" {
-  command = plan
-
-  variables {
-    snapshot_state_machine = true
-    forward_config         = true
-  }
-
-  assert {
-    condition     = aws_sfn_state_machine.snapshot[0].definition == templatefile("templates/db_snapshot.asl.json.tftpl", { function_arn = module.parallel[0].function_arn, max_concurrency = 4, forward_config = true })
-    error_message = "forward_config renders the template with its config forwarding on."
-  }
-
-  assert {
-    condition     = strcontains(aws_sfn_state_machine.snapshot[0].definition, "\"config.$\": \"$.config\"")
-    error_message = "With forward_config the snapshot payloads carry the execution input's config."
-  }
-}
-
-run "backfill_forwards_config" {
-  command = plan
-
-  variables {
-    backfill_state_machine = true
-    forward_config         = true
-  }
-
-  assert {
-    condition     = strcontains(aws_sfn_state_machine.backfill[0].definition, "\"config.$\": \"$.config\"")
-    error_message = "With forward_config the backfill payloads carry the execution input's config."
-  }
-}
-
-run "no_config_forwarding_by_default" {
-  command = plan
-
-  variables {
-    snapshot_state_machine = true
-    backfill_state_machine = true
-  }
-
-  assert {
-    condition     = !strcontains(aws_sfn_state_machine.snapshot[0].definition, "config.$") && !strcontains(aws_sfn_state_machine.backfill[0].definition, "config.$")
-    error_message = "The forwarding switch is off by default: no config in the payloads."
   }
 }
 
@@ -153,7 +110,6 @@ run "backfill" {
     condition = aws_sfn_state_machine.backfill[0].definition == templatefile("templates/db_backfill.asl.json.tftpl", {
       function_arn    = module.parallel[0].function_arn
       max_concurrency = 4
-      forward_config  = false
     })
     error_message = "The state machine is templates/db_backfill.asl.json.tftpl on the parallel function, MaxConcurrency 4 by default."
   }
@@ -188,30 +144,6 @@ run "needs_a_route_to_the_db" {
   expect_failures = [var.db_security_group_id]
 }
 
-run "incremental_source_gets_the_drain_loop" {
-  command = plan
-
-  assert {
-    condition     = output.loop_state_machine_arn != null
-    error_message = "A source with a cursor table gets the drain loop, with no schedule asking for it."
-  }
-}
-
-run "snapshot_only_source_gets_no_drain_loop" {
-  command = plan
-
-  variables {
-    config = merge(jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
-    })
-  }
-
-  assert {
-    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null && module.states_role.role_name == null
-    error_message = "A source with only snapshot tables gets neither the drain loop nor its role."
-  }
-}
-
 run "existing_roles" {
   command = plan
 
@@ -234,29 +166,13 @@ run "existing_roles" {
   }
 
   assert {
-    condition     = module.parallel[0].role_arn == var.roles.existing_function_role_arn && module.drain_loop[0].role_arn == var.roles.existing_state_machine_role_arn
+    condition     = module.parallel[0].role_arn == var.roles.existing_function_role_arn && module.drain_loop.role_arn == var.roles.existing_state_machine_role_arn
     error_message = "The parallel function and the drain loop run under the roles brought in."
   }
 
   assert {
     condition     = module.states_role.role_name == null
     error_message = "No states role is created and nothing is attached to the one brought in."
-  }
-}
-
-run "snapshot_creates_a_state_machine_role" {
-  command = plan
-
-  variables {
-    config = merge(jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
-    })
-    snapshot_state_machine = true
-  }
-
-  assert {
-    condition     = aws_sfn_state_machine.snapshot[0].role_arn == "arn:aws:iam::123456789012:role/created"
-    error_message = "A snapshot state machine without a loop still gets a created role."
   }
 }
 
@@ -295,12 +211,8 @@ run "parallel_function" {
   }
 
   assert {
-    condition = (
-      output.parallel_function_name == "bronze-db-core-banking-parallel"
-      && jsondecode(output.parallel_config_json).pipeline_name == "core_banking_parallel"
-      && jsondecode(output.parallel_config_json).dataset_name == "core_banking"
-    )
-    error_message = "Paged snapshots and windowed backfills run on <function_name>-parallel under their own pipeline_name, same dataset."
+    condition     = output.parallel_function_name == "bronze-db-core-banking-parallel"
+    error_message = "Paged snapshots and windowed backfills run on <function_name>-parallel."
   }
 
   assert {
@@ -317,10 +229,10 @@ run "parallel_function" {
       && aws_sfn_state_machine.backfill[0].name == "bronze-db-core-banking-parallel-backfill"
       && aws_cloudwatch_metric_alarm.snapshot_failed[0].alarm_name == "bronze-db-core-banking-parallel-snapshot-failed"
       && aws_cloudwatch_metric_alarm.backfill_failed[0].alarm_name == "bronze-db-core-banking-parallel-backfill-failed"
-      && startswith(aws_cloudwatch_metric_alarm.backfill_failed[0].alarm_description, "A windowed backfill of core_banking_parallel failed.")
-      && startswith(aws_cloudwatch_metric_alarm.snapshot_failed[0].alarm_description, "A paged snapshot of core_banking_parallel failed.")
+      && startswith(aws_cloudwatch_metric_alarm.backfill_failed[0].alarm_description, "A windowed backfill of a core_banking pipeline")
+      && startswith(aws_cloudwatch_metric_alarm.snapshot_failed[0].alarm_description, "A paged snapshot of a core_banking pipeline")
     )
-    error_message = "The snapshot and backfill state machines and alarms are named after the parallel function and its pipeline."
+    error_message = "The snapshot and backfill state machines and alarms are named after the parallel function."
   }
 
   assert {
@@ -333,7 +245,7 @@ run "parallel_function" {
       module.states_role.role_name == "bronze-db-core-banking-states"
       && aws_sfn_state_machine.snapshot[0].role_arn == "arn:aws:iam::123456789012:role/bronze-db-core-banking-states"
       && aws_sfn_state_machine.backfill[0].role_arn == "arn:aws:iam::123456789012:role/bronze-db-core-banking-states"
-      && module.drain_loop[0].role_arn == "arn:aws:iam::123456789012:role/bronze-db-core-banking-states"
+      && module.drain_loop.role_arn == "arn:aws:iam::123456789012:role/bronze-db-core-banking-states"
     )
     error_message = "One states role, shared by the drain loop, the snapshot and the backfill state machines."
   }
@@ -352,38 +264,38 @@ run "parallel_function" {
     condition     = aws_security_group.function["parallel"].name_prefix == "bronze-db-core-banking-parallel-" && output.parallel_security_group_id != null
     error_message = "The parallel function has its own security group."
   }
-
-  assert {
-    condition = (
-      length(aws_cloudwatch_metric_alarm.emf) == 12
-      && aws_cloudwatch_metric_alarm.emf["parallel.transactions.PreflightFailed"].dimensions == tomap({ pipeline = "core_banking_parallel", table = "transactions" })
-      && aws_cloudwatch_metric_alarm.emf["parallel.transactions.PreflightFailed"].alarm_name == "bronze-db-core-banking-parallel-transactions-preflightfailed"
-    )
-    error_message = "Each function alarms on its own pipeline's EMF metrics."
-  }
 }
 
-run "states_role_without_a_drain_loop" {
+
+run "state_machines_forward_the_executions_config" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
-    })
+    snapshot_state_machine = true
     backfill_state_machine = true
   }
 
-  override_resource {
-    target          = module.parallel[0].aws_lambda_function.this
-    override_during = plan
-    values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel" }
+  assert {
+    condition     = strcontains(aws_sfn_state_machine.snapshot[0].definition, "\"config.$\": \"$.config\"") && strcontains(aws_sfn_state_machine.backfill[0].definition, "\"config.$\": \"$.config\"")
+    error_message = "Every payload the snapshot and backfill state machines build carries the execution input's config."
   }
+}
+
+run "drain_loop_is_always_built" {
+  command = plan
 
   assert {
-    condition = module.states_role.invoked_resources == toset([
-      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel",
-      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel:*",
-    ])
-    error_message = "Without a drain loop the states role invokes only the parallel function."
+    condition     = output.loop_state_machine_arn != null && module.states_role.role_name == "bronze-db-core-banking-states"
+    error_message = "The drain loop and its created states role exist whatever the pipelines are."
   }
+}
+
+run "bronze_root_is_s3" {
+  command = plan
+
+  variables {
+    data_source = { bronze_root = "/tmp/bronze", connection = {} }
+  }
+
+  expect_failures = [var.data_source]
 }

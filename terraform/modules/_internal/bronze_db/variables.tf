@@ -8,39 +8,14 @@ variable "source_id" {
   }
 }
 
-variable "config" {
-  description = "The bronze_db config document (decoded JSON, docs/db/configuration.md), passed in CONFIG_JSON. bucket_url, dataset_name, connection secrets and tables drive IAM, networking and alarms. Null with data_source."
-  type        = any
-  default     = null
-
-  validation {
-    condition = var.config == null || alltrue([
-      for k in ["pipeline_name", "dataset_name", "bucket_url", "connection", "tables"] : can(var.config[k])
-    ])
-    error_message = "config must have pipeline_name, dataset_name, bucket_url, connection and tables."
-  }
-
-  validation {
-    condition     = var.config == null || startswith(try(var.config.bucket_url, ""), "s3://")
-    error_message = "config.bucket_url must be an s3:// URL for a Lambda deployment."
-  }
-
-  validation {
-    condition     = (var.config == null) != (var.data_source == null)
-    error_message = "Set exactly one of config (one source's functions) or data_source (a data source's shared functions)."
-  }
-}
-
 variable "data_source" {
-  description = "Instead of config, a data source's shared functions: no CONFIG_JSON on either (each event carries its pipeline's config, and the snapshot and backfill state machines forward it), and the grants come from the data source: bronze_root (S3 on <bronze_root>/<source_id>/) and connection (its secret references, and port for the egress rule). The drain loop is always built; no per-table EMF alarms (the tables are the pipelines')."
+  description = "A data source's shared functions: no config on either (each event carries its pipeline's, and the snapshot and backfill state machines forward it). The grants come from the data source: bronze_root (S3 on <bronze_root>/<source_id>/) and connection (its secret references, and port for the egress rule). The drain loop is always built."
   type = object({
     bronze_root = string
     connection  = any
   })
-  default = null
-
   validation {
-    condition     = var.data_source == null || startswith(try(var.data_source.bronze_root, ""), "s3://")
+    condition     = startswith(try(var.data_source.bronze_root, ""), "s3://")
     error_message = "data_source.bronze_root must be an s3:// URL for a Lambda deployment."
   }
 }
@@ -80,7 +55,7 @@ variable "subnet_ids" {
 }
 
 variable "db_port" {
-  description = "Database port. Default: connection.port from the config (or the data source)."
+  description = "Database port. Default: connection.port from the data source."
   type        = number
   default     = null
 }
@@ -146,12 +121,6 @@ variable "backfill_state_machine" {
   default     = false
 }
 
-variable "forward_config" {
-  description = "Forward the execution input's `config` (the inline bronze config) into every Lambda payload the snapshot and backfill state machines build, for a shared function that has no CONFIG_JSON. Off: the payloads are unchanged. Always on with data_source."
-  type        = bool
-  default     = false
-}
-
 variable "backfill_max_concurrency" {
   description = "Windows in flight at once. Bounds the load on the source database."
   type        = number
@@ -161,7 +130,7 @@ variable "backfill_max_concurrency" {
 # --- Roles: created, or brought in ----------------------------------------------------
 
 variable "roles" {
-  description = "Created or brought in, exactly one of each pair (default: neither, roles are owned by the IAM repo). create_function_role: <function_name>-function, shared by the main and parallel functions, with exactly the grants derived from the config; existing_function_role_arn: the role brought in. create_state_machine_role: <function_name>-states for this source's state machines (drain loop, paged snapshot, windowed backfill), when one exists (_internal/states_role); existing_state_machine_role_arn: the role brought in. Nothing is attached to a role brought in: docs/deployment.md lists what it must allow."
+  description = "Created or brought in, exactly one of each pair (default: neither, roles are owned by the IAM repo). create_function_role: <function_name>-function, shared by the main and parallel functions, with exactly the grants derived from the data source; existing_function_role_arn: the role brought in. create_state_machine_role: <function_name>-states for this source's state machines (drain loop, paged snapshot, windowed backfill), when one exists (_internal/states_role); existing_state_machine_role_arn: the role brought in. Nothing is attached to a role brought in: docs/deployment.md lists what it must allow."
   type = object({
     create_function_role            = optional(bool, false)
     existing_function_role_arn      = optional(string)
