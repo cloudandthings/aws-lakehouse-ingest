@@ -10,6 +10,8 @@
 #                               latest (scd1)
 #   pipeline     customers      a snapshot endpoint, reloaded daily; its silver runs on its own
 #                               custom Glue job (glue/shopfront_customers.py)
+#   pipeline     orders_export  custom ingestion: a signed export endpoint the shared function
+#                               cannot call, ingested hourly by your own Lambda function
 #
 # On apply the data source creates:
 #   - the Lambda function bronze-api-shopfront (the bronze_api image), shared by the pipelines
@@ -22,6 +24,8 @@
 #     itself carries no config
 #   - its silver config (run by the platform's shared Glue job), or for customers its own Glue
 #     job silver-shopfront-customers
+#   - for orders_export, nothing for the function itself: only an IAM policy letting Airflow
+#     invoke it
 #   - its DAG file dags/shopfront__<table>.yaml in dag_bucket
 #
 # Nothing here is read from anywhere else: to add a table, add a pipeline block.
@@ -242,5 +246,53 @@ module "shopfront_customers" {
     cron     = "0 2 * * *"
     mode     = "full"
     timezone = "Africa/Johannesburg"
+  }
+}
+
+# --- orders_export: custom ingestion ---------------------------------------------------------
+# The orders export endpoint signs every request with a per-request HMAC, which the shared
+# function's client cannot do. So this table runs on a Lambda function you build and deploy
+# yourself (nothing here builds it); the modules only invoke it. Custom ingestion is for
+# authentication or pagination only: the function must land exactly what the shared function
+# would (docs/bronze-contract.md "Custom ingestion"), so silver reads it like any api table.
+module "shopfront_orders_export" {
+  source = "../../modules/pipeline"
+
+  data_source = module.shopfront
+  name        = "orders_export"
+
+  bronze = {
+    custom = {
+      # Your function. Its role, S3 access to bronze/shopfront/, secrets and networking are
+      # yours too; Terraform grants only Airflow (output airflow_policies) invoke on it.
+      function_arn = var.orders_export_function_arn
+      # Your function's timeout: the DAG waits this long, plus a minute, for each invocation.
+      timeout_s = 900
+      # Anything your function needs, sent verbatim as the event's `config`. Secrets stay
+      # references; resolving them is your function's job.
+      config = {
+        path        = "exports/orders"
+        signing_key = { secret_id = "ingest/shopfront", key = "export_signing_key" }
+      }
+    }
+  }
+
+  silver = {
+    config = {
+      columns = [
+        { name = "order_id", path = "$.id", type = "string" },
+        { name = "status", path = "$.status", type = "string", case = "lower" },
+        { name = "updated_at", path = "$.updated_at", type = "timestamp" },
+      ]
+      key        = ["order_id"]
+      cursor     = "updated_at"
+      write_mode = "scd1"
+    }
+  }
+
+  # page_size and windows are not available: they need the shared function.
+  schedule = {
+    cron = "0 * * * *"
+    mode = "incremental" # your function decides what each mode means
   }
 }

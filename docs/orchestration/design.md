@@ -505,8 +505,9 @@ A pipeline's `bronze` is exactly one of `standard` (one resource or table entry 
 source's function) or `custom = { function_arn, timeout_s, config }`: a Lambda function its
 operator builds and deploys. The modules build nothing for it and ship no helper library, base
 image or checker. The contract (event in, `{ load_ids, is_empty, time_limited }` out, and exactly
-what lands) is to be documented in a "Custom ingestion" section of
-[../bronze-contract.md](../bronze-contract.md), and the author is trusted to meet it.
+what lands) is documented in the "Custom ingestion" section of
+[../bronze-contract.md](../bronze-contract.md#custom-ingestion), and the author is trusted to meet
+it.
 
 - **Only for authentication or pagination the standard function cannot handle.** It must land
   exactly what the standard function of its kind lands (paths, `_dlt_loads`, row schema, db
@@ -517,6 +518,16 @@ what lands) is to be documented in a "Custom ingestion" section of
   any pipeline.
 - **Not available**: the db paged-snapshot and windowed-backfill state machines, which need the
   standard function's `plan` / `finalize` modes; `page_size` and `windows` are rejected.
+- **The event is the standard one plus `table` and `bronze_root`**: a custom function has no
+  standard config to read them from. `config` is `bronze.custom.config` as given. The standard
+  function's event gains neither: `bronze_db` rejects unknown event keys.
+- **`loop = true` uses the data source's one drain loop.** The execution input names the function
+  to drain (`{"function": <arn>, "event": ...}`); without `function` it drains the shared one, so
+  standard pipelines' input is unchanged. The drain loop exists only on a data source with a
+  connection, so a looping custom pipeline needs one; on a data source without, the schedule is
+  rejected. The pipeline attaches invoke on its ARN to the drain loop's role only when the data
+  source created that role: a role brought in gets nothing attached, as everywhere else (the
+  operator grants it).
 
 *Considered:*
 

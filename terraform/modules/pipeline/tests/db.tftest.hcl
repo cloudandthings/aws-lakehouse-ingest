@@ -392,3 +392,42 @@ run "dag_file_with_state_machines" {
     error_message = "The weekly trigger starts the main DAG with a full run and page_size: a paged snapshot."
   }
 }
+
+# --- Custom ingestion on a db data source with both state machines ------------------------------
+
+run "custom_ingestion_gets_no_state_machines" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:core-banking-transactions", timeout_s = 900 } }
+    schedule    = { cron = "@hourly", mode = "incremental" }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__transactions.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__transactions"]
+    error_message = "The paged-snapshot and windowed-backfill state machines run the standard function's plan and finalize modes: a custom pipeline gets no ingest_snapshot or ingest_windows."
+  }
+
+  assert {
+    condition     = !contains(keys(yamldecode(output.dag_yaml).core_banking__transactions.params), "page_size") && !contains(keys(yamldecode(output.dag_yaml).core_banking__transactions.params), "windows")
+    error_message = "Nor the page_size and windows params."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__transactions.tasks[1].function_name == "arn:aws:lambda:eu-west-1:123456789012:function:core-banking-transactions"
+    error_message = "ingest invokes the custom function."
+  }
+}
+
+run "custom_ingestion_rejects_page_size_beside_the_snapshot_state_machine" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:core-banking-transactions", timeout_s = 900 } }
+    schedule    = { cron = "@weekly", mode = "full", page_size = 100000 }
+  }
+
+  expect_failures = [var.schedule]
+}

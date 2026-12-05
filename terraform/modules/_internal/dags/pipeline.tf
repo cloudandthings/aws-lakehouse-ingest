@@ -11,6 +11,9 @@ locals {
   pipeline_event = local.p == null ? null : join("", [
     "{",
     "\"source_id\": ${jsonencode(var.source_id)}, ",
+    # A custom function (spec 8.2) also gets its table and where bronze lands: it has no
+    # standard config to read them from.
+    try(local.p.bronze, null) == "custom" ? "\"table\": ${jsonencode(local.p.name)}, \"bronze_root\": ${jsonencode(var.lake.bronze_root)}, " : "",
     "\"mode\": \"{{ params.mode }}\", ",
     "\"window_start\": {{ params.window_start | tojson }}, ",
     "\"window_end\": {{ params.window_end | tojson }}, ",
@@ -97,10 +100,15 @@ locals {
   })
 
   pipeline_ingest_loop = local.p == null ? null : merge(local.aws_conn, {
-    task_id             = "ingest_loop"
-    operator            = local.sfn_operator
-    state_machine_arn   = local.p.drain_loop_arn
-    state_machine_input = "{\"event\": ${local.pipeline_event}}"
+    task_id           = "ingest_loop"
+    operator          = local.sfn_operator
+    state_machine_arn = local.p.drain_loop_arn
+    # A custom pipeline names its own function: the drain loop is the data source's, shared.
+    state_machine_input = (
+      local.p.bronze == "custom"
+      ? "{\"function\": ${jsonencode(local.p.function_arn)}, \"event\": ${local.pipeline_event}}"
+      : "{\"event\": ${local.pipeline_event}}"
+    )
     deferrable          = true
     waiter_delay        = 60
     waiter_max_attempts = var.airflow.ingest_timeout_min

@@ -36,6 +36,8 @@ variables {
   image_tag          = "v1"
   dag_bucket         = "airflow-dags"
   glue_artifacts_dir = "../../modules/lake_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
+
+  orders_export_function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:shopfront-orders-export"
 }
 
 run "plan" {
@@ -59,7 +61,7 @@ run "plan" {
   }
 
   assert {
-    condition     = toset(keys(output.dags)) == toset(["shopfront__orders", "shopfront__products", "shopfront__customers", "iceberg_maintenance"])
+    condition     = toset(keys(output.dags)) == toset(["shopfront__orders", "shopfront__products", "shopfront__customers", "shopfront__orders_export", "iceberg_maintenance"])
     error_message = "One DAG file per table, plus the platform's maintenance DAG."
   }
 
@@ -74,12 +76,12 @@ run "plan" {
   }
 
   assert {
-    condition     = output.silver_jobs == { shopfront__orders = "test-silver", shopfront__products = "test-silver", shopfront__customers = "silver-shopfront-customers" }
-    error_message = "orders and products run on the shared job, customers on its own custom job."
+    condition     = output.silver_jobs == { shopfront__orders = "test-silver", shopfront__products = "test-silver", shopfront__customers = "silver-shopfront-customers", shopfront__orders_export = "test-silver" }
+    error_message = "orders, products and orders_export run on the shared job, customers on its own custom job."
   }
 
   assert {
-    condition     = keys(output.silver_configs.shopfront) == ["customers", "orders", "products"]
+    condition     = keys(output.silver_configs.shopfront) == ["customers", "orders", "orders_export", "products"]
     error_message = "Every table's silver config is rendered for validation, the custom one included."
   }
 
@@ -94,7 +96,25 @@ run "plan" {
   }
 
   assert {
-    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "iceberg_maintenance"])
-    error_message = "Policies: the data source's, the pipeline with a custom Glue job, and the maintenance DAG's."
+    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "shopfront__orders_export", "iceberg_maintenance"])
+    error_message = "Policies: the data source's, the pipelines with a custom Glue job or custom ingestion, and the maintenance DAG's."
+  }
+
+  assert {
+    condition = (
+      [for t in yamldecode(output.dags.shopfront__orders_export).shopfront__orders_export.tasks : t.function_name if t.task_id == "ingest"] == [var.orders_export_function_arn]
+      && contains(yamldecode(output.dags.shopfront__orders_export).shopfront__orders_export.tags, "bronze:custom")
+    )
+    error_message = "orders_export ingests through the operator's own function, tagged bronze:custom."
+  }
+
+  assert {
+    condition     = jsondecode(output.airflow_policies.shopfront__orders_export).Statement[0].Resource == [var.orders_export_function_arn]
+    error_message = "The custom pipeline's policy lets Airflow invoke its function."
+  }
+
+  assert {
+    condition     = !contains(keys(output.configs), "shopfront__orders_export")
+    error_message = "A custom pipeline has no standard bronze config to validate."
   }
 }

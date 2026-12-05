@@ -283,6 +283,62 @@ def test_a_scheduled_run_sends_null_windows(with_airflow, tmp_path):
     assert (event["mode"], event["window_start"], event["window_end"]) == ("incremental", None, None)
 
 
+# --- Custom ingestion: the operator's own function (docs/bronze-contract.md) ------------------
+# tests/fixtures/dags/vendor__orders_custom.yaml: orders_custom through
+# arn:...:function:vendor-orders-ingest, incremental every 15 minutes with loop = true
+# (terraform/modules/pipeline/tests/custom.tftest.hcl asserts it).
+
+CUSTOM_FUNCTION = "arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"
+
+
+@pytest.mark.airflow
+def test_a_custom_ingestion_pipeline_dag_loads(with_airflow, tmp_path):
+    dag, errors = load_pipeline_dag(with_airflow, tmp_path, "vendor__orders_custom")
+
+    assert errors == []
+    assert dag.max_active_runs == 1
+    assert set(dag.tags) - {"dagfactory"} == {"source:vendor", "source_system:vendor", "kind:api", "bronze:custom"}
+    assert "windows" not in dag.params and "page_size" not in dag.params
+    ingest = dag.get_task("ingest")
+    assert ingest.function_name == CUSTOM_FUNCTION
+    assert {dag.get_task(t).pool for t in ("ingest", "ingest_loop")} == {"ingest__vendor"}
+    assert dag.get_task("silver__orders_custom").upstream_task_ids == {"ingest", "ingest_loop"}
+
+
+@pytest.mark.airflow
+@pytest.mark.parametrize("task_id", ["ingest", "ingest_loop"])
+def test_the_custom_function_gets_the_standard_event(with_airflow, tmp_path, task_id):
+    """The event of docs/bronze-contract.md "Custom ingestion": the run's params, the table and
+    where bronze lands, and the pipeline's config verbatim (secret references unresolved)."""
+    dag, _ = load_pipeline_dag(with_airflow, tmp_path, "vendor__orders_custom")
+    task = dag.get_task(task_id)
+    template = task.payload if task_id == "ingest" else task.state_machine_input
+
+    rendered = json.loads(render(dag, template, mode="backfill", window_start="2026-01-01", window_end="2026-02-01"))
+    event = rendered if task_id == "ingest" else rendered["event"]
+
+    assert event == {
+        "source_id": "vendor",
+        "table": "orders_custom",
+        "bronze_root": "s3://example-bronze-bucket/bronze",
+        "mode": "backfill",
+        "window_start": "2026-01-01",
+        "window_end": "2026-02-01",
+        "partition_date": "2026-11-30",
+        "config": {"tenant": "acme", "token": {"secret_id": "ingest/vendor", "key": "api_token"}, "pages": [1, 2]},
+    }
+    if task_id == "ingest_loop":
+        assert rendered["function"] == CUSTOM_FUNCTION  # the shared drain loop drains this function
+
+
+@pytest.mark.airflow
+def test_a_custom_function_waits_its_own_timeout(with_airflow, tmp_path):
+    dag, _ = load_pipeline_dag(with_airflow, tmp_path, "vendor__orders_custom")
+
+    config = dag.get_task("ingest").botocore_config
+    assert (config["read_timeout"], config["retries"]) == (660, {"total_max_attempts": 1})
+
+
 # --- Extra schedules: trigger DAGs beside the main DAG (spec 6.4) -----------------------------
 
 

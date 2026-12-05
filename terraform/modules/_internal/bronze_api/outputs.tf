@@ -33,6 +33,11 @@ output "state_machine_role_arn" {
   value       = local.state_machine_role_arn
 }
 
+output "state_machine_role_name" {
+  description = "Name of the states role when this module created it (null when brought in or not created): a custom-ingestion pipeline attaches its invoke grant to it."
+  value       = module.states_role.role_name
+}
+
 output "loop_state_machine_arn" {
   description = "Drain-loop state machine ARN (null without an incremental resource)."
   value       = one(module.drain_loop[*].state_machine_arn)

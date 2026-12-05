@@ -7,12 +7,12 @@ variable "function_name" {
 }
 
 variable "function_arn" {
-  description = "ARN of the function the loop invokes."
+  description = "ARN of the function the loop invokes, unless the execution input names another in `function` (a custom-ingestion pipeline's)."
   type        = string
 }
 
 variable "role_arn" {
-  description = "Step Functions role the state machine runs under. It must allow lambda:InvokeFunction on function_arn; nothing is attached to it here."
+  description = "Step Functions role the state machine runs under. It must allow lambda:InvokeFunction on function_arn (and on any function an input names); nothing is attached to it here."
   type        = string
 
   validation {

@@ -317,17 +317,6 @@ run "bronze_rejects_unknown_keys" {
   expect_failures = [var.bronze]
 }
 
-run "custom_ingestion_is_not_built_yet" {
-  command = plan
-
-  variables {
-    data_source = run.data_source
-    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:mine", timeout_s = 900, config = {} } }
-  }
-
-  expect_failures = [var.bronze]
-}
-
 run "name_has_no_double_underscore" {
   command = plan
 

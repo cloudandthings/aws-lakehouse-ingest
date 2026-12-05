@@ -29,27 +29,40 @@ locals {
   ]
 
   loop_definition = {
-    Comment = "Split loading for ${var.function_name}: invoke while is_empty is false. Input: {\"event\": <incremental Lambda event>}. Every invocation gets the same partition_date: the event's own, else the UTC date the execution started."
+    Comment = "Split loading for ${var.function_name}: invoke while is_empty is false. Input: {\"event\": <incremental Lambda event>}, and {\"function\": <arn>} to drain another function (custom ingestion; the role must allow invoking it), else ${var.function_name}. Every invocation gets the same partition_date: the event's own, else the UTC date the execution started."
     StartAt = "RunDate"
     States = {
       RunDate = {
         Type       = "Pass"
         Parameters = { "partition_date.$" = "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)" }
         ResultPath = "$.default"
+        Next       = "Target"
+      }
+      Target = {
+        # A custom-ingestion pipeline names its own function (spec 8): the loop is shared by the
+        # data source's pipelines, standard and custom.
+        Type    = "Choice"
+        Choices = [{ Variable = "$.function", IsPresent = true, Next = "Init" }]
+        Default = "SharedFunction"
+      }
+      SharedFunction = {
+        Type       = "Pass"
+        Result     = var.function_arn
+        ResultPath = "$.function"
         Next       = "Init"
       }
       Init = {
         # The event's own partition_date wins (the second object of JsonMerge overrides the first).
         Type       = "Pass"
-        Parameters = { "event.$" = "States.JsonMerge($.default, $.event, false)", iteration = 1 }
+        Parameters = { "event.$" = "States.JsonMerge($.default, $.event, false)", "function.$" = "$.function", iteration = 1 }
         Next       = "Run"
       }
       Run = {
         Type     = "Task"
         Resource = "arn:${local.partition}:states:::lambda:invoke"
         Parameters = {
-          FunctionName = var.function_arn
-          "Payload.$"  = "$.event"
+          "FunctionName.$" = "$.function"
+          "Payload.$"      = "$.event"
         }
         ResultSelector = {
           "is_empty.$"     = "$.Payload.is_empty"
@@ -70,7 +83,7 @@ locals {
       }
       Again = {
         Type       = "Pass"
-        Parameters = { "event.$" = "$.event", "iteration.$" = "States.MathAdd($.iteration, 1)" }
+        Parameters = { "event.$" = "$.event", "function.$" = "$.function", "iteration.$" = "States.MathAdd($.iteration, 1)" }
         Next       = "Run"
       }
       Done = { Type = "Succeed" }

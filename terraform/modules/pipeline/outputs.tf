@@ -1,6 +1,6 @@
 output "bronze_config" {
-  description = "The rendered bronze config (JSON) of a standard pipeline, as its DAG sends it inline in the event's config: secret references unresolved. Validate before apply."
-  value       = jsonencode(local.bronze_config)
+  description = "The rendered bronze config (JSON) of a standard pipeline, as its DAG sends it inline in the event's config: secret references unresolved. Validate before apply. Null for custom ingestion (its event's config is bronze.custom.config, as given)."
+  value       = local.bronze_config == null ? null : jsonencode(local.bronze_config)
 }
 
 output "parallel_bronze_config" {
@@ -77,6 +77,6 @@ output "silver_job" {
 }
 
 output "airflow_policy_json" {
-  description = "IAM policy (JSON) for the Airflow role, which lives outside this repo: the Glue job-run actions on exactly the pipeline's custom silver job (null unless silver.custom)."
-  value       = local.custom_silver == null ? null : module.dags.airflow_policy_json
+  description = "IAM policy (JSON) for the Airflow role, which lives outside this repo, for what is the pipeline's own: with bronze.custom, lambda:InvokeFunction on its function (and, with a looping schedule, starting and watching the data source's drain loop); with silver.custom, the Glue job-run actions on its job. Null when it has neither (the data source's policy covers the rest)."
+  value       = local.custom_silver == null && local.custom_ingest == null ? null : module.dags.airflow_policy_json
 }

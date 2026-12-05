@@ -11,6 +11,7 @@ output "configs" {
     shopfront__orders    = module.shopfront_orders.bronze_config
     shopfront__products  = module.shopfront_products.bronze_config
     shopfront__customers = module.shopfront_customers.bronze_config
+    # orders_export is custom ingestion: no standard bronze config to validate.
   }
 }
 
@@ -18,9 +19,10 @@ output "silver_configs" {
   description = "Rendered silver config per source and table (what the Glue job gets in --pipeline_config)."
   value = {
     shopfront = {
-      orders    = module.shopfront_orders.silver_config
-      products  = module.shopfront_products.silver_config
-      customers = jsonencode(local.customers_silver_config)
+      orders        = module.shopfront_orders.silver_config
+      products      = module.shopfront_products.silver_config
+      customers     = jsonencode(local.customers_silver_config)
+      orders_export = module.shopfront_orders_export.silver_config
     }
   }
 }
@@ -28,19 +30,21 @@ output "silver_configs" {
 output "silver_jobs" {
   description = "The Glue job each pipeline's silver runs on: the shared one, or the pipeline's custom job."
   value = {
-    shopfront__orders    = module.shopfront_orders.silver_job == null ? module.platform.silver_job_name : module.shopfront_orders.silver_job.name
-    shopfront__products  = module.shopfront_products.silver_job == null ? module.platform.silver_job_name : module.shopfront_products.silver_job.name
-    shopfront__customers = module.shopfront_customers.silver_job == null ? module.platform.silver_job_name : module.shopfront_customers.silver_job.name
+    shopfront__orders        = module.shopfront_orders.silver_job == null ? module.platform.silver_job_name : module.shopfront_orders.silver_job.name
+    shopfront__products      = module.shopfront_products.silver_job == null ? module.platform.silver_job_name : module.shopfront_products.silver_job.name
+    shopfront__customers     = module.shopfront_customers.silver_job == null ? module.platform.silver_job_name : module.shopfront_customers.silver_job.name
+    shopfront__orders_export = module.shopfront_orders_export.silver_job == null ? module.platform.silver_job_name : module.shopfront_orders_export.silver_job.name
   }
 }
 
 output "dags" {
   description = "Rendered dag-factory YAML per DAG file (also written to dag_bucket), plus the platform's maintenance DAG."
   value = {
-    shopfront__orders    = module.shopfront_orders.dag_yaml
-    shopfront__products  = module.shopfront_products.dag_yaml
-    shopfront__customers = module.shopfront_customers.dag_yaml
-    iceberg_maintenance  = module.platform.maintenance_dag_yaml
+    shopfront__orders        = module.shopfront_orders.dag_yaml
+    shopfront__products      = module.shopfront_products.dag_yaml
+    shopfront__customers     = module.shopfront_customers.dag_yaml
+    shopfront__orders_export = module.shopfront_orders_export.dag_yaml
+    iceberg_maintenance      = module.platform.maintenance_dag_yaml
   }
 }
 
@@ -60,10 +64,11 @@ output "pools" {
 }
 
 output "airflow_policies" {
-  description = "IAM policy per data source, per pipeline with a custom Glue job, and for the maintenance DAG, to attach to the Airflow role, which lives outside this repo."
+  description = "IAM policy per data source, per pipeline with a custom Glue job or custom ingestion, and for the maintenance DAG, to attach to the Airflow role, which lives outside this repo."
   value = {
-    shopfront            = module.shopfront.airflow_policy_json
-    shopfront__customers = module.shopfront_customers.airflow_policy_json
-    iceberg_maintenance  = module.platform.maintenance_airflow_policy_json
+    shopfront                = module.shopfront.airflow_policy_json
+    shopfront__customers     = module.shopfront_customers.airflow_policy_json
+    shopfront__orders_export = module.shopfront_orders_export.airflow_policy_json
+    iceberg_maintenance      = module.platform.maintenance_airflow_policy_json
   }
 }

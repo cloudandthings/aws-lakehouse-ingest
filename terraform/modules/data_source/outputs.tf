@@ -76,10 +76,11 @@ output "security_group_ids" {
 }
 
 output "drain_loop" {
-  description = "The shared drain-loop state machine (split loading; a pipeline with loop = true starts it with its event): arn, role_arn. Null without a connection."
+  description = "The shared drain-loop state machine (split loading; a pipeline with loop = true starts it with its event, and a custom-ingestion pipeline with its function too): arn, role_arn, role_name (the role's name when this module created it, so a custom-ingestion pipeline can grant it invoke on its function; null when brought in). Null without a connection."
   value = local.bronze == null ? null : {
-    arn      = local.bronze.loop_state_machine_arn
-    role_arn = local.bronze.state_machine_role_arn
+    arn       = local.bronze.loop_state_machine_arn
+    role_arn  = local.bronze.state_machine_role_arn
+    role_name = local.bronze.state_machine_role_name
   }
 }
 
