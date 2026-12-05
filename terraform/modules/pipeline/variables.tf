@@ -9,11 +9,14 @@ variable "data_source" {
     connection         = optional(any)
     function           = optional(any)
     drain_loop         = optional(any)
-    pool               = optional(any)
-    dag_bucket         = optional(string)
-    dag_prefix         = optional(string, "dags")
-    airflow            = optional(any, {})
-    tags               = optional(map(string), {})
+    # db: the paged-snapshot and windowed-backfill state machines (null: not built).
+    snapshot_state_machine = optional(any)
+    backfill_state_machine = optional(any)
+    pool                   = optional(any)
+    dag_bucket             = optional(string)
+    dag_prefix             = optional(string, "dags")
+    airflow                = optional(any, {})
+    tags                   = optional(map(string), {})
   })
 }
 
@@ -178,6 +181,21 @@ variable "schedule" {
     condition     = var.schedule == null || !try(tobool(var.schedule.loop), false) || try(var.bronze.custom, null) == null || try(var.data_source.drain_loop, null) != null
     error_message = "loop = true on custom ingestion runs the data source's shared drain loop, which only a data source with a connection has."
   }
+
+  validation {
+    condition     = var.schedule == null || try(var.schedule.page_size, null) == null || var.data_source.kind != "db" || try(var.data_source.snapshot_state_machine, null) != null
+    error_message = "schedule.page_size starts the data source's paged-snapshot state machine: the data source needs snapshot_state_machine."
+  }
+
+  validation {
+    condition     = var.schedule == null || try(var.schedule.page_size, null) == null || try(var.schedule.mode, null) == "full"
+    error_message = "schedule.page_size (a paged snapshot) needs mode = \"full\"."
+  }
+
+  validation {
+    condition     = var.schedule == null || try(var.schedule.page_size, null) == null || try(var.schedule.page_size >= 1 && floor(var.schedule.page_size) == var.schedule.page_size, false)
+    error_message = "schedule.page_size (rows per page) must be a whole number >= 1."
+  }
 }
 
 variable "extra_schedules" {
@@ -238,6 +256,21 @@ variable "extra_schedules" {
   validation {
     condition     = alltrue([for k, v in var.extra_schedules : !try(tobool(v.loop), false) || try(var.bronze.custom, null) == null || try(var.data_source.drain_loop, null) != null])
     error_message = "loop = true on custom ingestion runs the data source's shared drain loop, which only a data source with a connection has."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : try(v.page_size, null) == null || var.data_source.kind != "db" || try(var.data_source.snapshot_state_machine, null) != null])
+    error_message = "extra_schedules page_size starts the data source's paged-snapshot state machine: the data source needs snapshot_state_machine."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : try(v.page_size, null) == null || try(v.mode, null) == "full"])
+    error_message = "extra_schedules page_size (a paged snapshot) needs mode = \"full\"."
+  }
+
+  validation {
+    condition     = alltrue([for k, v in var.extra_schedules : try(v.page_size, null) == null || try(v.page_size >= 1 && floor(v.page_size) == v.page_size, false)])
+    error_message = "extra_schedules page_size (rows per page) must be a whole number >= 1."
   }
 }
 

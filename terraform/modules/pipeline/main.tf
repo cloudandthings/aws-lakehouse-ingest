@@ -25,6 +25,11 @@ locals {
     (local.kind.connection_key) = var.data_source[local.kind.connection_key]
     (local.kind.tables_key)     = [merge(var.bronze.standard, { name = var.name })]
   }
+
+  # db: the same config under <source_id>__<name>_parallel, for the data source's paged-snapshot
+  # and windowed-backfill state machines (their executions run many invocations at once and write
+  # dlt state rows: never under the incremental's name). Its DAG sends it in the execution input.
+  parallel_bronze_config = var.data_source.kind == "db" && local.bronze_config != null ? merge(local.bronze_config, { pipeline_name = "${local.dlt_pipeline_name}_parallel" }) : null
 }
 
 locals {
@@ -91,12 +96,18 @@ module "dags" {
     bronze             = local.custom_ingest == null ? "standard" : "custom"
     config             = local.custom_ingest == null ? jsonencode(local.bronze_config) : jsonencode(try(local.custom_ingest.config, {}))
     # Without a function, bronze.standard's validation fails the plan: these are never used null.
-    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_ingest.function_arn
-    drain_loop_arn  = try(var.data_source.drain_loop.arn, null)
+    function_arn   = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_ingest.function_arn
+    drain_loop_arn = try(var.data_source.drain_loop.arn, null)
+    # db: the data source's state machines, on the _parallel config. Only a table with a cursor
+    # backfills, so only it gets the windowed backfill. Both run the standard function's plan and
+    # finalize modes, so a custom pipeline gets neither.
+    parallel_config = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
+    snapshot_arn    = var.data_source.kind == "db" && local.custom_ingest == null ? try(var.data_source.snapshot_state_machine.arn, null) : null
+    backfill_arn    = var.data_source.kind == "db" && local.custom_ingest == null && local.incremental ? try(var.data_source.backfill_state_machine.arn, null) : null
     pool            = var.data_source.pool.name
     modes           = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
     default_mode    = local.incremental ? "incremental" : "full"
-    schedule        = local.schedule == null ? null : { for k, v in local.schedule : k => v if k != "page_size" }
+    schedule        = local.schedule
     extra_schedules = local.extra_schedules
     silver = local.silver_config != null ? {
       config   = jsonencode(local.silver_config)
