@@ -13,7 +13,6 @@ resource "aws_sfn_state_machine" "snapshot" {
   role_arn = local.state_machine_role_arn
   definition = templatefile("${path.module}/templates/db_snapshot.asl.json.tftpl", {
     function_arn    = module.parallel[0].function_arn
-    forward_config  = local.forward_config
     max_concurrency = var.snapshot_max_concurrency
   })
   tags = var.tags

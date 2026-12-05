@@ -7,12 +7,9 @@ locals {
   region     = data.aws_region.current.region
   account_id = data.aws_caller_identity.current.account_id
 
-  # The handler reads CONFIG_JSON before the event's config and CONFIG_URI (docs/deployment.md
-  # "Environment"), so a config change is a function update and applies from the next run.
-  # Without a config (a data source's shared function) the event carries it.
-  config_json = var.config == null ? null : jsonencode(var.config)
-
-  environment = merge(var.extra_environment, var.config == null ? {} : { CONFIG_JSON = local.config_json }, {
+  # Each event carries its pipeline's config (docs/orchestration/design.md O16): the
+  # environment holds only the function's own settings.
+  environment = merge(var.extra_environment, {
     SAFETY_MARGIN_S = tostring(var.safety_margin_s)
     LOG_LEVEL       = var.log_level
   })
@@ -71,7 +68,7 @@ resource "aws_lambda_function" "this" {
   lifecycle {
     precondition {
       condition     = local.environment_bytes <= local.environment_limit
-      error_message = "The environment (CONFIG_JSON, SAFETY_MARGIN_S, LOG_LEVEL, extra_environment) is about ${local.environment_bytes} bytes; Lambda allows ${local.environment_limit}. Shorten the config: drop defaults, move long values into secrets."
+      error_message = "The environment (SAFETY_MARGIN_S, LOG_LEVEL, extra_environment) is about ${local.environment_bytes} bytes; Lambda allows ${local.environment_limit}. Shorten extra_environment."
     }
   }
 

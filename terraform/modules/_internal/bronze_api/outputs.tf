@@ -39,17 +39,12 @@ output "state_machine_role_name" {
 }
 
 output "loop_state_machine_arn" {
-  description = "Drain-loop state machine ARN (null without an incremental resource)."
-  value       = one(module.drain_loop[*].state_machine_arn)
-}
-
-output "config_json" {
-  description = "The rendered config, as the function receives it in CONFIG_JSON (null with data_source: no CONFIG_JSON). Validate before apply."
-  value       = module.function.config_json
+  description = "Drain-loop state machine ARN."
+  value       = module.drain_loop.state_machine_arn
 }
 
 output "grants" {
-  description = "What the function role was granted, derived from the config (or the data source): S3 prefixes (list/read/write/delete) and secret ids."
+  description = "What the function role was granted, derived from the data source: S3 prefixes (list/read/write/delete) and secret ids."
   value = {
     s3_data_urls = local.s3_data_urls
     secret_ids   = local.secret_ids

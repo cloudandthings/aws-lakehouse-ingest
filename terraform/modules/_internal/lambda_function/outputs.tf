@@ -28,11 +28,6 @@ output "log_group_name" {
   value       = aws_cloudwatch_log_group.this.name
 }
 
-output "config_json" {
-  description = "The rendered config, as passed in CONFIG_JSON (null without a config)."
-  value       = local.config_json
-}
-
 output "memory_mb" {
   description = "Function memory (MB)."
   value       = aws_lambda_function.this.memory_size

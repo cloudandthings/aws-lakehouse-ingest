@@ -1,28 +1,18 @@
-# One database source = one config document + one VPC function (docs/deployment.md), its drain
-# loop when a table has a cursor, and a parallel function with the paged-snapshot and
-# windowed-backfill state machines when either is asked for. Both functions share one function
-# role and every state machine one states role (states_role.tf), when the module creates them.
-# Or, with data_source instead of config, a data source's shared functions: no config (each
-# event carries its pipeline's), grants from the data source, and always the drain loop.
+# A data source's shared functions (docs/orchestration/design.md O16): one VPC function and its
+# drain loop, and a parallel function with the paged-snapshot and windowed-backfill state
+# machines when either is asked for. No config: each event carries its pipeline's, and the state
+# machines forward it. Both functions share one function role and every state machine one states
+# role (states_role.tf), when the module creates them.
 # The image is x86_64 only: ibm_db has no aarch64 wheel.
 
 locals {
   function_name = coalesce(var.function.function_name, "bronze-db-${replace(var.source_id, "_", "-")}")
 
-  # With data_source: a data source's shared functions. No config (each event carries its
-  # pipeline's, the state machines forward it), grants from the data source, always the drain
-  # loop, and no table list (so no per-table EMF alarms).
-  shared        = var.config == null
-  pipeline_name = local.shared ? null : var.config.pipeline_name
-  connection    = try(var.data_source.connection, var.config.connection, {})
+  connection = var.data_source.connection
 
-  # Data, _dlt_loads, _dlt_pipeline_state and _manifests all live under <bucket_url>/<dataset_name>
-  # (a data source's: <bronze_root>/<source_id>, every pipeline's dataset_name being the source_id).
-  s3_data_urls = [
-    local.shared
-    ? "${trimsuffix(try(var.data_source.bronze_root, ""), "/")}/${var.source_id}"
-    : "${trimsuffix(var.config.bucket_url, "/")}/${var.config.dataset_name}"
-  ]
+  # Data, _dlt_loads, _dlt_pipeline_state and _manifests all live under <bronze_root>/<source_id>
+  # (every pipeline's dataset_name being the source_id).
+  s3_data_urls = ["${trimsuffix(var.data_source.bronze_root, "/")}/${var.source_id}"]
 
   # {"secret_id": ...} references directly under connection (username, password, ...).
   secret_ids = distinct(concat(
@@ -32,39 +22,23 @@ locals {
 
   db_port = coalesce(var.db_port, try(local.connection.port, null))
 
-  tables = local.shared ? toset([]) : toset([for t in var.config.tables : t.name])
-
-  # The drain loop exists whenever a table has a cursor; Airflow chooses per group whether to
-  # start it (docs/orchestration/design.md O7). A shared function always has it: which
-  # pipelines loop is theirs to say. The parallel function never drains.
-  drain_loop = local.shared || anytrue([for t in try(var.config.tables, []) : try(t.cursor, null) != null])
-
   # Paged snapshots and windowed backfills run in parallel and write dlt state rows: their own
-  # function, unreserved, under their own pipeline_name; same dataset, so silver reads them too.
-  # A second function rather than a second state machine on the first: the config
-  # (pipeline_name) is the function's CONFIG_JSON (a data source's pipelines send their
-  # _parallel config in the execution input instead), and the main function keeps its reserved
-  # concurrency.
-  parallel        = var.snapshot_state_machine || var.backfill_state_machine
-  parallel_config = local.shared ? null : merge(var.config, { pipeline_name = "${local.pipeline_name}_parallel" })
+  # function, unreserved, under their own pipeline_name (each pipeline's <source_id>__<name>_parallel
+  # config, sent in the execution input); same dataset, so silver reads them too. A second
+  # function rather than a second state machine on the first: the main function keeps its
+  # reserved concurrency.
+  parallel = var.snapshot_state_machine || var.backfill_state_machine
 
-  # Without CONFIG_JSON the state machines must pass the execution input's config on.
-  forward_config = local.shared || var.forward_config
-
-  # What differs per function: its own security group and EMF alarms.
+  # What differs per function: its own security group.
   functions = merge(
-    { main = { name = local.function_name, source_id = var.source_id, pipeline_name = local.pipeline_name } },
+    { main = { name = local.function_name, source_id = var.source_id } },
     local.parallel ? {
-      parallel = {
-        name          = "${local.function_name}-parallel"
-        source_id     = "${var.source_id}_parallel"
-        pipeline_name = local.shared ? null : local.parallel_config.pipeline_name
-      }
+      parallel = { name = "${local.function_name}-parallel", source_id = "${var.source_id}_parallel" }
     } : {},
   )
 
   # Whose state machine execution failed, for the alarm descriptions.
-  parallel_subject = local.shared ? "a ${var.source_id} pipeline (<source_id>__<name>_parallel, named in the execution input's config)" : "${local.pipeline_name}_parallel"
+  parallel_subject = "a ${var.source_id} pipeline (<source_id>__<name>_parallel, named in the execution input's config)"
 }
 
 # --- Network --------------------------------------------------------------------------
@@ -121,7 +95,6 @@ module "function" {
   source = "../lambda_function"
 
   function_name = local.function_name
-  config        = var.config
 
   image_uri            = var.function.image_uri
   architecture         = "x86_64"
@@ -157,7 +130,6 @@ module "parallel" {
   count  = local.parallel ? 1 : 0
 
   function_name = local.functions.parallel.name
-  config        = local.parallel_config
 
   image_uri            = var.function.image_uri
   architecture         = "x86_64"
@@ -188,8 +160,6 @@ module "parallel" {
 
 module "drain_loop" {
   source = "../drain_loop"
-  count  = local.drain_loop ? 1 : 0
-
   function_name       = module.function.function_name
   function_arn        = module.function.function_arn
   role_arn            = local.state_machine_role_arn
