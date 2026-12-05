@@ -382,6 +382,19 @@ def test_a_run_triggered_with_a_conf_mode_uses_that_mode(with_airflow, tmp_path)
     assert ingest_route(**{k: render(main, v, **run_params) for k, v in route.items()}) == "ingest"
 
 
+@pytest.mark.parametrize("path", sorted((ROOT / "tests" / "fixtures" / "dags").glob("*.yaml")), ids=lambda p: p.stem)
+def test_a_trigger_dag_sends_only_params_its_main_dag_declares(path):
+    """Airflow adds a conf key the DAG has no param for as a new param, without error: a conf key
+    the main DAG does not declare would be silently ignored."""
+    import yaml
+
+    dags = yaml.safe_load(path.read_text())
+    for dag in dags.values():
+        for task in dag["tasks"]:
+            if "trigger_dag_id" in task:
+                assert set(task["conf"]) <= set(dags[task["trigger_dag_id"]]["params"]), task
+
+
 @pytest.mark.airflow
 def test_a_triggered_incremental_run_drains_only_when_its_conf_says_so(with_airflow, tmp_path):
     dags, _ = load_extra_schedule_dags(with_airflow, tmp_path)

@@ -881,6 +881,16 @@ run "extra_schedule_on_a_manual_only_pipeline" {
     condition     = yamldecode(output.dag_yaml).vendor__orders_raw.schedule == null && yamldecode(output.dag_yaml).vendor__orders_raw__nightly.schedule == "@daily"
     error_message = "A pipeline with no main schedule can still have extra schedules."
   }
+
+  # Airflow adds a conf key the main DAG has no param for as a new param, silently: send only
+  # keys the main DAG declares, so a trigger's conf always means what it says.
+  assert {
+    condition = (
+      !contains(keys(yamldecode(output.dag_yaml).vendor__orders_raw.params), "loop")
+      && yamldecode(output.dag_yaml).vendor__orders_raw__nightly.tasks[0].conf == { mode = "incremental" }
+    )
+    error_message = "Nothing loops: the main DAG has no loop param, and the trigger's conf no loop."
+  }
 }
 
 run "extra_looping_schedule_gives_the_main_dag_a_loop_route" {

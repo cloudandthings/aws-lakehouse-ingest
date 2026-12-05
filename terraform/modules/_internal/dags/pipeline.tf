@@ -232,8 +232,11 @@ locals {
       tasks = [merge(local.pipeline_trigger_base, {
         task_id        = "trigger"
         trigger_dag_id = "${var.source_id}__${local.p.name}"
+        # Only keys the main DAG has params for: Airflow adds any other conf key as a new param,
+        # silently. loop exists when something loops; page_size (validated) with the snapshot.
         conf = merge(
-          { mode = e.mode, loop = e.loop },
+          { mode = e.mode },
+          local.pipeline_loop ? { loop = e.loop } : {},
           e.page_size == null ? {} : { page_size = e.page_size },
         )
       })]

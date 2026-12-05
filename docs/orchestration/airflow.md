@@ -65,7 +65,7 @@ that is not a positive integer fails the task. The silver task waits for whichev
 (`none_failed`).
 
 An extra schedule's trigger DAG `<source_id>__<name>__<key>` starts the main DAG with
-`conf = { mode, loop, page_size }`; the main DAG's `max_active_runs = 1` queues a triggered run behind
+`conf = { mode, loop, page_size }` (`loop` when anything loops, `page_size` when set); the main DAG's `max_active_runs = 1` queues a triggered run behind
 an active one, so a table never ingests twice at once.
 
 ## Re-runs

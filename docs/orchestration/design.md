@@ -495,7 +495,9 @@ references, never values, so it is safe to show in the Airflow UI.
   rendering the route on every main DAG to reject `windows` there. Rejected: a task on every DAG
   for a conf only a hand-written trigger could send, which fails anyway.
 - **Extra schedules are trigger DAGs**: each `extra_schedules` entry renders
-  `<source_id>__<name>__<key>`, which starts the main DAG with `conf = { mode, loop, page_size }`.
+  `<source_id>__<name>__<key>`, which starts the main DAG with `conf = { mode, loop, page_size }` (`loop` only when the main
+  DAG has the param, `page_size` only when set: a conf key the DAG has no param for would be
+  added as a new param, silently).
   The triggered run queues behind any active run, so one pipeline never ingests twice at once (the
   db example's `stock_movements`, incremental every 15 minutes plus a weekly paged full snapshot,
   is the case). *Considered:* a main DAG per schedule (two DAGs could ingest one pipeline at once)

@@ -199,7 +199,7 @@ variable "schedule" {
 }
 
 variable "extra_schedules" {
-  description = "More schedules for the same table, e.g. incremental every 15 minutes plus a weekly full reload: { <key> = { cron, timezone (default UTC), mode (incremental | full), loop, page_size (kind db only) } }. Each renders a trigger DAG <source_id>__<name>__<key> that starts the main DAG with conf { mode, loop, page_size }; the main DAG's max_active_runs = 1 queues a triggered run behind an active one, so the table never ingests twice at once. The key makes part of a DAG id: letters, digits, dashes and single underscores. Typed any so an unknown attribute fails rather than being dropped."
+  description = "More schedules for the same table, e.g. incremental every 15 minutes plus a weekly full reload: { <key> = { cron, timezone (default UTC), mode (incremental | full), loop, page_size (kind db only) } }. Each renders a trigger DAG <source_id>__<name>__<key> that starts the main DAG with conf { mode, loop, page_size } (loop when anything loops, page_size when set); the main DAG's max_active_runs = 1 queues a triggered run behind an active one, so the table never ingests twice at once. The key makes part of a DAG id: letters, digits, dashes and single underscores. Typed any so an unknown attribute fails rather than being dropped."
   type        = any
   default     = {}
   nullable    = false
