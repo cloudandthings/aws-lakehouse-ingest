@@ -160,6 +160,7 @@ module "parallel" {
 
 module "drain_loop" {
   source = "../drain_loop"
+
   function_name       = module.function.function_name
   function_arn        = module.function.function_arn
   role_arn            = local.state_machine_role_arn
