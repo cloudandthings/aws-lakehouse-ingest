@@ -24,7 +24,6 @@ def ingest_needed(run_date: str, force_ingest: bool | str = False) -> bool:
 def ingest_route(
     mode: str,
     windows: Any = None,
-    tables: Any = None,
     window_start: Any = None,
     window_end: Any = None,
     loop: bool | str = False,
@@ -33,7 +32,7 @@ def ingest_route(
     """The branch after `ingest_needed`: `ingest` (one invocation of the function) unless one of these applies.
 
     - `ingest_windows` (start the windowed-backfill state machine) when `windows` is set: a db
-      pipeline's main DAG, or the source's manual DAG, rendered only with that state machine.
+      pipeline's main DAG, rendered only with that state machine.
     - `ingest_snapshot` (start the paged-snapshot state machine) for a full run with `page_size`: a
       db pipeline's main DAG, rendered only with that state machine. For any other mode `page_size`
       is ignored, as `loop` is: a schedule's page_size is the param's default for every run.
@@ -43,12 +42,12 @@ def ingest_route(
 
     The arguments are the params as Jinja renders them with `tojson` (or the values themselves). The
     backfill state machine plans one table's whole cursor range into `windows` windows
-    (docs/db/modes.md), so it needs `mode` backfill, exactly one table (a pipeline is one: its route
-    passes no `tables`) and no `window_start`/`window_end`; anything else fails the task.
+    (docs/db/modes.md), so it needs `mode` backfill and no `window_start`/`window_end` (a pipeline is
+    one table); anything else fails the task.
     """
     count = _json(windows)
     if count is not None:
-        return _windows_route(mode, count, windows, tables, window_start, window_end)
+        return _windows_route(mode, count, windows, window_start, window_end)
     if mode == "full" and _json(page_size) is not None:
         size = _json(page_size)
         if not _positive_int(size):
@@ -57,15 +56,11 @@ def ingest_route(
     return "ingest_loop" if _flag(loop, "loop") and mode == "incremental" else "ingest"
 
 
-def _windows_route(mode: str, count: Any, windows: Any, tables: Any, window_start: Any, window_end: Any) -> str:
+def _windows_route(mode: str, count: Any, windows: Any, window_start: Any, window_end: Any) -> str:
     if mode != "backfill":
         raise ValueError(f"windows needs mode backfill, got mode {mode!r}")
     if not _positive_int(count):
         raise ValueError(f"windows must be a positive integer, got {windows!r}")
-    if tables is not None:  # the source's manual DAG renders its tables; a pipeline passes none
-        names = _json(tables)
-        if not isinstance(names, list) or len(names) != 1:
-            raise ValueError(f"a windowed backfill runs exactly one table: set tables to one table, got {names!r}")
     if _json(window_start) is not None or _json(window_end) is not None:
         raise ValueError("windows plans the table's whole cursor range: leave window_start and window_end empty")
     return "ingest_windows"
