@@ -345,9 +345,10 @@ input of one module. IAM roles follow one rule: no module creates a role unless 
 
 ### O16. One pipeline per table, grouped by data source
 
-**Status:** decided 2026-12-03, being built: the `data_source` module (api and db) and the `pipeline`
-module's configs and main DAG so far. Until it is complete, O1, O8, O10, O14 and O15 describe
-the examples and `legacy_pipeline`; each carries a pointer here for the part this decision replaces. Terms are the
+**Status:** decided 2026-12-03, built: the `data_source` and `pipeline` modules, with the per-source module
+(`legacy_pipeline`), schedule groups, the `<source_id>__manual` DAG, the shared silver map and custom job,
+the `silver__<source_id>` pool and `CONFIG_JSON` rendering removed. O1, O8, O10, O14 and O15 are kept as history,
+each with a pointer here for the part this decision replaces. Terms are the
 [glossary](../glossary.md)'s: source system, data source, kind, pipeline, custom ingestion, dlt
 pipeline name.
 
