@@ -49,7 +49,7 @@ docs/
 | Write or run a silver job | [bronze-contract.md](bronze-contract.md), then [silver/configuration.md](silver/configuration.md) and [silver/scd2.md](silver/scd2.md) |
 | Know what type a database column lands as | [db/types.md](db/types.md) |
 | Size a function's memory or timeout | [deployment.md](deployment.md#function-settings), [deployment.md](deployment.md#memory-sizing) |
-| Onboard a source end to end (bronze, silver, DAGs) | `pipeline` in [../terraform/README.md](../terraform/README.md#pipelines-pipeline), render with `mise run tf:configs`, then [orchestration/airflow.md](orchestration/airflow.md) |
+| Onboard a source end to end (bronze, silver, DAGs) | a `data_source` and a `pipeline` per table in [../terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline), render with `mise run tf:configs`, then [orchestration/airflow.md](orchestration/airflow.md) |
 | Understand the Terraform, or walk through an example | [terraform.md](terraform.md), then [../terraform/examples/api/](../terraform/examples/api/platform.tf) or [../terraform/examples/db/](../terraform/examples/db/platform.tf) |
 | Deploy with Terraform | [../terraform/README.md](../terraform/README.md), with [deployment.md](deployment.md) |
 | Deploy the Airflow scaffolding, re-run a date | [orchestration/airflow.md](orchestration/airflow.md) |
@@ -68,7 +68,7 @@ docs/
 | [data-engineering-concepts.md](data-engineering-concepts.md) | The data engineering patterns this repo implements (medallion layers, ELT, raw fidelity, cursors, load modes, at-least-once, completeness markers, SCD2, deletes, idempotency, Iceberg maintenance, run dates, re-runs), the choice made for each, and the patterns deliberately not used. A map into the other docs |
 | [glossary.md](glossary.md) | The project's terms (data source, pipeline, cleaning, sentinel, rescued data, conforming...) and the synonyms to avoid |
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
-| [terraform.md](terraform.md) | Orientation to `terraform/`: the module layers, what one source becomes, rendered documents, names, environments, deploying, day-to-day changes. Worked examples: `terraform/examples/api/`, `terraform/examples/db/` |
+| [terraform.md](terraform.md) | Orientation to `terraform/`: the module layers, what a data source and a pipeline become, rendered documents, names, environments, deploying, day-to-day changes. Worked examples: `terraform/examples/api/`, `terraform/examples/db/` |
 | [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lake platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |
 | [silver/configuration.md](silver/configuration.md) | The silver Glue job `silver_glue`: job arguments, every config key, expressions, quarantine, schema evolution |
 | [silver/scd2.md](silver/scd2.md) | What a run writes: write modes, `scd2` columns and history, deletes and tombstones |
@@ -82,7 +82,7 @@ docs/
 | [orchestration/airflow.md](orchestration/airflow.md) | Deploying `deploy/airflow/` (loader, `defaults.yml`, `ingest_needed`), DAG params, re-runs, pools, Assets, `mise run tf:configs` |
 | [silver/maintenance.md](silver/maintenance.md) | The `iceberg_maintenance` Glue job: arguments, per-table steps, retention overrides |
 | [silver/design.md](silver/design.md) | Shared config-driven Glue job and custom jobs, config keys, SCD2 (`_valid_from`/`_valid_to`, tombstones, late arrivals), Iceberg layout, quarantine, maintenance job, column cleaning (S12), spike SP1 |
-| [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, `CONFIG_JSON`, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lake_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
+| [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, the config in the event, one pipeline per table, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lake_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
 
 **REST API sources (`bronze_api`)**
 
