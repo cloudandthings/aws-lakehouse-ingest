@@ -1,8 +1,8 @@
 # Deploying on Lambda
 
-Build one image per package (and per architecture, for api) and use it for every source
-of that package. A source is a config document plus a function; Terraform passes the
-config in the function's `CONFIG_JSON`.
+Build one image per package (and per architecture, for api) and use it for every data source
+of that package. A data source is a connection plus one shared function; each pipeline (one
+table) sends its own config in the event, so a function carries no table and no config.
 
 ## Function settings
 
@@ -13,29 +13,29 @@ config in the function's `CONFIG_JSON`.
 | Timeout | 900 s | 900 s; at least the margin plus the slowest page | Split loading uses the remaining time; runs that cannot stop early must finish in it |
 | Memory | Start at 1–2 GB; measure. A page is held several times over (bytes, text, parsed, Arrow): size to the largest page | ~1 GB covers the fixed cost; measure the largest table ([Memory sizing](#memory-sizing)) | |
 | Ephemeral storage | 2–10 GB | 2–10 GB | dlt buffers files in `/tmp` before upload |
-| Reserved concurrency | **1** per incremental function | **1** per incremental function | Two concurrent runs of one pipeline both read state, and the last writer wins |
+| Reserved concurrency | The data source's `max_concurrency` (default **1**) | The data source's `max_concurrency` (default **1**) | The backstop to the Airflow pool: a source is never hit by more ingestions than that. Two concurrent runs of one pipeline would both read state, and the last writer wins; the main DAG's `max_active_runs = 1` prevents it |
 | Network | Outbound to the API | VPC with a route to the database, and to S3 and Secrets Manager (endpoints or NAT) | |
-| IAM | List/read/write the bronze and quarantine prefixes (and read `CONFIG_URI` if the config lives there); `secretsmanager:GetSecretValue` on the referenced secrets | Same, bronze prefix only (incl. `_manifests`) | Confirm the minimal S3 action set on the first real-S3 run |
+| IAM | List/read/write the data source's bronze prefix and its pipelines' quarantine folders (and read `CONFIG_URI` if the config lives there); `secretsmanager:GetSecretValue` on the referenced secrets | Same, bronze prefix only (incl. `_manifests`) | Confirm the minimal S3 action set on the first real-S3 run |
 
 ## Environment
 
-A deployed function gets its config **only** through `CONFIG_JSON`, rendered by Terraform from
-the source's `pipeline` module block. The handlers also accept the event's `config` and
-`CONFIG_URI` (below); those exist for tests and ad hoc runs, and no Terraform module uses them
-([open-items.md](open-items.md) item 10).
+A deployed function gets its config **only** in the event's `config`: each pipeline's DAG sends the
+bronze config Terraform rendered from its module block, and the state machines forward it into every
+payload they build. The handlers also accept `CONFIG_JSON` and `CONFIG_URI` (below); those exist for
+tests and ad hoc runs, and no Terraform module sets them ([open-items.md](open-items.md) item 10).
 
 | Variable | Meaning |
 |---|---|
-| `CONFIG_JSON` | The source config as inline JSON. Read first: it wins over the event's `config` and over `CONFIG_URI`, and `source_id` is then optional. Invalid JSON fails with `ConfigError` naming the variable. |
-| `CONFIG_URI` | Where `source_id` configs live (fsspec URL, e.g. `s3://config-bucket/sources`); config is read from `${CONFIG_URI}/${source_id}.json`. Required with `source_id` when neither `CONFIG_JSON` nor the event's `config` is given. The Terraform modules do not set it. |
+| `CONFIG_JSON` | The source config as inline JSON, for a function run outside the Terraform modules. Read first: it wins over the event's `config` and over `CONFIG_URI`, and `source_id` is then optional. Invalid JSON fails with `ConfigError` naming the variable. Not set by Terraform. |
+| `CONFIG_URI` | Where `source_id` configs live (fsspec URL, e.g. `s3://config-bucket/sources`); config is read from `${CONFIG_URI}/${source_id}.json`. Required with `source_id` when neither `CONFIG_JSON` nor the event's `config` is given. Not set by Terraform. |
 | `SAFETY_MARGIN_S` | Seconds kept free before the Lambda timeout. Default 120; the budget is never under 60 s. |
 | `LOG_LEVEL` | Default `INFO`. |
 | `ORACLE_CLIENT_LIB_DIR` | db image only, set by the image: Instant Client directory. When set, oracledb enters thick mode at import and a broken client fails the cold start. |
 | `DATA_WRITER__COMPRESSION` | Set from `parquet_compression` on every run; don't set it by hand. |
 
-Lambda allows **4 KB of environment variables in total** (not adjustable), so the config
-in `CONFIG_JSON` has to fit beside the other variables. The Terraform modules fail `plan`
-when it does not, measured conservatively as the UTF-8 size of the whole variable map as JSON.
+Lambda allows **4 KB of environment variables in total** (not adjustable). Terraform's environment is
+only `SAFETY_MARGIN_S` and `LOG_LEVEL`, so the config's size no longer counts against it; the modules
+still fail `plan` if the whole variable map outgrows the limit.
 
 Both images set `DLT_DATA_DIR=/tmp/dlt`, `DLT_PROJECT_DIR=/tmp` (only `/tmp` is
 writable) and turn dlt telemetry off.
@@ -87,23 +87,24 @@ real table has **not** been measured yet.
 
 - **Who triggers runs:** Airflow only ([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)).
   The generated DAGs run ingestion and silver; no EventBridge schedule is created, so a
-  source runs on a schedule only through Airflow. The state machines exist for the DAGs
+  pipeline runs on a schedule only through Airflow. The state machines exist for the DAGs
   (or an operator) to start.
-- **Airflow:** the `pipeline` module renders one dag-factory DAG per schedule group
-  (`ingest_needed` → ingest → one Glue task per silver table) plus `<source_id>__manual`,
-  and output the Airflow role's policy ([terraform/README.md](../terraform/README.md#pipelines-pipeline)).
+- **Airflow:** the `pipeline` module renders one dag-factory DAG per table, `<source_id>__<name>`
+  (`ingest_needed` → ingest → the table's silver task), a trigger DAG per extra schedule, and the Airflow
+  role's policy ([terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline)). The data source's
+  Airflow pool `ingest__<source_id>` bounds how many ingestions run against it at once.
   Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
   Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
-- **Steady state:** each schedule group's DAG ingests its tables. Every source with an
-  incremental table has a drain-loop state machine; a group with `loop = true` (split
-  loading) starts it, and it loops while `is_empty` is false. It fixes the run date once (the event's
+- **Steady state:** each pipeline's DAG ingests its table. Every data source has a drain-loop
+  state machine; a pipeline whose schedule has `loop = true` (split loading) starts it, and it
+  loops while `is_empty` is false. It fixes the run date once (the event's
   `partition_date`, else the UTC date the execution started) and passes it to every
   invocation, so a drain that crosses midnight lands in one folder.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
-  the same function execute one at a time. To run windows in parallel, or to run a db
-  paged snapshot, deploy a second function with a copy of the config whose
-  `pipeline_name` differs and no reserved concurrency (`pipeline` with `kind = "db"` does this for you:
-  `<pipeline_name>_parallel`). Backfills never write the cursor, but they still write dlt
+  the same function execute one at a time. Parallel windows and db paged snapshots run on a second
+  function, the data source's parallel function, with no reserved concurrency and the pipeline's
+  `<source_id>__<name>_parallel` config (a copy of its bronze config under another dlt pipeline name,
+  sent in the execution input). Backfills never write the cursor, but they still write dlt
   state rows, so they must never share a pipeline name with a concurrently running
   incremental.
 - **db paged snapshots** run `plan`, a `Map` over the pages, then `finalize`:
@@ -111,21 +112,19 @@ real table has **not** been measured yet.
   plan's `partition_date`.
 - **db windowed backfills** run `plan` (`plan: backfill`), then a `Map` over the windows,
   each a `mode: backfill` invocation: [db_backfill.asl.json.tftpl](../terraform/modules/_internal/bronze_db/templates/db_backfill.asl.json.tftpl).
-  Input `{"source_id", "table", "windows", "partition_date"?}`; every window lands under
+  Input `{"source_id", "table", "windows", "config", "partition_date"?}`; every window lands under
   the plan's `partition_date`. Backfill is stateless and appends, so clear the run date's
   `mode=backfill` partition before re-running a failed execution. Enable it with
-  `db = { backfill_state_machine = true, ... }` on a db `pipeline` (or
-  `backfill_state_machine = true` on a `bronze_db` with its own `pipeline_name` and no
-  reserved concurrency). On a db `pipeline` the manual DAG starts it
-  (`mode` `backfill` with `windows` and one table) and then runs silver; started by hand,
-  trigger the manual DAG afterwards with `mode` `backfill` and that `run_date` to run silver.
+  `backfill_state_machine = { ... }` on the db `data_source`. A manual run of a pipeline's main DAG
+  (`mode` `backfill` with `windows`) starts it and then runs silver; started by hand,
+  trigger the main DAG afterwards with `mode` `backfill` and that `run_date` to run silver.
 - **Every invocation is a cold start** by design: the local working directory is dropped
   and state is restored from S3 each time. A warm container behaves exactly like a cold
   one.
 
 ## Alarms
 
-The source modules create these; each notifies `alarm_actions` (also on return to OK), and
+The modules create these; each notifies `alarm_actions` (also on return to OK), and
 each name starts with the function name.
 
 - Lambda `Errors` per function (`<function_name>-errors`).
@@ -133,26 +132,24 @@ each name starts with the function name.
   on a timed-out one), since state machines run without Airflow too
   (`<function_name>-loop-executionsfailed`, `-loop-executionstimedout`, `-snapshot-failed`,
   `-backfill-failed`).
-- api: a log metric filter on `BrokenPageError` (metric `BrokenPage.<pipeline_name>` in the
+- api: a log metric filter on `BrokenPageError` (metric `BrokenPage.<source_id>`, one per data source, in the
   namespace `bronze_api`, alarm `<function_name>-broken-page`) separates "vendor sent garbage"
   from other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
-- db: the EMF metrics `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` per table
-  (namespace `bronze_db`, dimensions `pipeline` and `table`; alarm
-  `<function_name>-<table>-<metric>`, the table with `_` as `-`, the metric in lower case)
-  ([db/errors.md](db/errors.md)); watch `NullCursorRows`.
+- db: the handler emits the EMF metrics `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` per table
+  (namespace `bronze_db`, dimensions `pipeline` and `table`; [db/errors.md](db/errors.md)); watch
+  `NullCursorRows`. The modules create no alarm on them: the data source does not know its pipelines' tables.
 - Glue jobs get no alarm: they run from Airflow, which reports their failures.
 
 ## Terraform
 
-`terraform/modules/legacy_pipeline` authors a whole pipeline (`kind = "api"` or `"db"`): the
-source, each table's silver config and the Airflow DAGs. It is built from
+`terraform/modules/data_source` authors one access path to a source system (`kind = "api"` or `"db"`): its
+connection, the shared function, IAM, the drain loop, alarms and the ingest pool; for db also the VPC
+security group and the paged-snapshot and windowed-backfill state machines. It is built from
 `terraform/modules/_internal/bronze_api` and `terraform/modules/_internal/bronze_db`, which encode
-this section (function with the config in `CONFIG_JSON`, IAM derived from the config,
-the split-loading loop, alarms; for db also the VPC security group and the
-paged-snapshot and windowed-backfill state machines), and
-`terraform/examples/` deploys the sample pipelines. `terraform/modules/lake_platform` holds
-what they share ([Lake platform](#lake-platform)). See
+this section. `terraform/modules/pipeline` authors one table of it: its bronze ingestion, silver config
+and Airflow DAGs. `terraform/examples/` deploys the sample data sources and pipelines.
+`terraform/modules/lake_platform` holds what they share ([Lake platform](#lake-platform)). See
 [terraform/README.md](../terraform/README.md).
 
 ## Lake platform
@@ -308,13 +305,15 @@ maintenance job).
 ## Operations
 
 - **Re-run a period:** run a `backfill` window. It is append-only, and silver dedups.
-- **Reset a source's cursor:** use a new `pipeline_name`. Its first incremental run
+- **Reset a table's cursor:** use a new pipeline `name` (a standalone function: a new `pipeline_name`). Its first incremental run
   starts from `initial_value`. Do not delete `_dlt_loads/` objects: silver uses them to
   decide which data files are complete. Never delete bronze data prefixes to do this
   either: dlt also wipes local state when its dataset disappears.
-- **Adding a source:** one `pipeline` module block (with its `kind`), in its own `.tf` file,
-  holding the config (it becomes `CONFIG_JSON`), the image (`function.image_uri`), a silver config per table and its schedule
-  groups, all in HCL ([terraform/README.md](../terraform/README.md#one-source-per-file)); then create its Airflow pool (1 slot) and attach its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
+- **Adding a data source:** one `data_source` module block (with its `kind`) in its own `.tf` file, with the
+  connection and the image (`function.image_uri`); then create its Airflow pool (the `pool` output's slots) and attach
+  its `airflow_policy_json`. For a database, run `{"mode": "validate"}` first.
+- **Adding a table:** one `pipeline` module block: its bronze entry, its silver config and its schedule, all in HCL
+  ([terraform/README.md](../terraform/README.md#one-file-per-data-source)).
 - **Upgrading dlt** (pinned at 1.32.0 on purpose): the api envelope relies on
   RESTClient internals (the response hook replacing the default `raise_for_status`,
   and every paginator parsing through `response.json()`), and both packages rely on
