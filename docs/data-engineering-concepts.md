@@ -15,7 +15,7 @@ If you only read one part, read [At a glance](#at-a-glance).
 | Medallion layers | Bronze (raw, S3 Parquet) and silver (cleaned history, Iceberg). Gold lives in another repo. | [1.1](#11-medallion-layers) |
 | ETL or ELT | ELT: land first, transform in Spark later | [1.2](#12-elt-land-first-transform-later) |
 | Lakehouse | Open formats on S3 (Parquet, Iceberg v2), Glue Data Catalog, serverless compute | [1.3](#13-lakehouse-on-open-formats) |
-| Pipeline definition | Config-driven: one config per source, one per silver table; a custom Glue job when config is not enough | [1.4](#14-config-driven-pipelines-with-an-escape-hatch) |
+| Pipeline definition | Config-driven: one pipeline per table (one bronze config, at most one silver config); custom ingestion or a custom Glue job when config is not enough | [1.4](#14-config-driven-pipelines-with-an-escape-hatch) |
 | Source of truth | Terraform renders every runtime config and every DAG | [1.5](#15-infrastructure-as-code-is-the-source-of-truth) |
 | Raw fidelity | API: each record's JSON text, byte for byte. Database: typed columns, source names kept | [2.1](#21-what-raw-means-per-source) |
 | Schema on read or write | API bronze is schema-on-read; database bronze is schema-on-write under a frozen-type contract | [2.2](#22-schema-on-read-schema-on-write-and-schema-contracts) |
@@ -42,7 +42,7 @@ If you only read one part, read [At a glance](#at-a-glance).
 | Table maintenance | Weekly compaction, snapshot expiry, orphan-file cleanup | [4.3](#43-table-maintenance) |
 | Run date | One logical date per run, passed to every component | [5.1](#51-one-logical-run-date) |
 | Re-runs | Ingest only for today; past dates re-run silver only | [5.2](#52-re-runs-ingest-only-for-today) |
-| Concurrency | One writer per pipeline name; one silver writer per source | [5.3](#53-single-writer) |
+| Concurrency | One writer per pipeline name; one silver writer per table; a budget of concurrent ingestions per data source | [5.3](#53-single-writer) |
 | Scheduling | Airflow DAGs; Step Functions only for multi-invocation ingestion; data-aware triggers through Assets | [5.4](#54-orchestration-split-airflow-and-step-functions) |
 
 ## 1. Architecture
@@ -95,13 +95,17 @@ More: [silver/design.md S6](silver/design.md#s6-iceberg-v2-one-database-one-buck
 ### 1.4 Config-driven pipelines with an escape hatch
 
 A metadata-driven (config-driven) pipeline is generic code steered by a document per
-source, instead of code per source.
+table, instead of code per table. A **data source** (one access path to a source system) holds the
+connection and the shared function; a **pipeline** is one table of it.
 
-- One **bronze config** per source: endpoints or tables, cursors, auth, chunking. Strict:
-  an unknown key fails.
-- One **silver config** per table: columns, key, cursor, write mode, filters, derived
+- One **bronze config** per pipeline: the data source's connection plus the table's endpoint or
+  query, cursor and chunking. Strict: an unknown key fails.
+- One **silver config** per pipeline: columns, key, cursor, write mode, filters, derived
   columns. One shared Glue job runs every silver config.
-- When config cannot express a source's silver, it gets **its own Glue job**. That job
+- When config cannot express a table's bronze (an API the shared function cannot authenticate against
+  or paginate), the pipeline points at **its own Lambda function** (custom ingestion), which must land
+  exactly what the shared function would ([bronze-contract.md](bronze-contract.md#custom-ingestion)).
+- When config cannot express a table's silver, the pipeline gets **its own Glue job**. That job
   receives the same arguments and imports the same library (the completeness-aware
   reader, the SCD2 merge, the quarantine writer), so it keeps the same guarantees.
   A plug-in hook inside the shared job was rejected.
@@ -119,9 +123,9 @@ More: [api/configuration.md](api/configuration.md), [db/configuration.md](db/con
 
 ### 1.5 Infrastructure as code is the source of truth
 
-A pipeline is one Terraform block (the `pipeline` module, `kind = "api"` or `"db"`). Terraform renders
-every runtime document from it: the bronze config (into the Lambda's `CONFIG_JSON`
-environment variable), each table's silver config (into the Glue job arguments), and the
+A data source is one Terraform block (the `data_source` module, `kind = "api"` or `"db"`) and each
+of its tables a `pipeline` block. Terraform renders every runtime document from them: the bronze config
+(inline in the event its DAG sends), the silver config (into the Glue job arguments), and the
 Airflow DAG YAML. Each runtime still validates its own config, and `mise run tf:configs`
 runs those validators on the rendered documents before anything is applied.
 
@@ -567,19 +571,21 @@ under the old date.
 
 So every DAG starts with `ingest_needed`, which skips ingestion unless `run_date` is
 today, and the silver tasks run anyway (`trigger_rule: none_failed`). Re-running a past
-date re-runs silver only. The manual DAG has `force_ingest` for the rare deliberate case.
+date re-runs silver only. The DAG has a `force_ingest` param for the rare deliberate case.
 
 More: [orchestration/design.md O5](orchestration/design.md#o5-re-runs-ingestion-only-for-today).
 
 ### 5.3 Single writer
 
 - **One concurrent run per pipeline name.** Two runs would read the same state and the
-  last writer would win. Ingestion functions have a reserved concurrency of 1; paged
-  snapshots and parallel backfill windows use a separate function with its own
-  `pipeline_name` (a db `pipeline` creates it as `<pipeline_name>_parallel`).
-- **One silver writer per source.** Every silver Glue task of a source runs in an Airflow
-  pool of one slot, so two DAG runs never write the same source's tables at once; Iceberg
-  commit retries cover what is left.
+  last writer would win. Each pipeline's main DAG has `max_active_runs = 1` (an extra schedule's
+  trigger queues behind an active run); paged snapshots and parallel backfill windows use a separate
+  function with their own `pipeline_name` (`<source_id>__<name>_parallel`).
+- **A budget per data source.** Every ingestion of every pipeline of a data source takes a slot in its
+  Airflow pool (`max_concurrency`, default 1), and the shared function's reserved concurrency backs
+  it up, so the source system is never hit by more ingestions than that.
+- **One silver writer per table.** A silver table belongs to one pipeline, whose main DAG runs one at
+  a time; Iceberg commit retries cover what is left.
 
 More: [deployment.md](deployment.md#orchestration).
 
@@ -591,9 +597,8 @@ More: [deployment.md](deployment.md#orchestration).
   invocation: the drain loop, paged snapshots and windowed backfills. They can run
   without Airflow.
 - **Airflow is the only scheduler** (no EventBridge schedules), so two schedulers never
-  both run a source. The drain loop exists for every source with an incremental table; a
-  schedule group's `loop` flag only chooses whether its DAG starts it or invokes the Lambda
-  once.
+  both run a pipeline. The drain loop exists for every data source; a schedule's `loop` flag only
+  chooses whether the pipeline's DAG starts it or invokes the Lambda once.
 - **Data-aware scheduling:** each silver Glue task emits an Airflow Asset for its table,
   so downstream DAGs trigger on data rather than on a clock.
 

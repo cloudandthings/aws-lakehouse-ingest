@@ -36,9 +36,10 @@ What has not been validated yet, across both packages.
    source has run on a schedule yet. To run: [SP2](#sp2-airflow-3).
 10. **Handler config fallbacks:** both bronze handlers still accept config inline in the
    event (`config`) or from `${CONFIG_URI}/${source_id}.json`, besides `CONFIG_JSON`.
-   Terraform sets only `CONFIG_JSON` (HCL in the module block is the only deployed config
+   Terraform sets none of the three on the function: each pipeline's DAG sends its config in
+   the event (HCL in the module block is the only deployed config
    input, [orchestration O14](orchestration/design.md#o14-hcl-in-the-module-block-is-the-only-config-input-supersedes-config_dir)),
-   and the tests rely on the other two. Decide whether to remove them (keeping a test-only
+   and the tests rely on `CONFIG_JSON` and `CONFIG_URI`. Decide whether to remove them (keeping a test-only
    path) so a deployed function cannot be configured outside Terraform.
 
 ## Spikes to run
@@ -110,16 +111,16 @@ The Glue checks need SP1's environment.
 **Steps.**
 
 1. Deploy the scaffolding and one pipeline's DAG YAML as in
-   [airflow.md](orchestration/airflow.md#deploying-the-scaffolding), and create the pool
-   `silver__<source_id>` with 1 slot.
+   [airflow.md](orchestration/airflow.md#deploying-the-scaffolding), and create the data
+   source's pool `ingest__<source_id>` with the slots its `pool` output gives.
 2. **Scheduled run**: let one run fire, or trigger the scheduled DAG. Check the rendered
    template fields (Rendered Template tab) of `ingest` (`partition_date`) and a silver task
    (`--partition_date`): today's UTC date.
-3. **Manual run without `run_date`**: same check on `<source_id>__manual`. The param itself
+3. **Manual run without `run_date`**: same check on a manual run of the main DAG `<source_id>__<name>`. The param itself
    stays empty; only the templated fields fall back to `run_after`.
 4. **Manual run with a past `run_date`**: `ingest_needed` returns false, `ingest` is skipped, the
    silver tasks run (`none_failed`) and render that date.
-5. **Assets**: after a silver task succeeds, the Asset `silver.<source_id>__<table>` shows an
+5. **Assets**: after a silver task succeeds, the Asset `silver.<source_id>__<name>` shows an
    event; a DAG scheduled on it starts.
 
 **Outcomes.** All pass: mark the SP2 facts in
