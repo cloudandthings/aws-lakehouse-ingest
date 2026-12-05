@@ -62,27 +62,27 @@ locals {
     ])
   }
 
-  pipeline_ingest_snapshot = !local.pipeline_snapshot ? null : merge(local.aws_conn, {
-    task_id             = "ingest_snapshot"
+  # Every state machine ingest: deferred while it runs, holding its ingest pool slot (the pool
+  # counts deferred tasks), waited for up to ingest_timeout_min.
+  pipeline_sfn_base = merge(local.aws_conn, {
     operator            = local.sfn_operator
-    state_machine_arn   = local.p.snapshot_arn
-    state_machine_input = local.pipeline_parallel_input.page_size
     deferrable          = true
     waiter_delay        = 60
     waiter_max_attempts = var.airflow.ingest_timeout_min
     pool                = local.p.pool
+  })
+
+  pipeline_ingest_snapshot = !local.pipeline_snapshot ? null : merge(local.pipeline_sfn_base, {
+    task_id             = "ingest_snapshot"
+    state_machine_arn   = local.p.snapshot_arn
+    state_machine_input = local.pipeline_parallel_input.page_size
     dependencies        = ["ingest_route"]
   })
 
-  pipeline_ingest_windows = !local.pipeline_windows ? null : merge(local.aws_conn, {
+  pipeline_ingest_windows = !local.pipeline_windows ? null : merge(local.pipeline_sfn_base, {
     task_id             = "ingest_windows"
-    operator            = local.sfn_operator
     state_machine_arn   = local.p.backfill_arn
     state_machine_input = local.pipeline_parallel_input.windows
-    deferrable          = true
-    waiter_delay        = 60
-    waiter_max_attempts = var.airflow.ingest_timeout_min
-    pool                = local.p.pool
     dependencies        = ["ingest_route"]
   })
 
@@ -98,9 +98,8 @@ locals {
     dependencies = [local.pipeline_after]
   })
 
-  pipeline_ingest_loop = merge(local.aws_conn, {
+  pipeline_ingest_loop = merge(local.pipeline_sfn_base, {
     task_id           = "ingest_loop"
-    operator          = local.sfn_operator
     state_machine_arn = local.p.drain_loop_arn
     # A custom pipeline names its own function: the drain loop is the data source's, shared.
     state_machine_input = (
@@ -108,11 +107,7 @@ locals {
       ? "{\"function\": ${jsonencode(local.p.function_arn)}, \"event\": ${local.pipeline_event}}"
       : "{\"event\": ${local.pipeline_event}}"
     )
-    deferrable          = true
-    waiter_delay        = 60
-    waiter_max_attempts = var.airflow.ingest_timeout_min
-    pool                = local.p.pool
-    dependencies        = [local.pipeline_after]
+    dependencies = [local.pipeline_after]
   })
 
   pipeline_ingest_tasks = concat(
@@ -121,6 +116,9 @@ locals {
     local.pipeline_snapshot ? ["ingest_snapshot"] : [],
     local.pipeline_windows ? ["ingest_windows"] : [],
   )
+
+  # The shared job's sizing: the silver config's `glue` (decoded once; a custom job's config is its script's).
+  pipeline_silver_glue = try(jsondecode(local.p.silver.config).glue, {})
 
   pipeline_silver = try(local.p.silver, null) == null ? null : merge(local.aws_conn, {
     task_id  = "silver__${local.p.name}"
@@ -151,9 +149,9 @@ locals {
     # keeps its own sizing: its config is the script's, not a silver config.
     local.p.silver.custom ? {} : {
       run_job_kwargs = {
-        WorkerType      = try(jsondecode(local.p.silver.config).glue.worker_type, "G.1X")
-        NumberOfWorkers = try(jsondecode(local.p.silver.config).glue.workers, 2)
-        Timeout         = try(jsondecode(local.p.silver.config).glue.timeout_min, 60)
+        WorkerType      = try(local.pipeline_silver_glue.worker_type, "G.1X")
+        NumberOfWorkers = try(local.pipeline_silver_glue.workers, 2)
+        Timeout         = try(local.pipeline_silver_glue.timeout_min, 60)
       }
     },
     var.airflow.silver_pool == null ? {} : {

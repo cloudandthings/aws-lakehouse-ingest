@@ -697,6 +697,22 @@ run "silver_task" {
   }
 }
 
+run "silver_task_sizing_from_the_config" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")), {
+      glue = { worker_type = "G.2X", workers = 4, timeout_min = 90 }
+    }) }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].run_job_kwargs == { WorkerType = "G.2X", NumberOfWorkers = 4, Timeout = 90 }
+    error_message = "The shared job's run takes its worker type, count and timeout from the silver config's glue (S9)."
+  }
+}
+
 run "silver_pool_and_delivery_overrides" {
   command = plan
 
