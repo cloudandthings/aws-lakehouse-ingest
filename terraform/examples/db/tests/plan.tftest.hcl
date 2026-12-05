@@ -45,23 +45,45 @@ run "plan" {
   command = plan
 
   assert {
-    condition     = jsondecode(output.configs.inventory).bucket_url == "s3://test-lake/bronze" && jsondecode(output.configs.inventory).dataset_name == "inventory"
+    condition     = jsondecode(output.configs.inventory__warehouses).bucket_url == "s3://test-lake/bronze" && jsondecode(output.configs.inventory__warehouses).dataset_name == "inventory"
     error_message = "Terraform sets bucket_url (the lake's bronze root) and dataset_name (the source_id)."
   }
 
   assert {
-    condition     = jsondecode(output.configs.inventory_parallel).pipeline_name == "inventory_parallel"
-    error_message = "Paged snapshots and windowed backfills run under their own pipeline_name."
+    condition = alltrue([for name in ["stock_movements", "warehouses"] :
+      jsondecode(output.configs["inventory__${name}"]).pipeline_name == "inventory__${name}" && length(jsondecode(output.configs["inventory__${name}"]).tables) == 1
+    ])
+    error_message = "One bronze config per table, each with its own derived dlt pipeline name and one table."
   }
 
   assert {
-    condition     = toset(keys(yamldecode(output.dags.inventory))) == toset(["inventory__incremental", "inventory__nightly_full", "inventory__weekly_full", "inventory__manual"])
-    error_message = "One DAG per schedule group, plus the manual DAG."
+    condition = alltrue([for name in ["stock_movements", "warehouses"] :
+      jsondecode(output.configs["inventory__${name}_parallel"]).pipeline_name == "inventory__${name}_parallel"
+    ])
+    error_message = "Paged snapshots and windowed backfills run under each pipeline's own <source_id>__<name>_parallel."
   }
 
   assert {
-    condition     = output.backfill_state_machine_arn != null
-    error_message = "The windowed-backfill state machine is on."
+    condition     = toset(keys(output.dags)) == toset(["inventory__stock_movements", "inventory__warehouses", "iceberg_maintenance"])
+    error_message = "One DAG file per table, plus the platform's maintenance DAG."
+  }
+
+  assert {
+    condition     = toset(keys(yamldecode(output.dags.inventory__stock_movements))) == toset(["inventory__stock_movements", "inventory__stock_movements__weekly_full"])
+    error_message = "stock_movements: its main DAG and the weekly_full trigger DAG."
+  }
+
+  assert {
+    condition     = yamldecode(output.dags.inventory__stock_movements).inventory__stock_movements__weekly_full.tasks[0].conf == { mode = "full", loop = false, page_size = 500000 }
+    error_message = "The weekly trigger starts a paged full snapshot."
+  }
+
+  assert {
+    condition = (
+      [for t in yamldecode(output.dags.inventory__stock_movements).inventory__stock_movements.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_loop", "ingest_snapshot", "ingest_windows", "silver__stock_movements"]
+      && [for t in yamldecode(output.dags.inventory__warehouses).inventory__warehouses.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_snapshot", "silver__warehouses"]
+    )
+    error_message = "stock_movements routes to the drain loop and both state machines; warehouses (no cursor) never backfills."
   }
 
   assert {
@@ -70,7 +92,17 @@ run "plan" {
   }
 
   assert {
-    condition     = keys(yamldecode(output.dags.iceberg_maintenance)) == ["iceberg_maintenance"] && output.airflow_policy_json.iceberg_maintenance != null
+    condition     = output.pools == { ingest__inventory = 1 }
+    error_message = "One ingest pool for the data source, sized by max_concurrency."
+  }
+
+  assert {
+    condition     = toset(keys(output.airflow_policies)) == toset(["inventory", "iceberg_maintenance"])
+    error_message = "Policies: the data source's (function and state machines) and the maintenance DAG's."
+  }
+
+  assert {
+    condition     = keys(yamldecode(output.dags.iceberg_maintenance)) == ["iceberg_maintenance"] && output.airflow_policies.iceberg_maintenance != null
     error_message = "The platform's weekly maintenance DAG is rendered and checked with the pipelines' DAGs."
   }
 }

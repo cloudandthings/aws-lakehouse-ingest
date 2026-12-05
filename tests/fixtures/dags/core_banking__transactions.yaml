@@ -1,0 +1,209 @@
+# Rendered by terraform/modules/pipeline (tests/db.tftest.hcl asserts it still is); test data for
+# the DagBag tests in tests/orchestration/test_airflow.py. Regenerate from the run's dag_yaml output.
+"core_banking__transactions":
+  "catchup": false
+  "description": "core_banking.transactions: incremental on */15 * * * *; manual runs
+    (backfill, ad hoc full reload, silver for a past run_date) through the params."
+  "max_active_runs": 1
+  "params":
+    "force_ingest":
+      "__type__": "airflow.sdk.Param"
+      "default": false
+      "description": "Ingest even though run_date is not today (re-landing a past
+        date's full snapshot)."
+      "type": "boolean"
+    "loop":
+      "__type__": "airflow.sdk.Param"
+      "default": true
+      "description": "Drain an incremental run through the drain loop (ignored for
+        any other mode)."
+      "type": "boolean"
+    "mode":
+      "__type__": "airflow.sdk.Param"
+      "default": "incremental"
+      "description": "Bronze mode to ingest, and the bronze mode folder silver reads.
+        mode=backfill needs window_start and window_end."
+      "enum":
+      - "incremental"
+      - "full"
+      - "backfill"
+    "page_size":
+      "__type__": "airflow.sdk.Param"
+      "default": null
+      "description": "mode=full: rows per page of a paged snapshot, many pages in
+        parallel on the paged-snapshot state machine (ignored for any other mode)."
+      "minimum": 1
+      "type":
+      - "null"
+      - "integer"
+    "run_date":
+      "__type__": "airflow.sdk.Param"
+      "default": null
+      "description": "Run date YYYY-MM-DD (default: the UTC date of the run). Ingestion
+        runs only for today (UTC); a past date re-runs silver for that date's bronze."
+      "format": "date"
+      "type":
+      - "null"
+      - "string"
+    "window_end":
+      "__type__": "airflow.sdk.Param"
+      "default": null
+      "description": "mode=backfill: window end (exclusive)."
+      "type":
+      - "null"
+      - "string"
+      - "integer"
+    "window_start":
+      "__type__": "airflow.sdk.Param"
+      "default": null
+      "description": "mode=backfill: window start (inclusive), ISO-8601 or an integer
+        cursor."
+      "type":
+      - "null"
+      - "string"
+      - "integer"
+    "windows":
+      "__type__": "airflow.sdk.Param"
+      "default": null
+      "description": "mode=backfill: split the table's whole cursor range into this
+        many windows and run them in parallel on the windowed-backfill state machine.
+        Leave window_start and window_end empty."
+      "minimum": 1
+      "type":
+      - "null"
+      - "integer"
+  "schedule": "*/15 * * * *"
+  "start_date": "2026-01-01"
+  "tags":
+  - "source:core_banking"
+  - "source_system:core_banking"
+  - "kind:db"
+  - "bronze:standard"
+  "tasks":
+  - "ignore_downstream_trigger_rules": false
+    "op_kwargs":
+      "force_ingest": "{{ params.force_ingest }}"
+      "run_date": "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))
+        }}"
+    "operator": "airflow.providers.standard.operators.python.ShortCircuitOperator"
+    "python_callable": "lake_airflow.ingest_needed"
+    "task_id": "ingest_needed"
+  - "dependencies":
+    - "ingest_needed"
+    "op_kwargs":
+      "loop": "{{ params.loop }}"
+      "mode": "{{ params.mode }}"
+      "page_size": "{{ params.page_size | tojson }}"
+      "windows": "{{ params.windows | tojson }}"
+    "operator": "airflow.providers.standard.operators.python.BranchPythonOperator"
+    "python_callable": "lake_airflow.ingest_route"
+    "task_id": "ingest_route"
+  - "botocore_config":
+      "connect_timeout": 30
+      "read_timeout": 960
+      "retries":
+        "total_max_attempts": 1
+      "tcp_keepalive": true
+    "dependencies":
+    - "ingest_route"
+    "function_name": "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking"
+    "operator": "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
+    "payload": "{\"source_id\": \"core_banking\", \"mode\": \"{{ params.mode }}\",
+      \"window_start\": {{ params.window_start | tojson }}, \"window_end\": {{ params.window_end
+      | tojson }}, \"partition_date\": \"{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))
+      }}\", \"config\": {% raw %}{\"bucket_url\":\"s3://bronze-bucket/bronze\",\"connection\":{\"auth\":{\"type\":\"password\"},\"database\":\"CoreBanking\",\"dialect\":\"mssql\",\"driver_options\":{\"Encrypt\":\"yes\"},\"host\":\"sql01.corp.example\",\"isolation_level\":\"READ
+      COMMITTED\",\"naive_timezone\":\"Africa/Johannesburg\",\"password\":{\"key\":\"password\",\"secret_id\":\"ingest/core_banking\"},\"port\":1433,\"username\":{\"key\":\"username\",\"secret_id\":\"ingest/core_banking\"}},\"dataset_name\":\"core_banking\",\"pipeline_name\":\"core_banking__transactions\",\"tables\":[{\"chunking\":{\"order_by\":[\"UpdatedAt\",\"TransactionId\"],\"page_size\":200000,\"strategy\":\"keyset\"},\"cursor\":{\"column\":\"UpdatedAt\",\"initial_value\":\"2020-01-01T00:00:00Z\",\"lag\":300,\"type\":\"timestamp\"},\"name\":\"transactions\",\"primary_key\":[\"TransactionId\"],\"schema\":\"dbo\",\"table\":\"Transactions\",\"where\":\"BranchCode
+      \\u003c\\u003e 'TEST'\"}]}{% endraw %}}"
+    "pool": "ingest__core_banking"
+    "task_id": "ingest"
+  - "deferrable": true
+    "dependencies":
+    - "ingest_route"
+    "operator": "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+    "pool": "ingest__core_banking"
+    "state_machine_arn": "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-loop"
+    "state_machine_input": "{\"event\": {\"source_id\": \"core_banking\", \"mode\":
+      \"{{ params.mode }}\", \"window_start\": {{ params.window_start | tojson }},
+      \"window_end\": {{ params.window_end | tojson }}, \"partition_date\": \"{{ (params.run_date
+      or dag_run.run_after.strftime('%Y-%m-%d')) }}\", \"config\": {% raw %}{\"bucket_url\":\"s3://bronze-bucket/bronze\",\"connection\":{\"auth\":{\"type\":\"password\"},\"database\":\"CoreBanking\",\"dialect\":\"mssql\",\"driver_options\":{\"Encrypt\":\"yes\"},\"host\":\"sql01.corp.example\",\"isolation_level\":\"READ
+      COMMITTED\",\"naive_timezone\":\"Africa/Johannesburg\",\"password\":{\"key\":\"password\",\"secret_id\":\"ingest/core_banking\"},\"port\":1433,\"username\":{\"key\":\"username\",\"secret_id\":\"ingest/core_banking\"}},\"dataset_name\":\"core_banking\",\"pipeline_name\":\"core_banking__transactions\",\"tables\":[{\"chunking\":{\"order_by\":[\"UpdatedAt\",\"TransactionId\"],\"page_size\":200000,\"strategy\":\"keyset\"},\"cursor\":{\"column\":\"UpdatedAt\",\"initial_value\":\"2020-01-01T00:00:00Z\",\"lag\":300,\"type\":\"timestamp\"},\"name\":\"transactions\",\"primary_key\":[\"TransactionId\"],\"schema\":\"dbo\",\"table\":\"Transactions\",\"where\":\"BranchCode
+      \\u003c\\u003e 'TEST'\"}]}{% endraw %}}}"
+    "task_id": "ingest_loop"
+    "waiter_delay": 60
+    "waiter_max_attempts": 720
+  - "deferrable": true
+    "dependencies":
+    - "ingest_route"
+    "operator": "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+    "pool": "ingest__core_banking"
+    "state_machine_arn": "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot"
+    "state_machine_input": "{\"source_id\": \"core_banking\", \"table\": \"transactions\",
+      \"page_size\": {{ params.page_size | tojson }}, \"partition_date\": \"{{ (params.run_date
+      or dag_run.run_after.strftime('%Y-%m-%d')) }}\", \"config\": {% raw %}{\"bucket_url\":\"s3://bronze-bucket/bronze\",\"connection\":{\"auth\":{\"type\":\"password\"},\"database\":\"CoreBanking\",\"dialect\":\"mssql\",\"driver_options\":{\"Encrypt\":\"yes\"},\"host\":\"sql01.corp.example\",\"isolation_level\":\"READ
+      COMMITTED\",\"naive_timezone\":\"Africa/Johannesburg\",\"password\":{\"key\":\"password\",\"secret_id\":\"ingest/core_banking\"},\"port\":1433,\"username\":{\"key\":\"username\",\"secret_id\":\"ingest/core_banking\"}},\"dataset_name\":\"core_banking\",\"pipeline_name\":\"core_banking__transactions_parallel\",\"tables\":[{\"chunking\":{\"order_by\":[\"UpdatedAt\",\"TransactionId\"],\"page_size\":200000,\"strategy\":\"keyset\"},\"cursor\":{\"column\":\"UpdatedAt\",\"initial_value\":\"2020-01-01T00:00:00Z\",\"lag\":300,\"type\":\"timestamp\"},\"name\":\"transactions\",\"primary_key\":[\"TransactionId\"],\"schema\":\"dbo\",\"table\":\"Transactions\",\"where\":\"BranchCode
+      \\u003c\\u003e 'TEST'\"}]}{% endraw %}}"
+    "task_id": "ingest_snapshot"
+    "waiter_delay": 60
+    "waiter_max_attempts": 720
+  - "deferrable": true
+    "dependencies":
+    - "ingest_route"
+    "operator": "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+    "pool": "ingest__core_banking"
+    "state_machine_arn": "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill"
+    "state_machine_input": "{\"source_id\": \"core_banking\", \"table\": \"transactions\",
+      \"windows\": {{ params.windows | tojson }}, \"partition_date\": \"{{ (params.run_date
+      or dag_run.run_after.strftime('%Y-%m-%d')) }}\", \"config\": {% raw %}{\"bucket_url\":\"s3://bronze-bucket/bronze\",\"connection\":{\"auth\":{\"type\":\"password\"},\"database\":\"CoreBanking\",\"dialect\":\"mssql\",\"driver_options\":{\"Encrypt\":\"yes\"},\"host\":\"sql01.corp.example\",\"isolation_level\":\"READ
+      COMMITTED\",\"naive_timezone\":\"Africa/Johannesburg\",\"password\":{\"key\":\"password\",\"secret_id\":\"ingest/core_banking\"},\"port\":1433,\"username\":{\"key\":\"username\",\"secret_id\":\"ingest/core_banking\"}},\"dataset_name\":\"core_banking\",\"pipeline_name\":\"core_banking__transactions_parallel\",\"tables\":[{\"chunking\":{\"order_by\":[\"UpdatedAt\",\"TransactionId\"],\"page_size\":200000,\"strategy\":\"keyset\"},\"cursor\":{\"column\":\"UpdatedAt\",\"initial_value\":\"2020-01-01T00:00:00Z\",\"lag\":300,\"type\":\"timestamp\"},\"name\":\"transactions\",\"primary_key\":[\"TransactionId\"],\"schema\":\"dbo\",\"table\":\"Transactions\",\"where\":\"BranchCode
+      \\u003c\\u003e 'TEST'\"}]}{% endraw %}}"
+    "task_id": "ingest_windows"
+    "waiter_delay": 60
+    "waiter_max_attempts": 720
+  - "deferrable": true
+    "dependencies":
+    - "ingest"
+    - "ingest_loop"
+    - "ingest_snapshot"
+    - "ingest_windows"
+    "job_name": "acme-silver"
+    "operator": "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
+    "outlets":
+    - "__type__": "airflow.sdk.Asset"
+      "name": "silver.core_banking__transactions"
+      "uri": "iceberg://glue_catalog/silver/core_banking__transactions"
+    "run_job_kwargs":
+      "NumberOfWorkers": 4
+      "Timeout": 120
+      "WorkerType": "G.2X"
+    "script_args":
+      "--bronze_root": "s3://bronze-bucket/bronze"
+      "--mode": "{{ params.mode }}"
+      "--partition_date": "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))
+        }}"
+      "--pipeline_config": "eyJjb2x1bW5zIjpbeyJuYW1lIjoidHJhbnNhY3Rpb25faWQiLCJzb3VyY2UiOiJUcmFuc2FjdGlvbklkIn0seyJuYW1lIjoiYnJhbmNoX2NvZGUiLCJzb3VyY2UiOiJCcmFuY2hDb2RlIn0seyJuYW1lIjoiYW1vdW50Iiwic291cmNlIjoiQW1vdW50IiwidHlwZSI6ImRlY2ltYWwoMTgsMikifSx7Im5hbWUiOiJ1cGRhdGVkX2F0Iiwic291cmNlIjoiVXBkYXRlZEF0In1dLCJjdXJzb3IiOiJ1cGRhdGVkX2F0IiwiZ2x1ZSI6eyJ0aW1lb3V0X21pbiI6MTIwLCJ3b3JrZXJfdHlwZSI6IkcuMlgiLCJ3b3JrZXJzIjo0fSwia2V5IjpbInRyYW5zYWN0aW9uX2lkIl0sImtpbmQiOiJkYiIsInNvdXJjZV9pZCI6ImNvcmVfYmFua2luZyIsInRhYmxlIjoidHJhbnNhY3Rpb25zIn0="
+      "--warehouse": "s3://bronze-bucket/silver"
+    "task_id": "silver__transactions"
+    "trigger_rule": "none_failed"
+    "wait_for_completion": true
+  "timezone": "UTC"
+"core_banking__transactions__weekly_full":
+  "catchup": false
+  "description": "core_banking.transactions: starts core_banking__transactions (full)
+    on 0 4 * * 0; the main DAG queues it behind an active run."
+  "max_active_runs": 1
+  "schedule": "0 4 * * 0"
+  "start_date": "2026-01-01"
+  "tags":
+  - "source:core_banking"
+  - "source_system:core_banking"
+  - "kind:db"
+  - "bronze:standard"
+  "tasks":
+  - "conf":
+      "loop": false
+      "mode": "full"
+      "page_size": 500000
+    "operator": "airflow.providers.standard.operators.trigger_dagrun.TriggerDagRunOperator"
+    "task_id": "trigger"
+    "trigger_dag_id": "core_banking__transactions"
+  "timezone": "UTC"
