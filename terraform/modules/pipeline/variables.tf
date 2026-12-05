@@ -8,6 +8,7 @@ variable "data_source" {
     client             = optional(any)
     connection         = optional(any)
     function           = optional(any)
+    parallel_function  = optional(any)
     drain_loop         = optional(any)
     # db: the paged-snapshot and windowed-backfill state machines (null: not built).
     snapshot_state_machine = optional(any)
@@ -16,6 +17,7 @@ variable "data_source" {
     dag_bucket             = optional(string)
     dag_prefix             = optional(string, "dags")
     airflow                = optional(any, {})
+    alarm_actions          = optional(list(string), [])
     tags                   = optional(map(string), {})
   })
 }

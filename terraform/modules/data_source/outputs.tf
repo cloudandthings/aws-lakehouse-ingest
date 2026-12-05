@@ -123,6 +123,11 @@ output "airflow" {
   value       = var.airflow
 }
 
+output "alarm_actions" {
+  description = "Where alarms notify: this module's, and its db pipelines' alarms on the bronze_db EMF metrics of their table."
+  value       = var.alarm_actions
+}
+
 output "tags" {
   description = "Default tags of the pipelines (theirs merge over these)."
   value       = var.tags

@@ -84,6 +84,7 @@ run "data_source" {
   variables {
     snapshot_state_machine = {}
     backfill_state_machine = {}
+    alarm_actions          = ["arn:aws:sns:eu-west-1:123456789012:lake-alerts"]
   }
 
   override_resource {
@@ -369,6 +370,50 @@ run "a_snapshot_table_has_no_windowed_backfill" {
   }
 }
 
+# --- The table's alarms: the EMF metrics bronze_db emits when an error ends a run -----------------
+
+run "emf_alarms_per_table" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition = jsonencode({ for k, a in aws_cloudwatch_metric_alarm.emf : a.alarm_name => [a.namespace, a.metric_name, a.dimensions] }) == jsonencode({
+      "bronze-db-core-banking-transactions-preflightfailed"           = ["bronze_db", "PreflightFailed", { pipeline = "core_banking__transactions", table = "transactions" }]
+      "bronze-db-core-banking-transactions-connectorxfailed"          = ["bronze_db", "ConnectorXFailed", { pipeline = "core_banking__transactions", table = "transactions" }]
+      "bronze-db-core-banking-transactions-backendchanged"            = ["bronze_db", "BackendChanged", { pipeline = "core_banking__transactions", table = "transactions" }]
+      "bronze-db-core-banking-parallel-transactions-preflightfailed"  = ["bronze_db", "PreflightFailed", { pipeline = "core_banking__transactions_parallel", table = "transactions" }]
+      "bronze-db-core-banking-parallel-transactions-connectorxfailed" = ["bronze_db", "ConnectorXFailed", { pipeline = "core_banking__transactions_parallel", table = "transactions" }]
+      "bronze-db-core-banking-parallel-transactions-backendchanged"   = ["bronze_db", "BackendChanged", { pipeline = "core_banking__transactions_parallel", table = "transactions" }]
+    })
+    error_message = "One alarm per metric for each dlt pipeline name the table runs under (the parallel function's _parallel one with the state machines), named after the function that emits it."
+  }
+
+  assert {
+    condition = alltrue([for a in aws_cloudwatch_metric_alarm.emf : (
+      a.alarm_actions == toset(["arn:aws:sns:eu-west-1:123456789012:lake-alerts"])
+      && a.ok_actions == toset(["arn:aws:sns:eu-west-1:123456789012:lake-alerts"])
+      && a.threshold == 1 && a.treat_missing_data == "notBreaching"
+    )])
+    error_message = "The alarms notify the data source's alarm_actions on the first error."
+  }
+}
+
+run "emf_alarms_without_state_machines" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_without_state_machines
+  }
+
+  assert {
+    condition     = sort([for a in aws_cloudwatch_metric_alarm.emf : a.alarm_name]) == tolist(["bronze-db-core-banking-transactions-backendchanged", "bronze-db-core-banking-transactions-connectorxfailed", "bronze-db-core-banking-transactions-preflightfailed"])
+    error_message = "Without the state machines the table runs only under its own dlt pipeline name."
+  }
+}
+
 # --- The DAG file tests/orchestration/test_airflow.py loads into a DagBag -----------------------
 
 run "dag_file_with_state_machines" {
@@ -417,6 +462,11 @@ run "custom_ingestion_gets_no_state_machines" {
   assert {
     condition     = yamldecode(output.dag_yaml).core_banking__transactions.tasks[1].function_name == "arn:aws:lambda:eu-west-1:123456789012:function:core-banking-transactions"
     error_message = "ingest invokes the custom function."
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.emf) == 0
+    error_message = "A custom function emits no bronze_db metrics: no alarms on them."
   }
 }
 

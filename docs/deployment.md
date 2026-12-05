@@ -137,8 +137,12 @@ each name starts with the function name.
   from other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
 - db: the handler emits the EMF metrics `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` per table
-  (namespace `bronze_db`, dimensions `pipeline` and `table`; [db/errors.md](db/errors.md)); watch
-  `NullCursorRows`. The modules create no alarm on them: the data source does not know its pipelines' tables.
+  (namespace `bronze_db`, dimensions `pipeline` and `table`; [db/errors.md](db/errors.md)). Each
+  `pipeline` with standard ingestion alarms on them for its table, notifying the data source's
+  `alarm_actions`: `<function_name>-<name>-<metric>` (name and metric lower case, `_` as `-`) under
+  its dlt pipeline name, and `<function_name>-parallel-<name>-<metric>` under
+  `<source_id>__<name>_parallel` when a state machine of the data source runs it. Custom ingestion
+  emits none of them. Watch `NullCursorRows` (no alarm).
 - Glue jobs get no alarm: they run from Airflow, which reports their failures.
 
 ## Terraform

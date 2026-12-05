@@ -518,6 +518,18 @@ rule); where they say "the manual DAG", read the main DAG's params. The drain lo
 built once per data source with a connection and shared by its pipelines, since the event carries
 everything.
 
+#### Alarms follow what knows the table
+
+The function, state machine and api `BrokenPageError` alarms stay on the data source (O13). The
+db alarms on the `bronze_db` EMF error metrics (`PreflightFailed`, `ConnectorXFailed`,
+`BackendChanged`) have dimensions `pipeline` and `table`, so they were one per table; the data
+source no longer knows its tables, so each db `pipeline` with standard ingestion creates them for
+its own table, under its dlt pipeline name and, when one of the data source's state machines runs
+it, under `<source_id>__<name>_parallel`, notifying the data source's `alarm_actions` (output for
+this). *Considered:* dropping them (watch the metrics instead). Rejected: a frozen-schema
+`BackendChanged` or a `PreflightFailed` stops a table until someone acts, and the Lambda `Errors`
+alarm does not say which table or why.
+
 #### Inputs the spec left open
 
 The spec names the inputs; these rules and fills were added while building, each a validation on

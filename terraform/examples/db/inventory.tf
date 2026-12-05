@@ -29,6 +29,7 @@
 #     inventory__<table>_parallel that its DAG sends to the state machines
 #   - its silver config, run by the platform's shared Glue job
 #   - its DAG file dags/inventory__<table>.yaml in dag_bucket
+#   - alarms on the bronze_db error metrics of its table (docs/deployment.md "Alarms")
 #
 # Nothing here is read from anywhere else: to add a table, add a pipeline block.
 #

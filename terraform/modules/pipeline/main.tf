@@ -80,6 +80,12 @@ locals {
   # api: a resource with `incremental`; db: a table with a `cursor`. Anything else is a snapshot,
   # which runs mode = full only. A custom function decides for itself: every mode is offered.
   incremental = local.custom_ingest != null || try(var.bronze.standard[var.data_source.kind == "db" ? "cursor" : "incremental"], null) != null
+
+  # db: the data source's state machines, on the _parallel config. Only a table with a cursor
+  # backfills, so only it gets the windowed backfill. Both run the standard function's plan and
+  # finalize modes, so a custom pipeline gets neither.
+  snapshot_arn = var.data_source.kind == "db" && local.custom_ingest == null ? try(var.data_source.snapshot_state_machine.arn, null) : null
+  backfill_arn = var.data_source.kind == "db" && local.custom_ingest == null && local.incremental ? try(var.data_source.backfill_state_machine.arn, null) : null
 }
 
 # The main DAG <source_id>__<name>, in the pipeline's own DAG file <dag_prefix>/<source_id>__<name>.yaml.
@@ -96,14 +102,11 @@ module "dags" {
     bronze             = local.custom_ingest == null ? "standard" : "custom"
     config             = local.custom_ingest == null ? jsonencode(local.bronze_config) : jsonencode(try(local.custom_ingest.config, {}))
     # Without a function, bronze.standard's validation fails the plan: these are never used null.
-    function_arn   = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_ingest.function_arn
-    drain_loop_arn = try(var.data_source.drain_loop.arn, null)
-    # db: the data source's state machines, on the _parallel config. Only a table with a cursor
-    # backfills, so only it gets the windowed backfill. Both run the standard function's plan and
-    # finalize modes, so a custom pipeline gets neither.
+    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_ingest.function_arn
+    drain_loop_arn  = try(var.data_source.drain_loop.arn, null)
     parallel_config = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
-    snapshot_arn    = var.data_source.kind == "db" && local.custom_ingest == null ? try(var.data_source.snapshot_state_machine.arn, null) : null
-    backfill_arn    = var.data_source.kind == "db" && local.custom_ingest == null && local.incremental ? try(var.data_source.backfill_state_machine.arn, null) : null
+    snapshot_arn    = local.snapshot_arn
+    backfill_arn    = local.backfill_arn
     pool            = var.data_source.pool.name
     modes           = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
     default_mode    = local.incremental ? "incremental" : "full"
