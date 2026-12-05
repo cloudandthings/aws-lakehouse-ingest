@@ -43,10 +43,11 @@ A pipeline is authored once, as a Terraform module block (`pipeline`, with
 each table's silver config, and the DAG YAML. Each runtime still validates its own strict
 JSON (`config.py` stays authoritative).
 
-- **Bronze config:** delivered in the **`CONFIG_JSON`** environment variable, read by the
-  handler before `event["config"]` and `CONFIG_URI`. Env-var only: a Terraform
-  `precondition` fails `plan` when the rendered config exceeds the 4 KB limit. The S3
-  config object and config bucket are removed.
+- **Bronze config** (*superseded by O16*: each run's DAG now sends the pipeline's config inline
+  in the event's `config`, and Terraform sets no `CONFIG_JSON`): was delivered in the
+  **`CONFIG_JSON`** environment variable, read by the handler before `event["config"]` and
+  `CONFIG_URI`, with a Terraform `precondition` on its 4 KB limit. The S3 config object and
+  config bucket removed then stay removed.
 - **Silver config:** base64 JSON in the DAG YAML as the Glue `--pipeline_config` argument
   ([silver S9](../silver/design.md#s9-job-arguments)).
 - **Validation before apply:** the modules output every rendered document; `mise run
@@ -420,6 +421,10 @@ and different bronze formats and silver tables. Reconciling one entity across th
   `TooManyRequestsException` retry. The snapshot Map's `MaxConcurrency` on the unreserved parallel
   function stays a separate, per-execution bound.
 - Pools are still created by hand in Airflow from the Terraform output (no Airflow provider).
+  `max_concurrency = null` outputs `slots = -1`, Airflow's unlimited pool (*researched*: Airflow
+  3.2.2's `Pool.open_slots` returns infinity for `-1`, the scheduler counts its total as infinite,
+  and the REST API's pool model documents "Use -1 for unlimited"), and leaves the shared function
+  unreserved (Lambda's `-1`).
 
 *Considered:*
 
@@ -478,6 +483,17 @@ references, never values, so it is safe to show in the Airflow UI.
   backfill is a manual trigger with `mode = backfill`. *Considered:* a manual DAG per pipeline (or
   per data source, as today). Rejected: `max_active_runs` is per DAG, so a manual backfill could
   run beside a scheduled run of the same pipeline, on the same state.
+- **`page_size` and `windows` exist only where their state machine does.** `page_size` is also a
+  schedule input, so a variable validation rejects it on a pipeline whose data source lacks the
+  paged-snapshot state machine (or on a custom pipeline). `windows` is no Terraform input, only a
+  run param: the rule there is that the main DAG of a pipeline without the windowed-backfill
+  state machine (no `backfill_state_machine`, a table without a cursor, or custom ingestion) has
+  no `windows` param and no `ingest_windows` task (the pipeline tftests assert both). Airflow
+  adds a conf key the DAG has no param for as a new param, without error, so a hand-written conf
+  with `windows` on such a DAG reaches no route: its `mode = backfill` without bounds invokes the
+  function, which fails the run (`mode=backfill needs window_start and window_end`). *Considered:*
+  rendering the route on every main DAG to reject `windows` there. Rejected: a task on every DAG
+  for a conf only a hand-written trigger could send, which fails anyway.
 - **Extra schedules are trigger DAGs**: each `extra_schedules` entry renders
   `<source_id>__<name>__<key>`, which starts the main DAG with `conf = { mode, loop, page_size }`.
   The triggered run queues behind any active run, so one pipeline never ingests twice at once (the
@@ -499,6 +515,29 @@ O4 and O5 carry over to the main DAG unchanged (`run_date`, `force_ingest`, the 
 rule); where they say "the manual DAG", read the main DAG's params. The drain loop (O6, O7) is
 built once per data source with a connection and shared by its pipelines, since the event carries
 everything.
+
+#### Inputs the spec left open
+
+The spec names the inputs; these rules and fills were added while building, each a validation on
+the variable it is about (O14):
+
+- **`name` matches `^[a-z][a-z0-9_]*$` with no `__`**, as `source_id` does (O2), so
+  `<source_id>__<name>` splits unambiguously into its two parts.
+- **`bronze.custom.function_arn` is a Lambda function ARN** (optionally with an alias or version):
+  the pipeline's Airflow policy and the drain loop's grant name it as a resource, and a typo would
+  otherwise surface only on the first run.
+- **`bronze.custom.timeout_s` is whole seconds from 1 to 900**, Lambda's limit: the DAG's invoke
+  `read_timeout` is derived from it.
+- **A schedule's `mode` is `incremental` or `full`**: a backfill needs a window, which only a
+  manual run of the main DAG gives.
+- **`silver.config` stays under 100,000 bytes of base64** (the Glue arguments limit,
+  [silver S9](../silver/design.md#s9-job-arguments)).
+- **`silver.config`'s `source_id`, `table` and `kind` are filled in** from the data source and the
+  pipeline's `name`; given, they must match. They are fixed by where the pipeline sits, so writing
+  them could only disagree.
+- **A custom silver job's timeout is 60 minutes**, carried over from the per-source custom job
+  (and the shared job's definition). The shared job's runs override it per config
+  (`glue.timeout_min`, S9); a custom job's runs do not, since its config is the script's own.
 
 #### Custom ingestion: a supplied Lambda ARN, no tooling
 
@@ -531,6 +570,18 @@ it.
   operator grants it).
 
 *Considered:*
+
+- **A drain loop on a data source without a connection**, for a looping custom pipeline there
+  (spec 5.2 lists the drain loop without qualification and 8.2 has `is_empty` make `loop = true`
+  work). Rejected: spec 5.1 builds no state machines without a connection, and the drain loop
+  lives with the shared function in `_internal/bronze_api` / `bronze_db` (its default target, its
+  role and its `max_loop_iterations` come from `function`). Building it alone would add a
+  state-machine role pair to a data source that otherwise needs no role, and the custom function
+  can drain itself within its own timeout. Revisit when a connectionless data source needs it.
+- **Attaching invoke to a brought-in drain-loop role** (spec 8.4 grants it "for the shared drain
+  loop's role" without qualification). Rejected: no module attaches anything to a role it did
+  not create (O15, `existing_*_role_arn` "Nothing is attached to it"); the IAM repo that owns the
+  role grants `lambda:InvokeFunction` on the custom ARN, as it grants everything else.
 
 - **The modules build the function** from a code path or image. Rejected: a custom function's
   language, packaging, dependencies, networking and role are open-ended, and building them would

@@ -45,7 +45,9 @@ gets **its own Glue job** with its own script (`silver.custom` on the `pipeline`
 `silver-<source_id>-<name>` per pipeline, so unrelated tables never share a script). A custom job receives the **same
 arguments** as the shared job (S9) and gets the shared library (`silver_glue.zip`) through
 `--extra-py-files`, so it can reuse the completeness-aware reader, the SCD2 merge and the
-quarantine writer rather than reimplement them.
+quarantine writer rather than reimplement them. Its job timeout is fixed at 60 minutes: unlike the
+shared job's runs, which take `glue.timeout_min` from their config (S9), a custom job's config is
+its script's own.
 
 Where config stops and a custom job starts is set out in S12.
 
