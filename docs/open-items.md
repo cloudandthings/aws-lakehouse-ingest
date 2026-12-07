@@ -95,10 +95,6 @@ AWS.
   put secrets in `client.auth`. *Confirmed.*
 - **`smallint`/`tinyint` nested in a struct, array or map are not widened** to `int`; silver
   widens top-level columns only ([silver/design.md](silver/design.md)). *Confirmed.*
-- **A re-run of an old `full` date can still tombstone a late key.** Versions are dated by source
-  time, tombstones by landing time: a key whose cursor is earlier than the old snapshot's landing
-  time but that is missing from it (landed later) is tombstoned at that landing time on re-run
-  ([silver/scd2.md](silver/scd2.md#deletes)). *Confirmed.*
 - **Custom ingestion must return `cut_short`** (contract change). The drain loop reads it
   ([bronze-contract.md](bronze-contract.md#custom-ingestion)); a function written to the earlier
   contract fails the loop ([orchestration O6](orchestration/design.md#o6-step-functions-only-for-multi-invocation-ingestion)).

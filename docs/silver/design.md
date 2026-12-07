@@ -195,19 +195,26 @@ are not quarantine.
 | `full` snapshot (api `full`; db `full`, single or paged with a manifest) | A key absent from the complete snapshot gets a **tombstone** version (`_is_deleted = true`, `_valid_from` = landing time) |
 | `incremental` / `backfill` | Only through the configured `soft_delete` expression. **Hard deletes are not detectable** and the operator docs must say so. |
 
-The snapshot is compared with the table **as of its landing time** (the latest landing time
-of its rows): the keys whose version at that time is live, not the keys live now. Comparing
-with now broke "safe to re-run for any past date": re-running an old `full` date
-tombstoned every key created since (dated before its creation), because those keys were
-live now and absent from the old snapshot. As of its landing time the old snapshot sees
-the table as it was when it was taken, so a re-run changes nothing. A tombstone is a copy
+The snapshot is compared with the table **as it was when the snapshot landed**: each key's
+latest version (by `_valid_from`) among the versions whose `_bronze_load_id` is no later than
+the snapshot's last load, live or not; not the keys live now. Comparing with now broke
+"safe to re-run for any past date": re-running an old `full` date tombstoned every key
+created since (dated before its creation), because those keys were live now and absent from
+the old snapshot. As of its landing the old snapshot sees the table as it was when it was
+taken, so a re-run changes nothing. The as-of is by landing, not by `_valid_from`: with a
+`cursor`, `_valid_from` is source time, so a key landed after the snapshot with a cursor
+before it would count as live then and be tombstoned on re-run. A dlt load id is the load's
+start time in epoch seconds (the bronze layout admits only numeric ids), so it orders loads
+by landing on the one clock that writes bronze; a version keeps the load id that first landed
+its state (S5), so its load id is when it entered the table. A tombstone is a copy
 of the key's version at that time; when the key has later versions, the rebuilt timeline
 (S5) orders the tombstone among them and closes it at the next one. The "back from a
 tombstone" check (a key in the snapshot whose version at that time is a tombstone gets its
-live version dated by landing time) is as of the same time.
+live version dated by landing time) is as of the same time. Tombstones are dated by the
+snapshot's landing time (the latest landing time of its rows) and carry its last load id.
 
 Guard: a snapshot with zero rows, or fewer distinct keys than `snapshot_guard` × the
-table's keys live at its landing time, fails the run instead of tombstoning (a snapshot
+table's keys live when it landed, fails the run instead of tombstoning (a snapshot
 whose every record was rejected has no landing time and is held against the current live
 keys). An empty or truncated vendor response must not wipe
 a table. Sources with any other delete mechanism are custom jobs.

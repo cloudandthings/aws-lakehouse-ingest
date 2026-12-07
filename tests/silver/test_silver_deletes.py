@@ -79,6 +79,22 @@ def test_rerunning_an_old_full_snapshot_compares_it_with_the_keys_live_at_its_la
     assert lake.snapshots() == snapshots
 
 
+def test_rerunning_an_old_full_snapshot_ignores_a_key_landed_after_it_whose_cursor_is_earlier(lake):
+    # with a cursor, versions are dated by source time: EV-3's predates the snapshot's landing time
+    cfg = scd2_config(lake.source_id)
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), mode="full")
+    lake.silver(cfg, mode="full")
+    lake.land(rec(3, "2026-11-20T09:00:00Z"), partition_date=DAY2)  # a late arrival, after the snapshot
+    lake.silver(cfg, partition_date=DAY2)
+    before, snapshots = sorted(lake.spark.table(lake.name).collect()), lake.snapshots()
+
+    lake.silver(cfg, mode="full")  # re-run D1: EV-3 had not landed when that snapshot was taken
+
+    assert lake.snapshots() == snapshots
+    assert sorted(lake.spark.table(lake.name).collect()) == before
+    assert not any(r[4] for r in versions(lake))
+
+
 def test_the_guard_counts_the_keys_live_at_the_snapshots_landing_time(lake):
     cfg = scd2_config(lake.source_id, cursor=None, hash_exclude=["updated_at"])
     lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), mode="full")
