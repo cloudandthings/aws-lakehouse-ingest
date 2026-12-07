@@ -16,7 +16,8 @@ the evidence, is in [design.md](design.md#54-broken-response-policy).
 
 Quarantined pages land at
 `<quarantine_url>/_quarantine/<pipeline_name>/<endpoint>/year=/month=/day=/<ts>_page<N>.body`
-plus `.meta.json` (`pipeline`, `url`, `status`, `content_type`, `fetched_at`, `page_seq`, `error`)
+plus `.meta.json` (`pipeline`, `url`, `status`, `content_type`, `fetched_at`, `page_seq`, `error`;
+`url` has a query `api_key` redacted, as in bronze)
 ([../bronze-contract.md](../bronze-contract.md#paths)). `<endpoint>` is the resource `path`
 with `/` replaced by `_`, and the date is when the page was quarantined (UTC), not
 `partition_date`.
