@@ -195,8 +195,21 @@ are not quarantine.
 | `full` snapshot (api `full`; db `full`, single or paged with a manifest) | A key absent from the complete snapshot gets a **tombstone** version (`_is_deleted = true`, `_valid_from` = landing time) |
 | `incremental` / `backfill` | Only through the configured `soft_delete` expression. **Hard deletes are not detectable** and the operator docs must say so. |
 
-Guard: a snapshot with zero rows, or fewer distinct keys than `snapshot_guard` × the table's
-live keys, fails the run instead of tombstoning. An empty or truncated vendor response must not wipe
+The snapshot is compared with the table **as of its landing time** (the latest landing time
+of its rows): the keys whose version at that time is live, not the keys live now. Comparing
+with now broke "safe to re-run for any past date": re-running an old `full` date
+tombstoned every key created since (dated before its creation), because those keys were
+live now and absent from the old snapshot. As of its landing time the old snapshot sees
+the table as it was when it was taken, so a re-run changes nothing. A tombstone is a copy
+of the key's version at that time; when the key has later versions, the rebuilt timeline
+(S5) orders the tombstone among them and closes it at the next one. The "back from a
+tombstone" check (a key in the snapshot whose version at that time is a tombstone gets its
+live version dated by landing time) is as of the same time.
+
+Guard: a snapshot with zero rows, or fewer distinct keys than `snapshot_guard` × the
+table's keys live at its landing time, fails the run instead of tombstoning (a snapshot
+whose every record was rejected has no landing time and is held against the current live
+keys). An empty or truncated vendor response must not wipe
 a table. Sources with any other delete mechanism are custom jobs.
 
 Because silver reads only the triggering mode (S4), tombstoning happens only in runs

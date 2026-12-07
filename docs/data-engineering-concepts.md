@@ -434,7 +434,9 @@ simply stops appearing. So deletes come from two places only.
 
 - **Snapshot diff (tombstones).** In a silver run over a `full` load, every live key
   absent from the complete snapshot gets a tombstone version (`_is_deleted = true`, dated
-  by the snapshot's landing time). A key that comes back gets a new live version.
+  by the snapshot's landing time). A key that comes back gets a new live version. The
+  snapshot is compared with the keys live at its landing time, so re-running an old date
+  creates no false deletes.
 - **Soft deletes.** `soft_delete` is a Spark SQL expression (`status = 'deleted'`) that
   marks a version deleted, in any mode.
 - **Snapshot guard.** A circuit breaker: a snapshot that is empty, or holds fewer keys
