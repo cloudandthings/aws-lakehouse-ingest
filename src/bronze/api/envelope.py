@@ -45,7 +45,7 @@ import posixpath
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 import fsspec
@@ -216,48 +216,60 @@ class FutureLimit:
             return datetime.max.replace(tzinfo=UTC)
 
 
-def _record_row(
-    meta: dict,
-    idx: int,
-    text: str,
-    rec: object,
-    id_path: str | None,
-    cursor_path: str | None,
-    cursor_type: str,
-    future: FutureLimit | None = None,
-) -> tuple[dict, bool]:
-    """(bronze row, whether `future` rejected its parsed cursor)."""
-    too_late = False
+@dataclass(frozen=True)
+class RecordFields:
+    """Where a record's id and cursor are, how the cursor is encoded, and how far ahead it may be."""
+
+    id_path: str | None
+    cursor_path: str | None = None
+    cursor_type: str = "iso8601"
+    future: FutureLimit | None = None
+
+    def __post_init__(self):
+        if self.cursor_type not in CURSOR_TYPES:
+            raise ValueError(f"cursor_type {self.cursor_type!r} not in {CURSOR_TYPES}")
+
+
+class RecordRow(NamedTuple):
+    """One record's bronze row, and whether `RecordFields.future` rejected its parsed cursor."""
+
+    row: dict
+    future_cursor: bool = False
+
+
+def _record_row(meta: dict, idx: int, text: str, rec: object, fields: RecordFields) -> RecordRow:
     row = {**meta, "record_index": idx, "payload": text, "record_id": None, "error": None, CURSOR_COLUMN: None}
     if not isinstance(rec, dict):
         row["error"] = f"record is {type(rec).__name__}, not an object"
-        return row, too_late
+        return RecordRow(row)
     errors = []
-    if id_path:
-        rid = lookup(rec, id_path)
+    future_cursor = False
+    if fields.id_path:
+        rid = lookup(rec, fields.id_path)
         if rid is None or isinstance(rid, dict | list):
-            errors.append(f"missing {id_path}" if rid is None else f"{id_path} is not a scalar")
+            errors.append(f"missing {fields.id_path}" if rid is None else f"{fields.id_path} is not a scalar")
         else:
             row["record_id"] = json.dumps(rid) if isinstance(rid, bool | float) else str(rid)
-    if cursor_path:
-        raw_cursor = lookup(rec, cursor_path)
+    if fields.cursor_path:
+        raw_cursor = lookup(rec, fields.cursor_path)
         try:
-            cursor = parse_cursor(raw_cursor, cursor_type)
+            cursor = parse_cursor(raw_cursor, fields.cursor_type)
         except (TypeError, ValueError, OverflowError, OSError):
-            errors.append(f"bad {cursor_path}: {raw_cursor!r}"[:200])
+            errors.append(f"bad {fields.cursor_path}: {raw_cursor!r}"[:200])
         else:
-            too_late = future is not None and cursor > future.latest
-            if too_late:
+            future = fields.future
+            future_cursor = future is not None and cursor > future.latest
+            if future_cursor:
                 # a sentinel (9999-12-31) or clock-skewed value would become the cursor's
                 # last_value, and every later run would ask for records after it: none
                 errors.append(
-                    f"{cursor_path} {raw_cursor!r} is more than {future.max_future_s}s past the run start "
+                    f"{fields.cursor_path} {raw_cursor!r} is more than {future.max_future_s}s past the run start "
                     f"{future.run_started.isoformat()}"[:200]
                 )
             else:
                 row[CURSOR_COLUMN] = cursor
     row["error"] = "; ".join(errors) or None
-    return row, too_late
+    return RecordRow(row, future_cursor)
 
 
 def envelope_records(
@@ -267,21 +279,16 @@ def envelope_records(
     pipeline_name: str,
     params: dict | None,
     records_path: str,
-    id_path: str | None,
-    cursor_path: str | None,
-    cursor_type: str = "iso8601",
+    fields: RecordFields,
     quarantine_url: str,
     paginator=None,
-    future: FutureLimit | None = None,
     on_future_cursor: Callable[[int], None] | None = None,
 ) -> Iterator[pa.Table]:
     """Yield one Arrow table of record rows per page. Raises BrokenPageError per the policy.
 
-    `future` turns a cursor past its limit into a bad record; `on_future_cursor` is told
-    how many rows on each page that happened to (the run's FutureCursorRows count).
+    `fields.future` turns a cursor past its limit into a bad record; `on_future_cursor` is
+    told how many rows on each page that happened to (the run's FutureCursorRows count).
     """
-    if cursor_type not in CURSOR_TYPES:
-        raise ValueError(f"cursor_type {cursor_type!r} not in {CURSOR_TYPES}")
     last: dict[str, Response] = {}
 
     def keep_last(response: Response, *args, **kwargs) -> Response:
@@ -338,12 +345,9 @@ def envelope_records(
             reason = f"{type(e).__name__}: {e}"
             where = quarantine(quarantine_url, pipeline_name, path, seq, resp, reason, secret_params)
             raise BrokenPageError(f"page {seq} of {path}: {e}; quarantined {where}") from e
-        built = [
-            _record_row(meta, i, t, r, id_path, cursor_path, cursor_type, future) for i, (t, r) in enumerate(records)
-        ]
-        rows = [row for row, _ in built]
-        too_late = sum(1 for _, late in built if late)
-        if too_late and on_future_cursor is not None:
-            on_future_cursor(too_late)
-        if rows:
-            yield pa.Table.from_pylist(rows, schema=RECORD_SCHEMA)
+        built = [_record_row(meta, i, t, r, fields) for i, (t, r) in enumerate(records)]
+        future_cursors = sum(b.future_cursor for b in built)
+        if future_cursors and on_future_cursor is not None:
+            on_future_cursor(future_cursors)
+        if built:
+            yield pa.Table.from_pylist([b.row for b in built], schema=RECORD_SCHEMA)
