@@ -29,7 +29,7 @@ docs/
   silver/                 config-driven silver on Glue: configuration.md, scd2.md, maintenance.md, design.md
   orchestration/          Airflow (airflow.md: scaffolding, params, re-runs), run dates, Step Functions, lake platform (design.md)
   testing.md              tests, test configs, the db integration harness
-  open-items.md           what has not been validated yet
+  open-items.md           what has not been validated yet, and the readiness review's open findings
   api/                    REST API sources (bronze_api)
   db/                     relational database sources (bronze_db)
   background/             feasibility study (history only)
@@ -57,7 +57,7 @@ docs/
 | Change bronze_api behaviour | [api/design.md](api/design.md) first |
 | Change bronze_db behaviour | [db/design.md](db/design.md) and [db/engines.md](db/engines.md) first |
 | Add Kerberos database auth | [db/kerberos.md](db/kerberos.md) |
-| See what is still unproven | [open-items.md](open-items.md) |
+| See what is still unproven or known missing | [open-items.md](open-items.md) |
 
 ## Every document
 
@@ -73,7 +73,7 @@ docs/
 | [silver/configuration.md](silver/configuration.md) | The silver Glue job `silver_glue`: job arguments, every config key, expressions, quarantine, schema evolution |
 | [silver/scd2.md](silver/scd2.md) | What a run writes: write modes, `scd2` columns and history, deletes and tombstones |
 | [testing.md](testing.md) | Test commands, the test configs, what the tests cover, the docker-compose integration harness |
-| [open-items.md](open-items.md) | Not yet validated: real S3 and Lambda, Glue, memory on real data, older database versions |
+| [open-items.md](open-items.md) | Not yet validated: real S3 and Lambda, Glue, memory on real data, older database versions; the readiness review's remaining findings (high items, operations, security, feature gaps) with evidence labels |
 
 **Silver and orchestration**
 
