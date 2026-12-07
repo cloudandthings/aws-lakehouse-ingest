@@ -134,7 +134,10 @@ each name starts with the function name.
   `-backfill-failed`).
 - api: a log metric filter on `BrokenPageError` (metric `BrokenPage.<source_id>`, one per data source, in the
   namespace `bronze_api`, alarm `<function_name>-broken-page`) separates "vendor sent garbage"
-  from other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
+  from other failures. The handler also emits the EMF metric `FutureCursorRows` per incremental
+  resource (namespace `bronze_api`, dimensions `pipeline` and `table`; no alarm): records whose
+  cursor was too far in the future ([api/broken-responses.md](api/broken-responses.md)).
+  Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
 - db: the handler emits the EMF metrics `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` per table
   (namespace `bronze_db`, dimensions `pipeline` and `table`; [db/errors.md](db/errors.md)). Each

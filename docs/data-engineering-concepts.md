@@ -191,6 +191,10 @@ change-tracking column already loaded.
   delete ([3.6](#36-deletes-tombstones-soft-deletes-and-the-snapshot-guard)).
 - Rows with a NULL cursor never match the filter. Database runs count them and report
   `NullCursorRows`; `include_null_cursor` re-reads them every run.
+- A cursor far in the future (a `9999-12-31` sentinel) would become the cursor and end
+  ingestion. API runs land such a record with `error` set and a null cursor when it is
+  more than `max_future_s` past the run start, and count it as `FutureCursorRows`
+  ([api/broken-responses.md](api/broken-responses.md)).
 - Tables or endpoints without a usable cursor are **snapshot** resources: full loads only.
 
 More: [api/runs.md](api/runs.md), [db/modes.md](db/modes.md).
@@ -608,7 +612,8 @@ More: [orchestration/design.md O6–O8](orchestration/design.md#o6-step-function
 
 - Lambda `Errors`, a failure alarm per state machine, a log metric filter on
   `BrokenPageError`, and database EMF metrics per failure kind (`PreflightFailed`,
-  `ConnectorXFailed`, `BackendChanged`) plus `NullCursorRows`.
+  `ConnectorXFailed`, `BackendChanged`) plus `NullCursorRows`; API runs emit
+  `FutureCursorRows`.
 - A quiet run leaves no trace in bronze (no rows, no load marker), so monitor runs
   through Lambda and Airflow, not by looking for files.
 
