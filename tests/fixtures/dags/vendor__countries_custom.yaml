@@ -81,12 +81,14 @@
   - "deferrable": true
     "dependencies":
     - "ingest"
+    "durable": true
     "job_name": "silver-vendor-countries-raw"
     "operator": "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
     "outlets":
     - "__type__": "airflow.sdk.Asset"
       "name": "silver.vendor__countries_raw"
       "uri": "iceberg://glue_catalog/silver/vendor__countries_raw"
+    "resume_glue_job_on_retry": true
     "script_args":
       "--bronze_root": "s3://example-bronze-bucket/bronze"
       "--mode": "{{ params.mode }}"
@@ -97,4 +99,6 @@
     "task_id": "silver__countries_raw"
     "trigger_rule": "none_failed"
     "wait_for_completion": true
+    "waiter_delay": 60
+    "waiter_max_attempts": 75
   "timezone": "UTC"

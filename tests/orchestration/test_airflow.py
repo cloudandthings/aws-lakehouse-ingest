@@ -245,6 +245,43 @@ def test_a_custom_silver_pipeline_dag_loads(with_airflow, tmp_path):
     assert [a.name for a in silver.outlets] == ["silver.vendor__countries_raw"]
 
 
+# --- No duplicate Glue runs (docs/orchestration/design.md O17) ---------------------------------
+
+
+def assert_waits_out_and_reattaches(task, timeout_min: int):
+    """The Glue task waits its job's whole timeout plus 15 one-minute polls, and a retry reattaches to its run."""
+    assert task.deferrable and task.wait_for_completion
+    assert task.waiter_delay * task.waiter_max_attempts >= timeout_min * 60
+    assert task.waiter_max_attempts == timeout_min + 15
+    assert task.durable is True  # what the operator acts on: a retry looks for the run its first try started
+    assert task.stop_job_run_on_kill is False  # with durable it would stop that run and start another
+
+
+@pytest.mark.airflow
+@pytest.mark.parametrize(
+    ("dag_id", "fixture", "task_id", "timeout_min"),
+    [
+        ("vendor__orders_raw", None, "silver__orders_raw", 60),
+        ("core_banking__transactions", None, "silver__transactions", 120),
+        ("vendor__countries_raw", "vendor__countries_custom", "silver__countries_raw", 60),
+    ],
+)
+def test_a_silver_task_never_starts_a_second_glue_run(with_airflow, tmp_path, dag_id, fixture, task_id, timeout_min):
+    dag, errors = load_pipeline_dag(with_airflow, tmp_path, dag_id, fixture=fixture)
+
+    assert errors == []
+    assert_waits_out_and_reattaches(dag.get_task(task_id), timeout_min)
+
+
+@pytest.mark.airflow
+def test_the_maintenance_task_never_starts_a_second_glue_run(with_airflow, tmp_path):
+    """tests/fixtures/dags/iceberg_maintenance.yaml: what lake_platform renders (its platform.tftest.hcl asserts it)."""
+    dag, errors = load_pipeline_dag(with_airflow, tmp_path, "iceberg_maintenance")
+
+    assert errors == []
+    assert_waits_out_and_reattaches(dag.get_task("iceberg_maintenance"), 240)
+
+
 @pytest.mark.airflow
 def test_a_manual_only_pipeline_dag_loads(with_airflow, tmp_path):
     dag, errors = load_pipeline_dag(with_airflow, tmp_path, "vendor__countries_raw")

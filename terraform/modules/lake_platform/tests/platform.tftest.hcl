@@ -631,6 +631,23 @@ run "maintenance_dag" {
   }
 
   assert {
+    condition = (
+      yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0].durable == true
+      && yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0].resume_glue_job_on_retry == true
+      && yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0].waiter_delay == 60
+      && yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0].waiter_max_attempts == 255
+      && !contains(keys(yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0]), "stop_job_run_on_kill")
+      && module.maintenance_job[0].timeout == 240
+    )
+    error_message = "The task waits the job's 240-minute timeout plus 15 one-minute polls and reattaches to its run on a retry (durable, and resume_glue_job_on_retry below Airflow 3.3; no stop_job_run_on_kill): a retry never starts a second run (O17)."
+  }
+
+  assert {
+    condition     = yamldecode(output.maintenance_dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/iceberg_maintenance.yaml"))
+    error_message = "The maintenance DAG renders the file the DagBag tests load."
+  }
+
+  assert {
     condition     = aws_s3_object.maintenance_dag[0].bucket == "airflow-dags" && aws_s3_object.maintenance_dag[0].key == "dags/iceberg_maintenance.yaml"
     error_message = "The YAML is written next to the pipelines' DAGs."
   }

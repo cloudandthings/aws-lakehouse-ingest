@@ -227,3 +227,15 @@ def test_string_cleaning_accepts_only_its_four_keys_and_validates_them():
         SilverConfig.from_dict(BASE | {"string_cleaning": {"case": "title"}})
     with pytest.raises(ConfigError, match="string_cleaning"):
         SilverConfig.from_dict(BASE | {"string_cleaning": ["trim"]})
+
+
+@pytest.mark.parametrize("timeout_min", [1, 2880])
+def test_glue_timeout_accepts_one_minute_to_48_hours(timeout_min):
+    assert SilverConfig.from_dict(BASE | {"glue": {"timeout_min": timeout_min}}).glue.timeout_min == timeout_min
+
+
+@pytest.mark.parametrize("timeout_min", [0, 2881])
+def test_glue_timeout_beyond_one_minute_to_48_hours_is_rejected(timeout_min):
+    """The silver task waits the run's whole timeout (docs/orchestration/design.md O17); Glue's maximum is 2880."""
+    with pytest.raises(ConfigError, match=r"glue\.timeout_min.*2880"):
+        SilverConfig.from_dict(BASE | {"glue": {"timeout_min": timeout_min}})
