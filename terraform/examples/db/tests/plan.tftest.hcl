@@ -97,12 +97,17 @@ run "plan" {
   }
 
   assert {
-    condition     = toset(keys(output.airflow_policies)) == toset(["inventory", "iceberg_maintenance"])
-    error_message = "Policies: the data source's (function and state machines) and the maintenance DAG's."
+    condition     = toset(keys(output.airflow_policies)) == toset(["inventory", "platform"])
+    error_message = "Policies: the data source's (function and state machines) and the platform's (shared silver and maintenance jobs)."
   }
 
   assert {
-    condition     = keys(yamldecode(output.dags.iceberg_maintenance)) == ["iceberg_maintenance"] && output.airflow_policies.iceberg_maintenance != null
+    condition     = [for s in jsondecode(output.airflow_policies.platform).Statement : s.Sid] == ["RunSilver", "RunMaintenance"]
+    error_message = "The platform policy lets Airflow run the shared silver job (the standard silver tasks) and the maintenance job."
+  }
+
+  assert {
+    condition     = keys(yamldecode(output.dags.iceberg_maintenance)) == ["iceberg_maintenance"]
     error_message = "The platform's weekly maintenance DAG is rendered and checked with the pipelines' DAGs."
   }
 }

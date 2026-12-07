@@ -33,15 +33,24 @@ locals {
   maintenance_dag_yaml = local.maintenance_dag ? yamlencode(local.maintenance_dags) : null
   maintenance_dag_key  = "${trimsuffix(var.dag_prefix, "/")}/${local.maintenance_dag_id}.yaml"
 
+  silver_job_arn = "arn:${local.partition}:glue:${local.region}:${local.account_id}:job/${var.name_prefix}-silver"
+
   # For the Airflow role (outside this repo, O10): GlueJobOperator's GetJob, StartJobRun,
-  # GetJobRun (wait), GetJobRuns (re-attach on retry), BatchStopJobRun (on kill).
-  maintenance_airflow_policy_json = jsonencode({
+  # GetJobRun (wait), GetJobRuns (re-attach on retry), BatchStopJobRun (on kill), on each
+  # platform job that exists: the shared silver job (every pipeline's standard silver task;
+  # a pipeline's own airflow_policy_json covers only its custom silver job) and the
+  # maintenance job.
+  platform_airflow_statements = concat(
+    var.create_silver_job ? [{ Sid = "RunSilver", arn = local.silver_job_arn }] : [],
+    var.create_maintenance_job ? [{ Sid = "RunMaintenance", arn = local.maintenance_job_arn }] : [],
+  )
+  platform_airflow_policy_json = length(local.platform_airflow_statements) == 0 ? null : jsonencode({
     Version = "2012-10-17"
-    Statement = [{
-      Sid      = "RunMaintenance"
+    Statement = [for s in local.platform_airflow_statements : {
+      Sid      = s.Sid
       Effect   = "Allow"
       Action   = ["glue:StartJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:GetJob", "glue:BatchStopJobRun"]
-      Resource = [local.maintenance_job_arn]
+      Resource = [s.arn]
     }]
   })
 }

@@ -244,7 +244,7 @@ enforces bucket-owner object ownership.
   needs, and the module output `grants` lists the S3 prefixes and secrets derived from a
   source's config.
 - **The Airflow role**: it lives outside this repo, and this repo outputs the policy JSON
-  (`airflow_policy_json`, `maintenance_airflow_policy_json`, see below) for the IAM repo to
+  (`airflow_policy_json`, `platform_airflow_policy_json`, see below) for the IAM repo to
   attach.
 
 Recommended: **one Lambda function role per source**, with the grants derived from that
@@ -297,14 +297,17 @@ machines one state machine role (created or brought in): the function role's log
 permissions and the state machine role's `lambda:InvokeFunction` must then also cover the
 parallel function, `<function_name>-parallel`.
 
-The **Airflow role** lives outside this repo. Each pipeline module outputs the policy it
-needs, `airflow_policy_json` ([terraform/README.md](../terraform/README.md#the-airflow-role)):
-`lambda:InvokeFunction` on the function, `states:StartExecution` on the state machines its DAGs
-start (the windowed-backfill one included) and
-`states:DescribeExecution` on their executions, and `glue:StartJobRun`, `GetJobRun`,
-`GetJobRuns`, `GetJob`, `BatchStopJobRun` on the silver jobs. `lake_platform` outputs
-`maintenance_airflow_policy_json` for the maintenance DAG (the same Glue actions on the
-maintenance job).
+The **Airflow role** lives outside this repo
+([terraform/README.md](../terraform/README.md#the-airflow-role)). Each `data_source` module
+outputs `airflow_policy_json` for its shared function and state machines:
+`lambda:InvokeFunction` on the function, `states:StartExecution` on the state machines its
+pipelines' DAGs start (the windowed-backfill one included) and `states:DescribeExecution` on
+their executions. A `pipeline` module's `airflow_policy_json` covers only what is its own: a
+custom function, and a custom silver Glue job (`glue:StartJobRun`, `GetJobRun`,
+`GetJobRuns`, `GetJob`, `BatchStopJobRun`). It does not cover the shared silver job:
+`lake_platform` outputs `platform_airflow_policy_json`, the same Glue actions on the shared
+silver job (every standard silver task) and on the maintenance job, one statement for each
+that exists.
 
 ## Operations
 

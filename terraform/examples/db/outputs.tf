@@ -55,9 +55,9 @@ output "pools" {
 }
 
 output "airflow_policies" {
-  description = "IAM policy per data source and for the maintenance DAG, to attach to the Airflow role, which lives outside this repo."
+  description = "IAM policy per data source and for the platform's Glue jobs (the shared silver job and the maintenance job), to attach to the Airflow role, which lives outside this repo."
   value = {
-    inventory           = module.inventory.airflow_policy_json
-    iceberg_maintenance = module.platform.maintenance_airflow_policy_json
+    inventory = module.inventory.airflow_policy_json
+    platform  = module.platform.platform_airflow_policy_json
   }
 }

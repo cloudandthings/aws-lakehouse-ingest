@@ -96,8 +96,13 @@ run "plan" {
   }
 
   assert {
-    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "shopfront__orders_export", "iceberg_maintenance"])
-    error_message = "Policies: the data source's, the pipelines with a custom Glue job or custom ingestion, and the maintenance DAG's."
+    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "shopfront__orders_export", "platform"])
+    error_message = "Policies: the data source's, the pipelines with a custom Glue job or custom ingestion, and the platform's (shared silver and maintenance jobs)."
+  }
+
+  assert {
+    condition     = [for s in jsondecode(output.airflow_policies.platform).Statement : s.Sid] == ["RunSilver", "RunMaintenance"]
+    error_message = "The platform policy lets Airflow run the shared silver job (the standard silver tasks) and the maintenance job."
   }
 
   assert {

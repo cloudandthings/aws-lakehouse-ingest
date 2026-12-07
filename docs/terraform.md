@@ -79,7 +79,7 @@ Images are immutable-tagged, so every build needs a new tag. Later changes are j
 - In Airflow:
   - Deploy `deploy/airflow/` once ([orchestration/airflow.md](orchestration/airflow.md)).
   - Create each output `pools` entry (the slots it gives).
-  - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`) to the Airflow role.
+  - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`, and `lake_platform`'s `platform_airflow_policy_json` for the shared silver and maintenance jobs) to the Airflow role.
 - Run a new database pipeline once with `{"mode": "validate"}`.
 
 ## Day-to-day changes
