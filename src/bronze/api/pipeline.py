@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
@@ -80,7 +81,8 @@ def run_pipeline(
         pipelines_dir=pipelines_dir,
     )
     pipe = pipe.drop()  # every invocation is a cold start: state comes from bronze
-    resources = [make_resource(cfg, rc, req, run_started) for rc in selected]
+    future_cursor_rows: Counter[str] = Counter()
+    resources = [make_resource(cfg, rc, req, run_started, future_cursor_rows) for rc in selected]
 
     limits = [x for x in (max_time_s, cfg.max_time_s) if x is not None]
     limited = False
@@ -108,5 +110,7 @@ def run_pipeline(
         "is_empty": not any(rows.values()),
         "time_limited": limited,
         "cut_short": any(cut_short(r) for r in resources),
+        # rows whose cursor was more than max_future_s past started_at: landed with `error`, null cursor
+        "future_cursor_rows": {rc.name: future_cursor_rows[rc.name] for rc in selected if rc.incremental},
         "started_at": run_started.isoformat(),
     }

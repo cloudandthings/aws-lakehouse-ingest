@@ -66,6 +66,37 @@ def test_handler_raises_broken_page_error_itself(bucket, api, tmp_path, monkeypa
         handler({"config": make_config(bucket, api.base_url)}, FakeContext())
 
 
+def emf_records(out: str) -> list[dict]:
+    return [d for line in out.splitlines() if line.startswith("{") and "_aws" in (d := json.loads(line))]
+
+
+def test_handler_counts_cursors_past_max_future_s_in_an_emf_metric(bucket, api, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    in_two_hours = (datetime.now(UTC) + timedelta(hours=2)).isoformat()
+    api.upsert(event(1, "2026-11-20T08:00:00Z"), event(2, in_two_hours))
+    cfg = make_config(bucket, api.base_url)
+    cfg["resources"][0]["incremental"]["max_future_s"] = 3600
+    result = handler({"config": cfg}, FakeContext())
+    assert result["future_cursor_rows"] == {"events_raw": 1}
+    rows = {r["record_id"]: r for r in bronze_rows(bucket)}
+    assert rows["EV-002"]["updated_at_utc"] is None and "more than 3600s past the run start" in rows["EV-002"]["error"]
+    [emf] = emf_records(capsys.readouterr().out)
+    assert emf["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "bronze_api"
+    assert emf["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["pipeline", "table"]]
+    assert (emf["pipeline"], emf["table"], emf["FutureCursorRows"]) == ("test_events", "events_raw", 1)
+
+
+def test_a_cursor_within_max_future_s_is_a_cursor(bucket, api, tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    api.upsert(event(1, (datetime.now(UTC) + timedelta(hours=2)).isoformat()))
+    result = handler({"config": make_config(bucket, api.base_url)}, FakeContext())  # default 86400
+    assert result["future_cursor_rows"] == {"events_raw": 0}
+    [row] = bronze_rows(bucket)
+    assert row["error"] is None and row["updated_at_utc"] is not None
+    [emf] = emf_records(capsys.readouterr().out)
+    assert emf["FutureCursorRows"] == 0
+
+
 @pytest.mark.parametrize("source_id", ["../etc/passwd", "a/b", "", None])
 def test_handler_rejects_unsafe_source_ids(source_id, monkeypatch):
     monkeypatch.setenv("CONFIG_URI", "file:///nonexistent")
@@ -142,6 +173,9 @@ def base_cfg() -> dict:
         (lambda c: c.update(resources=[]), "at least one"),
         (lambda c: c.update(parquet_compression="lz4"), "parquet_compression"),
         (lambda c: c["resources"].append(dict(c["resources"][0])), "unique"),
+        (lambda c: c["resources"][0]["incremental"].update(max_future_s=-1), "max_future_s"),
+        (lambda c: c["resources"][0]["incremental"].update(max_future_s="1d"), "max_future_s"),
+        (lambda c: c["resources"][0]["incremental"].update(max_future_s=True), "max_future_s"),
     ],
 )
 def test_config_validation(mutate, match):

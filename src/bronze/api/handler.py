@@ -22,6 +22,9 @@ Environment:
 
 Returns the run summary; the orchestrator re-invokes while `cut_short` is true
 (the time budget stopped extraction). A run that was not cut short is drained.
+After a successful run it prints one EMF record per incremental resource (namespace
+bronze_api, dimensions pipeline and table): `FutureCursorRows`, the rows whose cursor
+was more than `max_future_s` past the run start (landed with `error`, null cursor).
 Any failure raises, so the invocation is marked failed and the Lambda Errors
 metric fires; cursor state does not move. A broken page raises BrokenPageError
 itself (errorType "BrokenPageError"), its message naming the quarantined body.
@@ -33,6 +36,7 @@ import json
 import logging
 import os
 
+from bronze.common import metrics
 from bronze.common.handler import find_in_chain, lambda_budget, load_config
 
 # module scope: imported during the init phase, not on every invocation
@@ -42,6 +46,7 @@ from .pipeline import run_pipeline
 
 logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), force=True)
 log = logging.getLogger("bronze_api")
+METRIC_NAMESPACE = "bronze_api"
 
 def handler(event: dict, context) -> dict:
     cfg = load_config(event, SourceConfig, ConfigError)
@@ -69,5 +74,7 @@ def handler(event: dict, context) -> dict:
             log.error("broken page, run failed, cursor held: %s", broken)
             raise broken from e
         raise
+    for table, count in result["future_cursor_rows"].items():
+        metrics.emit(METRIC_NAMESPACE, cfg.pipeline_name, table, FutureCursorRows=count)
     log.info("run done %s", json.dumps(result))
     return result

@@ -64,14 +64,20 @@ The handler returns:
 {"pipeline_name": "vendor_orders", "mode": "incremental", "partition_date": "2026-11-23",
  "window_start": null, "window_end": null,
  "load_ids": ["1795437864.2080688"], "rows": {"orders_raw": 4}, "is_empty": false,
- "time_limited": false, "cut_short": false, "started_at": "2026-11-23T12:44:24.174512+00:00"}
+ "time_limited": false, "cut_short": false, "future_cursor_rows": {"orders_raw": 0},
+ "started_at": "2026-11-23T12:44:24.174512+00:00"}
 ```
 
 `rows` counts the rows landed per resource; `is_empty` is true when none landed (a quiet
 run also has no `load_ids`). `time_limited` is true when split loading applied to the
 run, whether or not the budget ran out; `cut_short` is true only when the budget stopped
 extraction (a page arrived after the deadline, so a cut-short run can be followed by one
-that has nothing left to fetch). The handler logs a `run start` line (pipeline,
+that has nothing left to fetch). `future_cursor_rows` counts, per incremental
+resource, the rows whose cursor was more than `max_future_s` past `started_at`: they
+landed with `error` set and a null cursor
+([broken-responses.md](broken-responses.md#policy)); the handler also prints it as the
+EMF metric `FutureCursorRows` (namespace `bronze_api`, dimensions `pipeline`, `table`).
+The handler logs a `run start` line (pipeline,
 mode, `partition_date`, window) and a `run done` line (the result) as JSON, from logger
 `bronze_api`.
 

@@ -143,6 +143,19 @@ The rule: **stop when the page is not data; continue when one record is bad.**
   unparseable): it lands verbatim with `error` set; its cursor is null unless it
   parsed. Only parseable cursors advance state, including one on a row whose id
   is bad. *Verified.*
+- **Cursor too far in the future** (more than `incremental.max_future_s`,
+  default 86400 s, past the run start): also a bad record, with a null cursor.
+  dlt's incremental keeps the maximum cursor it has seen as `last_value`, so
+  one sentinel (`9999-12-31`, common for "never expires" or "not set") or a
+  record from a clock running far ahead would become the lower bound of every
+  later run, and the API would return nothing from then on, with no error.
+  The run start is the reference because it is the latest time a genuine
+  change can have; a day of slack covers clock skew and APIs that stamp the
+  end of the current day. The row still lands, so nothing is lost, and the
+  `FutureCursorRows` metric (EMF, namespace `bronze_api`) makes it visible.
+  The same check in `mode=full` and `backfill` lands the record with `error`
+  instead of dropping it at `end_value`. *Verified*
+  (`test_future_cursor_sentinel_lands_with_error_and_does_not_stop_ingestion`).
 - **Multiple endpoints in one config** share one run: a broken page in any of
   them stops all of them from landing. *Verified.*
 
@@ -364,8 +377,8 @@ parses, but skipping normalisation more than pays for it.
 | Test file | Covers |
 |---|---|
 | `tests/api/test_api_split.py` | Byte-identical slices for every §3 edge case, BOM, root arrays, dotted paths, duplicate records key, unusable shapes |
-| `tests/api/test_api_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. NaN / Infinity. Invalid UTF-8. Query API key redacted from `.meta.json`. Quiet run. A broken resource blocks its siblings |
+| `tests/api/test_api_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. A future cursor sentinel lands with `error` and later records still ingest. NaN / Infinity. Invalid UTF-8. Query API key redacted from `.meta.json`. Quiet run. A broken resource blocks its siblings |
 | `tests/api/test_api_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + dated by the run date, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref, query API key redacted from `url`, `tables` runs only the named resources |
-| `tests/api/test_api_handler_and_config.py` | Config from `CONFIG_URI`, `CONFIG_JSON` first, inline backfill, `partition_date` in the path, `BrokenPageError` surfaced as itself, unsafe `source_id`s, strict config and event validation |
+| `tests/api/test_api_handler_and_config.py` | Config from `CONFIG_URI`, `CONFIG_JSON` first, inline backfill, `partition_date` in the path, `BrokenPageError` surfaced as itself, `FutureCursorRows` EMF metric and `max_future_s`, unsafe `source_id`s, strict config and event validation |
 | `tests/silver/test_silver_glue.py` | Bronze from the handler through `silver.job.main` into Iceberg: completeness filter (incomplete load excluded), typed columns, offset-aware timestamps, rescued cast failures, unknown keys, Spark's NaN rejection and bronze errors kept out of silver, scd1 newer cursor wins, append, idempotent re-runs, missing partition |
 | `scripts/smoke_image.py` | The built Lambda image via the emulator: incremental, quiet rerun with state from bronze, broken page → `BrokenPageError` + quarantine |
