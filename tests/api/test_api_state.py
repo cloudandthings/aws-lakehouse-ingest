@@ -1,4 +1,4 @@
-"""State is restored only from a completed load (docs/api/design.md, "State from completed loads")."""
+"""State is restored only from a completed load (docs/api/design.md §5.9)."""
 
 import inspect
 
@@ -50,23 +50,25 @@ def test_pins_the_dlt_behaviour_the_override_relies_on(bucket, api, pipelines_di
     assert list(inspect.signature(FilesystemClient.get_stored_state).parameters) == ["self", "pipeline_name"]
     assert CompletedLoadStateClient.get_stored_state is not FilesystemClient.get_stored_state
 
-    writes, restores = [], []
-    for name in ("_store_current_state", "_store_load"):
-        original = getattr(FilesystemClient, name)
-        monkeypatch.setattr(
-            FilesystemClient, name, lambda self, load_id, _o=original, _n=name: (writes.append(_n), _o(self, load_id))[1]
-        )
-    original_restore = CompletedLoadStateClient.get_stored_state
-    monkeypatch.setattr(
-        CompletedLoadStateClient,
-        "get_stored_state",
-        lambda self, pipeline_name: (restores.append(pipeline_name), original_restore(self, pipeline_name))[1],
-    )
+    calls = []
+    record(monkeypatch, calls, FilesystemClient, "_store_current_state")
+    record(monkeypatch, calls, FilesystemClient, "_store_load")
+    record(monkeypatch, calls, CompletedLoadStateClient, "get_stored_state")
     cfg = SourceConfig.from_dict(make_config(bucket, api.base_url))
     api.upsert(event(1, "2026-11-20T08:00:00Z"))
     run_pipeline(cfg, RunRequest(), pipelines_dir=pipelines_dir)
-    assert writes == ["_store_current_state", "_store_load"]  # state first: the gap the override closes
-    assert restores == ["test_events"]  # the run restores state through our client
+    assert [n for n, _ in calls if n.startswith("_store")] == ["_store_current_state", "_store_load"]  # the gap
+    assert ("get_stored_state", "test_events") in calls  # the run restores state through our client
+
+
+def record(monkeypatch, calls: list, cls: type, name: str) -> None:
+    original = getattr(cls, name)
+
+    def recorded(self, arg):
+        calls.append((name, arg))
+        return original(self, arg)
+
+    monkeypatch.setattr(cls, name, recorded)
 
 
 def chain(exc: BaseException):

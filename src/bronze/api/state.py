@@ -1,4 +1,4 @@
-"""Restore dlt state only from a completed load (docs/api/design.md, "State from completed loads").
+"""Restore dlt state only from a completed load (docs/api/design.md §5.9).
 
 dlt 1.32.0's filesystem client writes the pipeline state file before the
 `_dlt_loads` entry (`complete_load`: `_store_current_state`, then `_store_load`)
@@ -31,10 +31,9 @@ log = logging.getLogger(__name__)
 
 class CompletedLoadStateClient(FilesystemClient):
     def get_stored_state(self, pipeline_name: str) -> StateInfo | None:
-        candidates = sorted(
-            ((parts[1], path) for path, parts in self._list_dlt_table_files(self.schema.state_table_name, pipeline_name)),
-            reverse=True,  # newest first, compared as dlt compares them (strings)
-        )
+        files = self._list_dlt_table_files(self.schema.state_table_name, pipeline_name)
+        # newest first, load ids compared as dlt compares them (strings)
+        candidates = sorted(((parts[1], path) for path, parts in files), reverse=True)
         if not candidates:
             return None
         entries = self._load_entries()
@@ -69,7 +68,7 @@ class CompletedLoadStateClient(FilesystemClient):
         return StateInfo(**state)
 
 
-class bronze_filesystem(filesystem):  # noqa: N801 (dlt names destination factories in lowercase)
+class bronze_filesystem(filesystem):
     """dlt's filesystem destination with `CompletedLoadStateClient`.
 
     `destination_type` stays dlt's, so state written before this class existed
