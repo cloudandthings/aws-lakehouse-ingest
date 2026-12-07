@@ -12,6 +12,7 @@ from collections.abc import Sequence
 
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
+from pyspark.sql.types import ByteType, ShortType
 
 from .config import SilverConfig
 from .readers import BRONZE_LOAD_ID, LANDED_AT
@@ -26,6 +27,13 @@ TABLE_PROPERTIES = {"format-version": "2", "commit.retry.num-retries": "20"}
 
 def quote(name: str) -> str:
     return f"`{name}`"
+
+
+def widen(rows: DataFrame) -> DataFrame:
+    """`smallint` and `tinyint` columns as `int`: Iceberg has no narrower integer and stores them as `int`, so
+    the batch must carry `int` too or the strict `evolve` sees a type change on every run after the first."""
+    narrow = [f.name for f in rows.schema.fields if isinstance(f.dataType, ShortType | ByteType)]
+    return rows.withColumns({c: F.col(quote(c)).cast("int") for c in narrow}) if narrow else rows
 
 
 def ensure_table(
