@@ -97,7 +97,7 @@ real table has **not** been measured yet.
   Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** each pipeline's DAG ingests its table. Every data source has a drain-loop
   state machine; a pipeline whose schedule has `loop = true` (split loading) starts it, and it
-  loops while `is_empty` is false. It fixes the run date once (the event's
+  loops while a run's `cut_short` is true (until a run is drained). It fixes the run date once (the event's
   `partition_date`, else the UTC date the execution started) and passes it to every
   invocation, so a drain that crosses midnight lands in one folder.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
@@ -134,7 +134,10 @@ each name starts with the function name.
   `-backfill-failed`).
 - api: a log metric filter on `BrokenPageError` (metric `BrokenPage.<source_id>`, one per data source, in the
   namespace `bronze_api`, alarm `<function_name>-broken-page`) separates "vendor sent garbage"
-  from other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
+  from other failures. The handler also emits the EMF metric `FutureCursorRows` per incremental
+  resource (namespace `bronze_api`, dimensions `pipeline` and `table`; no alarm): records whose
+  cursor was too far in the future ([api/broken-responses.md](api/broken-responses.md)).
+  Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
 - db: the handler emits the EMF metrics `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` per table
   (namespace `bronze_db`, dimensions `pipeline` and `table`; [db/errors.md](db/errors.md)). Each

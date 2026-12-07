@@ -59,8 +59,12 @@ class IncrementalConfig:
     cursor_type: str = "iso8601"  # how the record's cursor is encoded: iso8601 | epoch_s | epoch_ms
     param_format: str = "iso8601"  # how bounds are sent: iso8601 | iso8601_z | epoch_s | epoch_ms
     sorted_ascending: bool = False  # API returns records in ascending cursor order (enables split loading)
+    # a cursor more than this many seconds past the run start is a bad record (a sentinel such as 9999-12-31)
+    max_future_s: int = 86400
 
     def __post_init__(self) -> None:
+        if isinstance(self.max_future_s, bool) or not isinstance(self.max_future_s, int) or self.max_future_s < 0:
+            raise ConfigError(f"max_future_s must be a whole number of seconds >= 0, got {self.max_future_s!r}")
         if self.cursor_type not in CURSOR_TYPES:
             raise ConfigError(f"cursor_type {self.cursor_type!r} not in {CURSOR_TYPES}")
         if self.param_format not in PARAM_FORMATS:

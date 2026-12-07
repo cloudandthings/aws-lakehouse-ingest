@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from datetime import datetime
 
 import dlt
@@ -11,7 +12,7 @@ from dlt.sources.rest_api.config_setup import create_auth, create_paginator
 
 from . import secrets
 from .config import ResourceConfig, RunRequest, SourceConfig, format_param
-from .envelope import CURSOR_COLUMN, envelope_records
+from .envelope import CURSOR_COLUMN, FutureLimit, envelope_records
 
 log = logging.getLogger(__name__)
 
@@ -36,7 +37,14 @@ def _window(rc: ResourceConfig, req: RunRequest, run_started: datetime) -> tuple
     return inc.initial, None
 
 
-def make_resource(cfg: SourceConfig, rc: ResourceConfig, req: RunRequest, run_started: datetime):
+def make_resource(
+    cfg: SourceConfig,
+    rc: ResourceConfig,
+    req: RunRequest,
+    run_started: datetime,
+    future_cursor_rows: Counter[str] | None = None,
+):
+    """One dlt resource for `rc`. Rows whose cursor is too far ahead are counted in `future_cursor_rows`."""
     client = make_client(cfg)
     quarantine_url = cfg.quarantine_url or cfg.bucket_url
     common = dict(
@@ -57,6 +65,10 @@ def make_resource(cfg: SourceConfig, rc: ResourceConfig, req: RunRequest, run_st
             )
 
         return snapshot
+
+    def count_future(n: int) -> None:
+        if future_cursor_rows is not None:
+            future_cursor_rows[rc.name] += n
 
     initial, end = _window(rc, req, run_started)
     if end is not None and not inc.end_param:
@@ -94,6 +106,8 @@ def make_resource(cfg: SourceConfig, rc: ResourceConfig, req: RunRequest, run_st
             cursor_path=inc.cursor_path,
             cursor_type=inc.cursor_type,
             paginator=paginator(),
+            future=FutureLimit(run_started, inc.max_future_s),
+            on_future_cursor=count_future,
             **common,
         )
 

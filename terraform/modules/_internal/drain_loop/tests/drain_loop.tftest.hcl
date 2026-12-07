@@ -76,8 +76,8 @@ run "loop" {
   }
 
   assert {
-    condition     = jsondecode(aws_sfn_state_machine.this.definition).States.Drained.Choices[0] == { Variable = "$.result.is_empty", BooleanEquals = true, Next = "Done" }
-    error_message = "The loop stops when a run lands nothing."
+    condition     = jsondecode(aws_sfn_state_machine.this.definition).States.Drained.Choices[0] == { Variable = "$.result.cut_short", BooleanEquals = false, Next = "Done" }
+    error_message = "The loop stops when a run was not cut short (drained), whatever it landed."
   }
 
   assert {

@@ -45,8 +45,9 @@ An incremental run gets a time budget from Lambda's remaining time minus the
 safety margin (never under bronze.common.handler.MIN_BUDGET_S), and `max_time_s` in the config caps it
 further. Keyset tables stop between pages, traditional stream tables are cut by
 dlt; ConnectorX stream tables are never cut (docs/db/design.md Chunking). The result
-reports `time_limited` and `is_empty`: the orchestrator re-invokes while
-`is_empty` is false.
+reports `time_limited` (a budget applied) and `cut_short` (a budget stopped
+extraction): the orchestrator re-invokes while `cut_short` is true. A run that
+was not cut short is drained, whatever rows it landed.
 """
 
 from __future__ import annotations

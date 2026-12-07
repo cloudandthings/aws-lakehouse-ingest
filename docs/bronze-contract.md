@@ -151,11 +151,13 @@ The data source's connection is not sent. A mode the function does not support m
 fail the invocation. The DAG waits `timeout_s` plus a minute and never retries the
 invocation, so set the function's own timeout to `timeout_s`.
 
-**Response out.** `{"load_ids": [...], "is_empty": <bool>, "time_limited": <bool>}`,
-all three always present. `is_empty` is true when the run landed nothing; the drain
-loop re-invokes until it is (a function that never returns `is_empty = true` fails the
-loop at its iteration cap). `time_limited` is true when the run stopped early to stay
-inside its time budget. Any other keys are ignored. A failure raises: the invocation
+**Response out.** `{"load_ids": [...], "time_limited": <bool>, "cut_short": <bool>}`,
+all three always present. `time_limited` is true when a time budget applied to the run;
+`cut_short` is true only when that budget stopped it early, leaving work behind. The drain
+loop re-invokes while `cut_short` is true: a run that was not cut short is **drained**,
+whatever rows it landed (a function that never returns `cut_short = false` fails the loop
+at its iteration cap). Any other keys are ignored (the standard functions also return
+`is_empty`, true when no rows landed; it decides nothing). A failure raises: the invocation
 fails, and so does the task.
 
 **Paths and file names.** Data files go to

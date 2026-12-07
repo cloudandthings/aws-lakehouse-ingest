@@ -173,3 +173,16 @@ def test_broken_page_in_one_resource_blocks_all_resources_in_the_run(bucket, pip
             run_pipeline(SourceConfig.from_dict(cfg), INC, pipelines_dir=pipelines_dir)
         assert good.served, "the good endpoint was fetched"
     assert data_files(bucket) == [] and data_files(bucket, "broken_raw") == []  # good one did not land
+
+
+def test_future_cursor_sentinel_lands_with_error_and_does_not_stop_ingestion(seeded, bucket, api, pipelines_dir):
+    api.upsert(event(2, "9999-12-31T00:00:00Z"), event(3, "2026-11-22T08:00:00Z"))
+    run(bucket, api, pipelines_dir)
+    api.upsert(event(4, "2026-11-23T08:00:00Z"))
+    run(bucket, api, pipelines_dir)  # a sentinel cursor would make this run ask for records after 9999-12-31
+    rows = {r["record_id"]: r for r in bronze_rows(bucket)}
+    assert {"EV-002", "EV-003", "EV-004"} <= rows.keys()
+    sentinel = rows["EV-002"]
+    assert sentinel["updated_at_utc"] is None
+    assert sentinel["error"].startswith("updatedAt '9999-12-31T00:00:00Z' is more than 86400s past the run start")
+    assert str(cursor_state(bucket, pipelines_dir)).startswith("2026-11-23 08:00")
