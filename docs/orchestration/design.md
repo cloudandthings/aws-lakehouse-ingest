@@ -131,7 +131,12 @@ than one invocation, so they can run without Airflow:
    applied, not that it ran out. *Considered:* cursor progress (stop when the cursor did not
    move). Rejected: the cursor moves on every run that lands a newer record, and a lag window
    holds the cursor still while rows keep landing; the budget is what actually leaves work
-   behind.
+   behind. **Contract change for custom ingestion:** a custom function drained by the loop
+   must return `cut_short` ([bronze-contract.md](../bronze-contract.md#custom-ingestion)). One
+   written against the earlier contract (the loop read `is_empty`) has no `cut_short`: the
+   `Run` state's `ResultSelector` cannot find `$.Payload.cut_short` and the execution fails
+   after the first invocation (a `States.Runtime` error, *researched*; the local ASL
+   interpreter does not model it).
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
    (`bronze_db/snapshot.tf`, `templates/db_snapshot.asl.json.tftpl`).
 3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now
@@ -490,8 +495,9 @@ references, never values, so it is safe to show in the Airflow UI.
   `max_active_runs = 1`. `ingest` invokes the function once; `ingest_loop` starts the drain loop
   and exists when the schedule has `loop = true`. It is a task of its own, picked by
   `ingest_route` for an incremental run only, because the mode param lets a manual run pick
-  `full` or `backfill`, and the drain loop re-invokes until a run lands nothing, which a full or
-  backfill run never stops doing. Both get the same event: the mode and window params, the run
+  `full` or `backfill`, and the drain loop exists to resume incremental runs that a time budget
+  cut short (split loading is incremental only, O6); a full or backfill run gets one invocation
+  or a db state machine. Both get the same event: the mode and window params, the run
   date and the bronze config inline (in a Jinja `raw` block, so nothing in the config is read as
   a template).
 - **Manual runs fold into the main DAG**: its params are `run_date`, `mode`, `window_start`,

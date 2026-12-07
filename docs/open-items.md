@@ -1,6 +1,6 @@
 # Open items
 
-What has not been validated yet, across both packages.
+What has not been validated yet, across both packages, and what the [readiness review](#from-the-production-readiness-review) left open.
 
 1. Run against **real S3** and a **real Lambda** (db: in a VPC against production
    databases): IAM minimal set, s3fs credentials from the function role, timing,
@@ -43,6 +43,140 @@ What has not been validated yet, across both packages.
    on both. Decide whether to remove them (keeping a test-only path) so a deployed function cannot
    be configured outside Terraform: a `CONFIG_JSON` set by hand on a shared function would
    override every pipeline's event.
+
+## From the production readiness review
+
+The readiness review of 2026-12-07 (at commit `4a84946`) found six blockers and several high
+items. The blockers (B1–B6), `smallint`/`tinyint` in silver, the midnight `ingest_needed` skip,
+API cursor sentinels, false deletes on an old-date `full` re-run and the KMS passthrough are
+fixed; each fix is recorded in its area's design doc. Everything else it found is listed here,
+with the review's evidence label:
+
+- *confirmed*: read in the code (or in dlt's source);
+- *reproduced*: shown in a local Spark run;
+- *researched*: inferred from AWS or library behaviour, not tested.
+
+These are not the integration labels of [db/design.md](db/design.md): none of them has run on
+AWS.
+
+### High
+
+- **Integer cursors under `scd2` give `_valid_from` dates in 1970** (`src/silver/scd2.py`). The
+  cursor is cast to a timestamp, so a later update can sort before a tombstone and leave the key
+  deleted. Reject non-temporal cursors for `scd2`, or order by the raw cursor. *Reproduced.*
+- **More than 20 silver runs at once fail instead of queuing.** The shared job allows
+  `silver_job_max_concurrent_runs` (20) concurrent runs, no silver pool is set by default
+  (`airflow.silver_pool`), and Glue job-run queuing is off. *Researched.*
+- **Synchronous Lambda invokes of up to 15 minutes** from Airflow (`_internal/dags`). Behind a
+  NAT gateway its 350-second idle timeout drops the connection: the task fails while the Lambda
+  keeps running. *Researched.*
+- **Reserved concurrency can fail the apply** (`_internal/lambda_function`) on a new account, or
+  in af-south-1, where the account's concurrency quota is often 10. *Researched.*
+- **The paged-snapshot state machine can hit Step Functions limits** (256 KB payload, 25,000
+  history events) with its inline Map. It fails after every page has loaded, so the manifest is
+  never written. *Researched.*
+- **bronze_db cursor sentinels.** A `9999-12-31` or far-future cursor value becomes the
+  incremental's `last_value`, and every later run reads nothing. bronze_api lands such a record as
+  a bad record (`incremental.max_future_s`, [api/broken-responses.md](api/broken-responses.md));
+  bronze_db has no equivalent. *Confirmed* for bronze_api by the review; bronze_db uses the same
+  dlt `incremental` mechanism and was not checked separately.
+
+### Follow-ups from the fixes
+
+- **dlt restores the newest stored schema without checking `_dlt_loads`.** State restore skips
+  loads that never completed ([api/design.md §5.9](api/design.md#59-state-on-lambda)), but a killed
+  run's schema change can still be picked up. Cursors are unaffected. *Confirmed* (dlt 1.32.0
+  source).
+- **dlt's `max_state_files` pruning** (default 100) is unchanged: it prunes old state files without
+  regard to completed loads, so it matters only past 100 orphan state files. *Confirmed* (dlt 1.32.0
+  source).
+- **A secret in static `resources[].params` is stored in bronze `url` as sent.** Only the
+  configured `api_key` query parameter is redacted ([api/configuration.md](api/configuration.md));
+  put secrets in `client.auth`. *Confirmed.*
+- **`smallint`/`tinyint` nested in a struct, array or map are not widened** to `int`; silver
+  widens top-level columns only ([silver/design.md](silver/design.md)). *Confirmed.*
+- **A re-run of an old `full` date can still tombstone a late key.** Versions are dated by source
+  time, tombstones by landing time: a key whose cursor is earlier than the old snapshot's landing
+  time but that is missing from it (landed later) is tombstoned at that landing time on re-run
+  ([silver/scd2.md](silver/scd2.md#deletes)). *Confirmed.*
+- **Custom ingestion must return `cut_short`** (contract change). The drain loop reads it
+  ([bronze-contract.md](bronze-contract.md#custom-ingestion)); a function written to the earlier
+  contract fails the loop ([orchestration O6](orchestration/design.md#o6-step-functions-only-for-multi-invocation-ingestion)).
+  `tests/db/test_db_docs.py` checks the documented event keys only, not the result keys, so
+  `cut_short` is documented but not enforced by that test. *Confirmed.*
+- **bronze_api: a page that arrives after the deadline counts as cut short** even when it was the
+  last one, costing one extra quick run ([api/runs.md](api/runs.md#split-loading)). *Confirmed.*
+- **No alarm on `FutureCursorRows`** (nor on `NullCursorRows`): the metrics are emitted, nothing
+  alerts on them ([deployment.md](deployment.md#alarms)). *Confirmed.*
+- **Behaviour change in api `full` and `backfill`:** a record whose cursor is more than
+  `max_future_s` past the run start now lands with `error` set, where `end_value` used to drop it
+  silently ([api/broken-responses.md](api/broken-responses.md)). *Confirmed.*
+- **A custom silver job with Glue `max_retries > 0` can outlast the Airflow wait**, which covers
+  one Glue timeout ([orchestration O17](orchestration/design.md#o17-a-glue-task-waits-out-its-run-and-never-starts-a-second-one)). *Confirmed.*
+- **Drop `resume_glue_job_on_retry` when Airflow moves to 3.3**: on 3.2 it is what makes
+  `durable` take effect, and loading the DAGs logs two deprecation warnings
+  ([orchestration O17](orchestration/design.md#o17-a-glue-task-waits-out-its-run-and-never-starts-a-second-one)). *Confirmed* (provider amazon 9.41.0 source and
+  the DagBag tests).
+- **`mise run test:spark <single file>`** fails collection with `No module named
+  test_db_incremental`; select tests with `-k` instead. *Confirmed* (local run).
+
+### Operations gaps
+
+- **No alerting beyond failures.** No Airflow `on_failure_callback`, `execution_timeout` or
+  `dagrun_timeout`, no Glue failure alarm, no Lambda throttle or duration alarm, and no freshness
+  ("no new data in N hours") alarm. Every alarm uses `treat_missing_data = notBreaching`.
+  *Confirmed.*
+- **No Step Functions logging or tracing**, and Glue continuous-log groups have no retention.
+  *Confirmed.*
+- **No delivery pipeline.** CI tests only: nothing pushes images to ECR or runs plan or apply per
+  environment. *Confirmed.*
+- **Dev and prod cannot share one account.** The Glue database `silver`, the function names
+  `bronze-{api,db}-<source_id>` and custom job names are fixed. Use one account per environment,
+  or add a prefix. *Confirmed.*
+- **No `lag` for API sources.** Records committed late, behind the stored maximum, are never
+  fetched. *Confirmed.*
+- **Secrets are cached for the container's lifetime.** After a rotation, warm containers fail
+  until a cold start. *Confirmed.*
+- **No connect or statement timeouts on database sources.** *Confirmed.*
+- **The ECR lifecycle policy can expire an image a function still points to.** *Researched.*
+- **Silver cost grows with table size.** The MERGE has no partition predicate, and the
+  completeness check re-reads every `_dlt_loads` file on every run. *Confirmed* (cost growth
+  *researched*).
+- **Weekly maintenance can conflict with a silver MERGE.** A `rewrite_data_files` commit can fail a
+  concurrent MERGE with a non-retried `ValidationException`. Schedule maintenance away from silver
+  runs. *Researched.*
+
+### What a client security review will flag
+
+- No bucket policy denying non-TLS access (`aws:SecureTransport`); no S3 server access logging or
+  CloudTrail data events. *Confirmed.*
+- The database Lambdas' security group allows HTTPS egress to `0.0.0.0/0` by default.
+  *Confirmed.*
+- Glue CloudWatch encryption is disabled; Lambda log groups have no KMS key. *Confirmed.*
+- Literal credentials in `client.headers` or `auth` end up in plain text in the DAG YAML in S3 and
+  in Terraform state: use Secrets Manager references only. `{"env": ...}` references do not work
+  on deployed functions, because no environment variables are passed. *Confirmed.*
+- Lake Formation, if enabled in the client account, needs grants that nothing here creates.
+  *Researched.*
+- Tags come only from provider `default_tags`; the examples set no owner, cost centre or
+  environment. *Confirmed.*
+- **No LICENSE file.** Settle IP ownership and licensing with the client before handover.
+  *Confirmed.*
+
+### Feature gaps to check against the client's sources
+
+- **API requests:** GET only (no POST search endpoints), no parent/child endpoints, no
+  per-resource headers, no XML or CSV responses. *Confirmed.*
+- **API auth:** bearer, API key, basic and OAuth2 client credentials only. No OAuth2
+  refresh-token or authorization-code flows, no session-token login endpoints, no request signing
+  (HMAC, SigV4), no mTLS. *Confirmed.*
+- **Rate limiting:** reactive only (429 and `Retry-After`); no proactive limit, and retry settings
+  cannot be set per source. *Confirmed.*
+- **Databases:** Kerberos (item 8), Oracle 19c/21c and Db2 below 11.5 (item 7).
+- **Platform:** if the client runs MWAA, confirm it offers Airflow 3.2 and can install
+  `dag-factory==1.1.0`. Confirm Glue 6.0 exists in the target region ([SP1](#sp1-glue-60-in-af-south-1)).
+  The documented Glue 5.1 fallback also breaks `bronze.common` (PEP 695 syntax needs Python
+  3.12+). *Researched* (MWAA, Glue regions); *confirmed* (PEP 695).
 
 ## Spikes to run
 

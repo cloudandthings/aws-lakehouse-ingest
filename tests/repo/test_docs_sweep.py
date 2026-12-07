@@ -69,6 +69,25 @@ def test_terraform_variables_named_in_docs_exist():
     assert not missing, f"documented but not declared in any module: {missing}"
 
 
+def test_airflow_policy_outputs_named_in_docs_exist():
+    """A renamed policy output (`maintenance_airflow_policy_json` became
+    `platform_airflow_policy_json`) must not live on in the docs: the IAM repo attaches what they
+    name."""
+    declared = set()
+    for f in (TF / "modules").rglob("outputs.tf"):
+        declared |= set(re.findall(r'^output\s+"(\w+)"', f.read_text(), re.M))
+    texts = [ROOT / "README.md", TF / "README.md", *DOCS.rglob("*.md")]
+    mentioned = {
+        (name, str(p.relative_to(ROOT)))
+        for p in texts
+        if "background" not in p.parts
+        for name in re.findall(r"`(\w+_policy_json)`", p.read_text())
+    }
+    assert mentioned, "found no policy outputs in the docs: the pattern no longer matches"
+    missing = sorted((n, f) for n, f in mentioned if n not in declared)
+    assert not missing, f"documented but not output by any module: {missing}"
+
+
 def _local_definition(module_text: str, name: str) -> str:
     """The text of `name = ...` in a locals block: its first line and every line up to the next
     attribute at the same indent (or the block's end)."""
