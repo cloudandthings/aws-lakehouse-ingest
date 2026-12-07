@@ -193,6 +193,28 @@ def test_scd1_newer_cursor_wins_across_runs(lake):
     assert len(rows) == 2
 
 
+@pytest.mark.parametrize("write_mode", ["scd1", "scd2", "append"])
+def test_smallint_and_tinyint_columns_are_int_and_survive_the_second_run(lake, write_mode):
+    # Iceberg has no smallint/tinyint: the table stores int, so a strict evolve against a smallint batch
+    # would fail every run after the first
+    lake.source_id = f"narrow_ints_{write_mode}"  # one table per case (the default id truncates the parameter)
+    columns = silver_config(lake.source_id)["columns"] + [
+        {"name": "qty", "path": "$.qty", "type": "smallint"},
+        {"name": "flag", "path": "$.flag", "type": "tinyint"},
+    ]
+    cfg = silver_config(lake.source_id, columns=columns, write_mode=write_mode)
+    lake.land(rec(1, "2026-11-20T08:00:00Z", extra=', "qty": 7, "flag": 1'))
+    lake.silver(cfg)
+    lake.land(rec(1, "2026-11-20T09:00:00Z", extra=', "qty": 300, "flag": 0'))
+
+    lake.silver(cfg)
+
+    types = dict(lake.spark.table(lake.name).dtypes)
+    assert (types["qty"], types["flag"]) == ("int", "int")
+    latest = lake.spark.table(lake.name).orderBy("updated_at").collect()[-1]
+    assert (latest["qty"], latest["flag"]) == (300, 0)
+
+
 def test_append_keeps_every_version_once_and_rerun_changes_nothing(lake):
     cfg = silver_config(lake.source_id, write_mode="append")
     lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"))
