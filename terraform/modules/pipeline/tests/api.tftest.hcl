@@ -588,9 +588,10 @@ run "main_dag_schedule_params_and_pool" {
   assert {
     condition = (
       yamldecode(output.dag_yaml).vendor__orders_raw.tasks[0].op_kwargs.force_ingest == "{{ params.force_ingest }}"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[0].op_kwargs.run_after == "{{ dag_run.run_after.isoformat() }}"
       && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].script_args["--mode"] == "{{ params.mode }}"
     )
-    error_message = "ingest_needed honours force_ingest; silver reads the run's mode folder."
+    error_message = "ingest_needed compares run_date with the run's own run_after and honours force_ingest; silver reads the run's mode folder."
   }
 
   assert {

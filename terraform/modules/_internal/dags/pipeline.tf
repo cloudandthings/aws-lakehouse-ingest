@@ -184,7 +184,7 @@ locals {
       __type__    = "airflow.sdk.Param"
       default     = false
       type        = "boolean"
-      description = "Ingest even though run_date is not today (re-landing a past date's full snapshot)."
+      description = "Ingest even though run_date is earlier than the run's own date (re-landing a past date's full snapshot)."
     }
     },
     # Only a pipeline with a drain loop to choose: an extra schedule's conf sets it per run.
@@ -261,7 +261,7 @@ locals {
       tags            = local.pipeline_tags
       params          = local.pipeline_params
       tasks = concat(
-        [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, force_ingest = "{{ params.force_ingest }}" } })],
+        [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, run_after = local.run_after, force_ingest = "{{ params.force_ingest }}" } })],
         local.pipeline_routed ? [local.pipeline_route] : [],
         [local.pipeline_ingest],
         local.pipeline_loop ? [local.pipeline_ingest_loop] : [],

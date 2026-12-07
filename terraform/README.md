@@ -216,7 +216,7 @@ the run when unset), `mode` (default: the schedule's), `window_start`, `window_e
 where they apply, `loop`, `page_size` and `windows`. Manual runs (backfills, ad hoc full reloads, silver
 for a past `run_date`) are runs of the main DAG with these params.
 
-1. `ingest_needed`: a `ShortCircuitOperator` calling `ingest_needed_callable(run_date, force_ingest)`
+1. `ingest_needed`: a `ShortCircuitOperator` calling `ingest_needed_callable(run_date, run_after, force_ingest)`
    (shipped with the Airflow scaffolding, [docs/orchestration/airflow.md](../docs/orchestration/airflow.md)). It skips only the ingest tasks (`ignore_downstream_trigger_rules: false`).
 2. `ingest_route` (only when the pipeline can loop, page or window): a `BranchPythonOperator` calling
    `ingest_route_callable`, which picks one of the next tasks from the run's params.
@@ -233,7 +233,8 @@ for a past `run_date`) are runs of the main DAG with these params.
    keeps its own sizing). It emits an Asset `silver.<source_id>__<name>` (URI
    `iceberg://glue_catalog/silver/<source_id>__<name>`). No pool unless `airflow.silver_pool` is set.
 
-A past `run_date` skips ingestion and re-runs silver for that date's bronze (O5).
+A `run_date` earlier than the date of the run's own `run_after` skips ingestion and re-runs silver for
+that date's bronze (O5).
 
 ### The Airflow role
 

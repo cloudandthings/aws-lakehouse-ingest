@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import sys
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -23,33 +23,44 @@ import tf_configs  # noqa: E402
 from lake_airflow import ingest_needed, ingest_route  # noqa: E402
 
 
-def utc_today() -> date:
-    return datetime.now(UTC).date()
+def test_ingest_runs_for_the_runs_own_date():
+    assert ingest_needed("2026-03-01", run_after="2026-03-01T09:00:00+00:00") is True
 
 
-def test_ingest_runs_for_today_utc():
-    assert ingest_needed(utc_today().isoformat()) is True
+def test_a_run_queued_past_midnight_still_ingests():
+    """run_after 23:59, evaluated at 00:01 the next day: the run's own date decides, not now."""
+    late = "2026-03-01T23:59:00+00:00"
+    assert ingest_needed("2026-03-01", run_after=late) is True
+    assert datetime.now(UTC).date() > date(2026, 3, 1)  # the clock is long past that date
 
 
-def test_ingest_skips_a_past_run_date():
-    assert ingest_needed((utc_today() - timedelta(days=1)).isoformat()) is False
+def test_ingest_skips_an_explicit_earlier_run_date():
+    assert ingest_needed("2026-02-28", run_after="2026-03-01T00:01:00+00:00") is False
 
 
-def test_force_ingest_runs_a_past_run_date():
-    assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=True) is True
+def test_force_ingest_runs_an_earlier_run_date():
+    assert ingest_needed("2026-02-26", run_after="2026-03-01T00:01:00+00:00", force_ingest=True) is True
 
 
 @pytest.mark.parametrize(("rendered", "runs"), [("True", True), ("False", False), ("true", True), ("false", False)])
 def test_force_ingest_rendered_by_jinja(rendered, runs):
     """The main DAG passes `{{ params.force_ingest }}`: Jinja renders the boolean param as text."""
-    assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=rendered) is runs
+    assert ingest_needed("2026-02-26", run_after="2026-03-01T00:01:00+00:00", force_ingest=rendered) is runs
 
 
-@pytest.mark.parametrize(("run_date", "force_ingest"), [("2026-13-01", False), ("", False), ("2026-11-01", "yes")])
-def test_unreadable_arguments_fail_the_task(run_date, force_ingest):
+@pytest.mark.parametrize(
+    ("run_date", "run_after", "force_ingest"),
+    [
+        ("2026-13-01", "2026-03-01T00:00:00+00:00", False),
+        ("", "2026-03-01T00:00:00+00:00", False),
+        ("2026-11-01", "2026-11-01T00:00:00+00:00", "yes"),
+        ("2026-03-01", "", False),
+    ],
+)
+def test_unreadable_arguments_fail_the_task(run_date, run_after, force_ingest):
     """A typo must fail the run, not silently skip (or force) ingestion."""
     with pytest.raises(ValueError):
-        ingest_needed(run_date, force_ingest=force_ingest)
+        ingest_needed(run_date, run_after=run_after, force_ingest=force_ingest)
 
 
 # --- ingest_route: the choice between the function and the backfill state machine ---------------
@@ -143,6 +154,7 @@ demo__incremental:
       python_callable: lake_airflow.ingest_needed
       op_kwargs:
         run_date: "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+        run_after: "{{ dag_run.run_after.isoformat() }}"
         force_ingest: false
       ignore_downstream_trigger_rules: false
     - task_id: silver__orders
