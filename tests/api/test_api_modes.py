@@ -2,6 +2,7 @@
 
 import json
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
 
 import pyarrow.parquet as pq
 import pytest
@@ -209,6 +210,32 @@ def test_auth_header_from_secret_ref(bucket, api, pipelines_dir, monkeypatch):
     run_pipeline(SourceConfig.from_dict(cfg), RunRequest(), pipelines_dir=pipelines_dir)
     assert ids(bucket) == ["EV-001"]
     assert "s3cr3t" not in json.dumps(cfg)  # the config document itself holds only the reference
+
+
+def test_query_api_key_is_redacted_in_the_stored_url(bucket, api, pipelines_dir):
+    api.page_size = 1  # two pages: the key is redacted on the followed next link too
+    api.upsert(event(1, "2026-11-20T08:00:00Z"), event(2, "2026-11-20T09:00:00Z"))
+    cfg = make_config(bucket, api.base_url)
+    cfg["client"]["auth"] = {"type": "api_key", "name": "apikey", "api_key": "s3cr3t", "location": "query"}
+    run_pipeline(SourceConfig.from_dict(cfg), RunRequest(), pipelines_dir=pipelines_dir)
+    assert api.queries[0]["apikey"] == "s3cr3t"  # the key was sent
+    urls = [r["url"] for r in bronze_rows(bucket)]
+    assert len(urls) == 2
+    for url in urls:
+        assert "s3cr3t" not in url
+        query = parse_qs(urlsplit(url).query)
+        assert set(query["apikey"]) == {"REDACTED"}
+        assert query["updated_since"] == [api.queries[0]["updated_since"]]  # the rest of the query is kept
+    assert parse_qs(urlsplit(urls[1]).query)["page"] == ["2"]
+
+
+def test_header_api_key_leaves_the_stored_url_alone(bucket, api, pipelines_dir):
+    api.upsert(event(1, "2026-11-20T08:00:00Z"))
+    cfg = make_config(bucket, api.base_url, resource={"params": {"apikey": "not-a-secret"}})
+    cfg["client"]["auth"] = {"type": "api_key", "name": "apikey", "api_key": "s3cr3t", "location": "header"}
+    run_pipeline(SourceConfig.from_dict(cfg), RunRequest(), pipelines_dir=pipelines_dir)
+    [row] = bronze_rows(bucket)
+    assert parse_qs(urlsplit(row["url"]).query)["apikey"] == ["not-a-secret"]
 
 
 def two_resource_cfg(bucket, api) -> SourceConfig:
