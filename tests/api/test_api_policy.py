@@ -67,6 +67,19 @@ def test_broken_page_is_quarantined_and_fails_the_run(name, seeded, bucket, api,
     assert cursor_state(bucket, pipelines_dir) == seeded  # cursor held
 
 
+def test_quarantine_meta_redacts_a_query_api_key(bucket, api, pipelines_dir):
+    api.override[1] = BROKEN_PAGES["html_200"]
+    auth = {"type": "api_key", "name": "apikey", "api_key": "s3cr3t", "location": "query"}
+    cfg = make_config(bucket, api.base_url)
+    cfg["client"]["auth"] = auth
+    with pytest.raises(PipelineStepFailed):
+        run_pipeline(SourceConfig.from_dict(cfg), INC, pipelines_dir=pipelines_dir)
+    [body] = quarantined(bucket)
+    meta = body.with_name(body.name.replace(".body", ".meta.json")).read_text()
+    assert "s3cr3t" not in meta
+    assert "apikey=REDACTED" in json.loads(meta)["url"] and "updated_since=" in json.loads(meta)["url"]
+
+
 def test_broken_page_2_discards_good_page_1_then_rerun_recovers(seeded, bucket, api, pipelines_dir):
     api.upsert(
         event(2, "2026-11-21T08:00:00Z"),
