@@ -27,7 +27,7 @@ from .state import bronze_filesystem
 log = logging.getLogger(__name__)
 
 
-def cut_short(resource) -> bool:
+def time_limit_stopped(resource) -> bool:
     """Whether dlt's `add_limit(max_time=...)` stopped this resource's extraction.
 
     dlt 1.32.0 internals: the LimitItem step is shared with the pipe dlt extracts
@@ -109,7 +109,7 @@ def run_pipeline(
         "rows": rows,
         "is_empty": not any(rows.values()),
         "time_limited": limited,
-        "cut_short": any(cut_short(r) for r in resources),
+        "cut_short": any(time_limit_stopped(r) for r in resources),
         # rows whose cursor was more than max_future_s past started_at: landed with `error`, null cursor
         "future_cursor_rows": {rc.name: future_cursor_rows[rc.name] for rc in selected if rc.incremental},
         "started_at": run_started.isoformat(),

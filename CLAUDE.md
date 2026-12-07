@@ -70,7 +70,7 @@ Request flow: `handler.handler` → `config.SourceConfig` / `RunRequest` → `pi
 
 ## bronze.common
 
-`src/bronze/common/` holds what bronze_api and bronze_db share and that touches **no dlt internals** (docs/db/design.md D1): `config.strict_builder` (unknown-key-rejecting dataclass builder, raising the package's own `ConfigError`), `config.partition_date`, `layout` (`LAYOUT`, the bronze path template both Lambdas give dlt, and `partition_folder`, which silver_glue reads), `secrets` (`REF_KEYS`, `lookup`, the Secrets Manager cache, `clear_cache`), and `handler` (`load_config`, `lambda_budget` with `SAFETY_MARGIN_S`/`MIN_BUDGET_S`, `find_in_chain`). Both packages' `handler`/`config`/`secrets` are thin over it, and both Dockerfiles copy it into the image. Keep dlt-facing code out of it: a dlt behaviour one package relies on must never bind the other.
+`src/bronze/common/` holds what bronze_api and bronze_db share and that touches **no dlt internals** (docs/db/design.md D1): `config.strict_builder` (unknown-key-rejecting dataclass builder, raising the package's own `ConfigError`), `config.partition_date`, `layout` (`LAYOUT`, the bronze path template both Lambdas give dlt, and `partition_folder`, which silver_glue reads), `secrets` (`REF_KEYS`, `lookup`, the Secrets Manager cache, `clear_cache`), `handler` (`load_config`, `lambda_budget` with `SAFETY_MARGIN_S`/`MIN_BUDGET_S`, `find_in_chain`), and `metrics` (`emit`, the CloudWatch Embedded Metric Format line both packages' metrics go through). Both packages' `handler`/`config`/`secrets` are thin over it, and both Dockerfiles copy it into the image. Keep dlt-facing code out of it: a dlt behaviour one package relies on must never bind the other.
 
 ## Invariants and dlt gotchas (don't break these)
 

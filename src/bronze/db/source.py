@@ -50,7 +50,7 @@ class RunStats:
     cut_short: set[str] = field(default_factory=set)  # keyset tables the time budget stopped between pages
 
 
-def stopped_by_limit(resource) -> bool:
+def time_limit_stopped(resource) -> bool:
     """Whether dlt's `add_limit(max_time=...)` stopped this (stream) resource's extraction.
 
     dlt 1.32.0 internals: the LimitItem step is shared with the pipe dlt extracts
