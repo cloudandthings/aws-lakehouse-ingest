@@ -108,7 +108,7 @@ output "maintenance_dag_s3_uri" {
   value       = length(aws_s3_object.maintenance_dag) == 0 ? null : "s3://${var.dag_bucket}/${local.maintenance_dag_key}"
 }
 
-output "maintenance_airflow_policy_json" {
-  description = "IAM policy for the Airflow role: run the maintenance job (null when the DAG is off)."
-  value       = local.maintenance_dag ? local.maintenance_airflow_policy_json : null
+output "platform_airflow_policy_json" {
+  description = "IAM policy for the Airflow role: run the shared silver job and the maintenance job, one statement for each that exists (null when neither does)."
+  value       = local.platform_airflow_policy_json
 }

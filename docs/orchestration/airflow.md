@@ -36,7 +36,8 @@ For each data source and pipeline also:
   source at once. Silver tasks have no pool unless `airflow.silver_pool` names one: a pipeline's
   `max_active_runs = 1` already serialises its own silver.
 - attach the `airflow_policy_json` outputs (the data source's, and a pipeline's own when it has custom
-  ingestion or a custom Glue job) to the Airflow role
+  ingestion or a custom Glue job) and `lake_platform`'s `platform_airflow_policy_json` (the shared
+  silver job every standard silver task runs, and the maintenance job) to the Airflow role
   ([terraform/README.md](../../terraform/README.md#the-airflow-role)).
 
 ## Params
@@ -102,8 +103,8 @@ database ([../silver/maintenance.md](../silver/maintenance.md)), with `maintenan
 added to its arguments. With the platform's `dag_bucket` its YAML is written to
 `<dag_prefix>/iceberg_maintenance.yaml`, next to the pipelines'; it is also output as
 `maintenance_dag_yaml`. `create_maintenance_dag = false` (or no maintenance job) leaves it out.
-It needs no pool and no scaffolding beyond the loader; attach the platform's
-`maintenance_airflow_policy_json` to the Airflow role. Its id has no `__`, so it never
+It needs no pool and no scaffolding beyond the loader; the platform's
+`platform_airflow_policy_json` grants the Airflow role the maintenance job. Its id has no `__`, so it never
 collides with a pipeline DAG.
 
 ## Checking before apply

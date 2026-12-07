@@ -65,7 +65,9 @@ deferrable `GlueJobOperator` running the maintenance job with `--database silver
 `dag_bucket` it is written to `<dag_prefix>/iceberg_maintenance.yaml` next to the pipelines'
 DAGs; it is output as `maintenance_dag_yaml` either way. `airflow` takes `start_date`, `tags`
 and `aws_conn_id`, as on the pipelines. Attach
-`maintenance_airflow_policy_json` (the Glue actions on the maintenance job) to the Airflow role.
+`platform_airflow_policy_json` to the Airflow role: the Glue actions on the shared silver job
+(every pipeline's standard silver task) and on the maintenance job, one statement for each
+that exists (null when neither does).
 
 Lifecycle, versioning and encryption are set **only on a bucket the module creates**: an
 existing bucket's lifecycle configuration would be replaced whole. The rules are in
@@ -242,7 +244,8 @@ for the shared function and state machines: `lambda:InvokeFunction` on the funct
 on the drain loop and, for db, the snapshot and backfill state machines, and `states:DescribeExecution` on
 their executions. A pipeline's `airflow_policy_json` covers what is its own: a custom function, and a custom
 Glue job (`glue:StartJobRun`, `GetJobRun`, `GetJobRuns`, `GetJob`, `BatchStopJobRun`, what `GlueJobOperator`
-calls). The lake's shared silver job is the platform's to grant. The parallel function is never in a policy:
+calls). The lake's shared silver job is the platform's to grant: `lake_platform`'s
+`platform_airflow_policy_json` (with the maintenance job). The parallel function is never in a policy:
 only its state machines invoke it.
 
 ## What a data source encodes
