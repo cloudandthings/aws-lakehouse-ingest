@@ -32,6 +32,7 @@ override_resource {
 }
 
 variables {
+  region             = "eu-west-1"
   name_prefix        = "test"
   image_tag          = "v1"
   vpc_id             = "vpc-1"

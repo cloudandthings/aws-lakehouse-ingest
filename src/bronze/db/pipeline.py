@@ -15,7 +15,6 @@ from typing import Any
 
 import dlt
 from dlt.common.schema import Schema
-from dlt.destinations import filesystem
 
 from bronze.common.config import partition_datetime
 from bronze.common.layout import LAYOUT
@@ -26,6 +25,7 @@ from .plan import make_plan
 from .preflight import TableReport, preflight, raise_on_findings
 from .query import page_order
 from .source import RunStats, make_engine, make_resource
+from .state import bronze_filesystem
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def bronze_destination(cfg: SourceConfig, req: RunRequest):
     layout ambiguous. Bronze table names are validated lowercase identifiers,
     so the warning is turned off.
     """
-    return filesystem(
+    return bronze_filesystem(
         bucket_url=cfg.bucket_url,
         layout=LAYOUT,
         extra_placeholders={"mode": req.mode},

@@ -8,13 +8,16 @@ terraform {
     }
   }
 
-  # Keep state remote and locked in real use, e.g.:
-  # backend "s3" {
-  #   bucket       = "my-terraform-state"
-  #   key          = "lake/db.tfstate"
-  #   region       = "eu-west-1"
-  #   use_lockfile = true
-  # }
+  # State is remote and locked. Fill in your state bucket and its region (a backend block cannot
+  # read variables), or pass them at init: terraform init -backend-config=bucket=... -backend-config=region=...
+  # Until then `terraform init` fails on the placeholders, on purpose: a copied example never
+  # falls back to local state. The `mise run tf:*` tasks initialise with -backend=false.
+  backend "s3" {
+    bucket       = "REPLACE-ME-terraform-state-bucket"
+    key          = "lake/db.tfstate"
+    region       = "REPLACE-ME-state-bucket-region"
+    use_lockfile = true
+  }
 }
 
 provider "aws" {

@@ -156,6 +156,11 @@ and Airflow DAGs. `terraform/examples/` deploys the sample data sources and pipe
 `terraform/modules/lake_platform` holds what they share ([Lake platform](#lake-platform)). See
 [terraform/README.md](../terraform/README.md).
 
+A root module built from an example must set `region` (no default: it is where the lake data
+lives, so choose it for the client's data residency, e.g. POPIA) and fill in the S3 backend in
+`versions.tf` (placeholders make `terraform init` fail until then). See
+[terraform.md](terraform.md#environments-and-state).
+
 ## Lake platform
 
 `terraform/modules/lake_platform` is instantiated once per environment. It holds what every

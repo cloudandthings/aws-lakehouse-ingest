@@ -29,7 +29,7 @@ from .config import MODES, ConfigError, SilverConfig
 from .quarantine import quarantine, set_retention
 from .readers import read_api, read_db
 from .scd2 import current_view, guard_missing_snapshot, write_scd2
-from .write import write
+from .write import widen, write
 
 CATALOG = "glue_catalog"
 DATABASE = "silver"
@@ -99,7 +99,7 @@ def main(argv: Sequence[str] | None = None) -> dict:
             guard_missing_snapshot(spark, cfg, name)  # no bronze file = an empty snapshot
         log.info("no bronze for %s: nothing to do", summary)
         return summary
-    rows = apply_expressions(cfg, batch.rows)
+    rows = widen(apply_expressions(cfg, batch.rows))  # the batch carries the types the table stores
     if cfg.write_mode == "scd2":
         summary["rows"] = write_scd2(spark, cfg, rows, name, args.mode, batch.rejected_keys)
         summary["current_view"] = current_view(spark, name)
