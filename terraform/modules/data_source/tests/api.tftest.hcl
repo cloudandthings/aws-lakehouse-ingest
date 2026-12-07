@@ -90,8 +90,51 @@ run "grants_come_from_the_data_source" {
     condition = jsonencode(output.grants) == jsonencode({
       s3_data_urls = ["s3://lake/bronze/vendor", "s3://lake/bronze/_quarantine/vendor__*"]
       secret_ids   = ["ingest/vendor", "ingest/vendor-tenant"]
+      kms_key_arns = []
     })
     error_message = "S3 on the dataset prefix and the data source's pipelines' quarantine folders only; the client's secret references."
+  }
+}
+
+run "no_lake_key_no_key_grant" {
+  command = plan
+
+  assert {
+    condition     = length(output.grants.kms_key_arns) == 0
+    error_message = "Without a lake key or kms_key_arns, the function is granted no key."
+  }
+}
+
+run "lake_key_is_granted" {
+  command = plan
+
+  variables {
+    lake = merge(var.lake, { kms_key_arn = "arn:aws:kms:eu-west-1:123456789012:key/lake" })
+  }
+
+  assert {
+    condition     = output.grants.kms_key_arns == tolist(["arn:aws:kms:eu-west-1:123456789012:key/lake"])
+    error_message = "The lake's kms_key_arn is granted to the shared function without listing it in kms_key_arns."
+  }
+}
+
+run "lake_key_and_extra_keys_without_duplicates" {
+  command = plan
+
+  variables {
+    lake = merge(var.lake, { kms_key_arn = "arn:aws:kms:eu-west-1:123456789012:key/lake" })
+    kms_key_arns = [
+      "arn:aws:kms:eu-west-1:123456789012:key/secrets",
+      "arn:aws:kms:eu-west-1:123456789012:key/lake",
+    ]
+  }
+
+  assert {
+    condition = output.grants.kms_key_arns == tolist([
+      "arn:aws:kms:eu-west-1:123456789012:key/lake",
+      "arn:aws:kms:eu-west-1:123456789012:key/secrets",
+    ])
+    error_message = "kms_key_arns adds extra keys; the lake key listed there too is granted once."
   }
 }
 

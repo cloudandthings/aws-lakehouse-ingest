@@ -117,6 +117,7 @@ run "grants_come_from_the_data_source" {
     condition = jsonencode(output.grants) == jsonencode({
       s3_data_urls = ["s3://lake/bronze/core_banking"]
       secret_ids   = ["ingest/core_banking"]
+      kms_key_arns = []
     })
     error_message = "S3 on the dataset prefix only (bronze_db has no quarantine); the connection's secret references."
   }
@@ -124,6 +125,19 @@ run "grants_come_from_the_data_source" {
   assert {
     condition     = module.bronze_db[0].security_group_id == "sg-0123456789abcdef0" && output.security_group_ids == tolist(["sg-0123456789abcdef0"])
     error_message = "The shared function's security group is output, to allow in the database's ingress."
+  }
+}
+
+run "lake_key_is_granted" {
+  command = plan
+
+  variables {
+    lake = merge(var.lake, { kms_key_arn = "arn:aws:kms:eu-west-1:123456789012:key/lake" })
+  }
+
+  assert {
+    condition     = output.grants.kms_key_arns == tolist(["arn:aws:kms:eu-west-1:123456789012:key/lake"])
+    error_message = "The lake's kms_key_arn is granted to the shared (and parallel) function's role."
   }
 }
 

@@ -90,7 +90,7 @@ output "state_machine_role_arn" {
 }
 
 output "grants" {
-  description = "What the shared function's role was granted, from the data source: S3 prefixes (<bronze_root>/<source_id>, and for api the quarantine folders of its pipelines, <bronze_root>/_quarantine/<source_id>__*) and secret ids (the client's or connection's references). Null without a connection."
+  description = "What the shared function's role was granted, from the data source: S3 prefixes (<bronze_root>/<source_id>, and for api the quarantine folders of its pipelines, <bronze_root>/_quarantine/<source_id>__*) secret ids (the client's or connection's references) and KMS keys (the lake's kms_key_arn and kms_key_arns, kms:Decrypt and kms:GenerateDataKey). Null without a connection."
   value       = try(local.bronze.grants, null)
 }
 

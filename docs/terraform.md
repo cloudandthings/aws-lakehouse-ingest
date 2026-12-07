@@ -86,6 +86,9 @@ Images are immutable-tagged, so every build needs a new tag. Later changes are j
 
 - Create the secrets the connections reference.
 - Allow each db data source's security groups in its database's ingress.
+- A brought-in function role: allow it what the data source's `grants` output lists, the lake's KMS
+  key included (created roles get it through `lake = module.platform`;
+  [deployment.md](deployment.md#permissions-an-existing-role-must-have)).
 - In Airflow:
   - Deploy `deploy/airflow/` once ([orchestration/airflow.md](orchestration/airflow.md)).
   - Create each output `pools` entry (the slots it gives).

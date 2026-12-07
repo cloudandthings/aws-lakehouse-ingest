@@ -260,7 +260,9 @@ rules, no gold database or permissions.
 not create and outputs no policy for it; the permissions each role needs are documented
 in the operator docs. Roles the module creates get exactly what they need. An optional
 `kms_key_arn` adds `kms:Decrypt`/`kms:GenerateDataKey` to created roles and a Glue
-security configuration that uses the key.
+security configuration that uses the key. `lake_platform` outputs the key, so it reaches every
+data source through `lake` and their created function roles get it too, without being listed in
+`kms_key_arns` (which stays for other keys, such as a secrets key).
 
 ### O12. Bucket lifecycle rules
 

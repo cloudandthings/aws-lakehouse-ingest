@@ -68,6 +68,11 @@ output "maintenance_job_name" {
   value       = one(module.maintenance_job[*].name)
 }
 
+output "kms_key_arn" {
+  description = "The lake's customer managed key (null: SSE-S3). A data source given lake = module.<platform> grants it to its shared functions."
+  value       = var.kms_key_arn
+}
+
 output "glue_security_configuration" {
   description = "Glue security configuration using kms_key_arn, for every Glue job built from the lake (null without a key)."
   value       = local.security_configuration

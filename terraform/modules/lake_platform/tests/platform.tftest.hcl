@@ -472,6 +472,11 @@ run "kms_key" {
     )
     error_message = "With kms_key_arn, both jobs run under a security configuration that uses the key."
   }
+
+  assert {
+    condition     = output.kms_key_arn == "arn:aws:kms:eu-west-1:123456789012:key/k"
+    error_message = "The key is output, for data sources to grant their functions."
+  }
 }
 
 run "glue_role_both_created_and_existing" {

@@ -218,8 +218,10 @@ warehouse). Runs override sizing through `run_job_kwargs` and pass the per-run a
 `kms_key_arn` (optional): encrypts a created bucket and created repositories with the key,
 grants created Glue roles `kms:Decrypt` and `kms:GenerateDataKey` on it, and runs both jobs
 under a Glue security configuration `<name_prefix>-lake` (S3 SSE-KMS with the key). The
-functions need `kms:Decrypt` and `kms:GenerateDataKey` on it too: pass it in the pipeline
-or source modules' `kms_key_arns`.
+module outputs the key as `kms_key_arn`, and every `data_source` given `lake = module.platform`
+grants its function role `kms:Decrypt` and `kms:GenerateDataKey` on it, with nothing to list.
+A data source's `kms_key_arns` is for other keys its functions need (a customer managed
+secrets key, for one); the lake key listed there too is granted once.
 
 Created ECR repositories are immutable-tagged, scan on push and keep the last
 `ecr_keep_images` (20) images. `force_destroy` (default false) lets Terraform destroy a
@@ -249,8 +251,8 @@ enforces bucket-owner object ownership.
 - **Roles this repo consumes** (the Lambda function role, the Step Functions role, the Glue
   role and the maintenance role): the IAM repo owns the role **and** its policies. This
   repo takes the ARN and attaches nothing to it; the tables below list the grants each role
-  needs, and the module output `grants` lists the S3 prefixes and secrets derived from a
-  source's config.
+  needs, and the module output `grants` lists the S3 prefixes, secrets and KMS keys derived
+  from a source's config.
 - **The Airflow role**: it lives outside this repo, and this repo outputs the policy JSON
   (`airflow_policy_json`, `platform_airflow_policy_json`, see below) for the IAM repo to
   attach.
@@ -283,7 +285,7 @@ Lambda S3 action set, they are a first guess until the first real run
 The source modules take an existing **function role** (`existing_function_role_arn`, with
 `create_function_role` left `false`) and an existing **state machine role**
 (`existing_state_machine_role_arn`, with `create_state_machine_role` left `false`) the same way.
-The module output `grants` lists the S3 prefixes and secrets derived from the config.
+The module output `grants` lists the S3 prefixes, secrets and KMS keys derived from the config.
 
 An existing function role must trust `lambda.amazonaws.com` and allow:
 
@@ -293,7 +295,7 @@ An existing function role must trust `lambda.amazonaws.com` and allow:
 | `s3:ListBucket` (condition `s3:prefix` = the prefix and `<prefix>/*`) | Each bucket in `grants.s3_data_urls` |
 | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | `<bucket>/<prefix>/*` for each of `grants.s3_data_urls` (api: dataset and quarantine; db: dataset, incl. `_manifests`) |
 | `secretsmanager:GetSecretValue` | Each of `grants.secret_ids` |
-| `kms:Decrypt`, `kms:GenerateDataKey` | The bucket and secrets keys, when they are customer managed |
+| `kms:Decrypt`, `kms:GenerateDataKey` | Each of `grants.kms_key_arns` (the lake's `kms_key_arn` and the data source's `kms_key_arns`) |
 | `AWSLambdaVPCAccessExecutionRole` (managed policy) | db only: the function runs in a VPC |
 
 An existing state machine role (one per source, for the drain loop and the db snapshot and

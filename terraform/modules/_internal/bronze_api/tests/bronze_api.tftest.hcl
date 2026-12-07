@@ -50,6 +50,7 @@ run "grants_from_the_data_source" {
     condition = jsonencode(output.grants) == jsonencode({
       s3_data_urls = ["s3://lake/bronze/vendor", "s3://lake/bronze/_quarantine/vendor__*"]
       secret_ids   = ["ingest/vendor"]
+      kms_key_arns = []
     })
     error_message = "Grants come from the data source: its dataset, its pipelines' quarantine folders, the client's secrets."
   }
