@@ -52,7 +52,7 @@ scheduled run takes the defaults (the schedule's mode, loop and page size):
 |---|---|---|
 | `mode` | the schedule's mode, else `incremental` (`full` for a snapshot table) | `incremental`, `full` or `backfill` (the choices the table supports): the bronze mode to ingest, and the `mode=` folder silver reads |
 | `window_start`, `window_end` | empty | `mode=backfill`: the window, ISO-8601 or an integer cursor (end exclusive) |
-| `force_ingest` | `false` | Ingest even though `run_date` is not today |
+| `force_ingest` | `false` | Ingest even though `run_date` is earlier than the run's own date |
 | `loop` | the schedule's | Only a pipeline with a looping schedule. Drain an incremental run through the data source's drain loop (ignored for any other mode) |
 | `page_size` | the schedule's | db with a paged-snapshot state machine. `mode=full`: rows per page of a paged snapshot, run in parallel through the state machine (ignored for any other mode) |
 | `windows` | empty | db with a windowed-backfill state machine. `mode=backfill`: split the table's whole cursor range into this many windows and run them in parallel through the state machine. Needs no `window_start`/`window_end` |
@@ -71,14 +71,18 @@ an active one, so a table never ingests twice at once.
 
 ## Re-runs
 
-`ingest_needed(run_date, force_ingest)` is a short-circuit: it returns true (ingest) only when
-`run_date` is today in UTC or `force_ingest` is true. Otherwise `ingest` is skipped and the silver
-tasks still run (`trigger_rule: none_failed`) against that date's bronze. An unreadable
-`run_date` or `force_ingest` fails the task rather than skipping.
+`ingest_needed(run_date, run_after, force_ingest)` is a short-circuit. The DAG passes the run's
+`dag_run.run_after` (ISO 8601) as `run_after`; its date is the run's own date, the one an empty
+`run_date` falls back to. It returns false (skip ingest) only when `run_date` is earlier than that
+date and `force_ingest` is off; it never looks at the clock, so a run queued or retried past
+midnight UTC still ingests. When it skips, the silver tasks still run (`trigger_rule: none_failed`)
+against that date's bronze. An unreadable `run_date`, `run_after` or `force_ingest` fails the task
+rather than skipping. A custom `airflow.ingest_needed_callable` receives the same three keyword
+arguments.
 
-- **Clear today's run:** re-ingests and re-runs silver. Harmless: bronze is append only and
-  silver deduplicates.
-- **Clear or trigger a past date:** re-runs silver only. An incremental ingest now would land
+- **Clear a run (any day, with an empty `run_date`):** re-ingests under the run's own date and
+  re-runs silver. Harmless: bronze is append only and silver deduplicates.
+- **Trigger with an earlier `run_date`:** re-runs silver only. An incremental ingest now would land
   today's changes under the old date.
 - **Re-land a past date's `full` snapshot:** trigger `<source_id>__<name>` with `mode=full`,
   that `run_date` and `force_ingest` on.

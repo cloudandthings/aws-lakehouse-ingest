@@ -93,7 +93,7 @@ real table has **not** been measured yet.
   (`ingest_needed` → ingest → the table's silver task), a trigger DAG per extra schedule, and the Airflow
   role's policy ([terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline)). The data source's
   Airflow pool `ingest__<source_id>` bounds how many ingestions run against it at once.
-  Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
+  Ingestion runs unless `run_date` is earlier than the run's own date (`run_after`); an earlier `run_date` re-runs silver only.
   Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** each pipeline's DAG ingests its table. Every data source has a drain-loop
   state machine; a pipeline whose schedule has `loop = true` (split loading) starts it, and it

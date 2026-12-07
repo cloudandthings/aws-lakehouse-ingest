@@ -96,19 +96,25 @@ that run reads exactly that folder ([silver S4](../silver/design.md#s4-what-a-ru
 The api event also gains **`tables`** (db already has it), so both Lambdas take the same
 input contract and a DAG can run a subset of a source's endpoints.
 
-### O5. Re-runs: ingestion only for today
+### O5. Re-runs: ingestion only for the run's own date
 
 A DAG's first task, `ingest_needed` (a short-circuit with a small shipped callable),
-skips ingestion unless `run_date` is today (UTC). Silver tasks use
-`trigger_rule: none_failed`, so a skipped ingest still runs silver against that date's
-bronze. Re-running a past date therefore re-runs silver only, which is the intended use.
-Re-running an incremental ingest for a past date would land today's changes under the
-old date. The manual DAG has a `force_ingest` param for the rare deliberate case
-(re-landing a past date's `full` snapshot). Clearing today's run re-ingests, which is
-harmless.
+skips ingestion only when `run_date` is earlier than the run's own date: the date of
+`dag_run.run_after`, passed to the callable as `run_after`. A run that takes the default
+`run_date` (the date of `run_after`, O4) therefore always ingests, even when it is queued,
+retried or cleared after midnight UTC. Silver tasks use `trigger_rule: none_failed`, so a
+skipped ingest still runs silver against that date's bronze. Asking for a past date
+therefore re-runs silver only, which is the intended use. Re-running an incremental
+ingest for a past date would land today's changes under the old date. The manual DAG
+has a `force_ingest` param for the rare deliberate case (re-landing a past date's `full`
+snapshot). Clearing a run re-ingests under its own date, which is harmless: bronze is
+append only and silver deduplicates.
 
 *Considered:* detecting that a pipeline already ran (Airflow task history, reading
-`_dlt_loads`). Rejected: needs state; the date rule does not.
+`_dlt_loads`). Rejected: needs state; the date rule does not. Comparing `run_date` with
+the current UTC date (the first version). Rejected: a run scheduled at 23:59 that starts
+or retries after midnight skipped ingest and still succeeded, so a day landed nothing
+without failing (readiness review).
 
 ### O6. Step Functions only for multi-invocation ingestion
 
@@ -521,7 +527,7 @@ references, never values, so it is safe to show in the Airflow UI.
 - Tags: `source:<source_id>`, `source_system:<source_system_name>`, `kind:<kind>`,
   `bronze:<standard|custom>`, plus the merged `airflow.tags`.
 
-O4 and O5 carry over to the main DAG unchanged (`run_date`, `force_ingest`, the ingest-only-today
+O4 and O5 carry over to the main DAG unchanged (`run_date`, `force_ingest`, the ingest-only-for-the-run's-own-date
 rule); where they say "the manual DAG", read the main DAG's params. The drain loop (O6, O7) is
 built once per data source with a connection and shared by its pipelines, since the event carries
 everything.

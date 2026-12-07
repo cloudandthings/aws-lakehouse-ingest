@@ -9,8 +9,7 @@
     "force_ingest":
       "__type__": "airflow.sdk.Param"
       "default": false
-      "description": "Ingest even though run_date is not today (re-landing a past
-        date's full snapshot)."
+      "description": "Ingest even though run_date is earlier than the run's own date (re-landing a past date's full snapshot)."
       "type": "boolean"
     "loop":
       "__type__": "airflow.sdk.Param"
@@ -64,6 +63,7 @@
   - "ignore_downstream_trigger_rules": false
     "op_kwargs":
       "force_ingest": "{{ params.force_ingest }}"
+      "run_after": "{{ dag_run.run_after.isoformat() }}"
       "run_date": "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))
         }}"
     "operator": "airflow.providers.standard.operators.python.ShortCircuitOperator"
