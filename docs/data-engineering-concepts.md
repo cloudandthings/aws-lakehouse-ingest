@@ -295,8 +295,10 @@ itself (`_dlt_pipeline_state`), not in a database or in the function.
 
 - Every invocation drops its local working directory and restores state from S3, so a
   warm Lambda container behaves exactly like a cold one.
-- Restore takes the newest state attached to a **completed** load, so a failed run never
-  advances the cursor; the next run simply retries.
+- Restore takes the newest state attached to a **completed** load (the same `_dlt_loads`
+  test as 2.9), so a failed run never advances the cursor; the next run simply retries.
+  That includes a run killed after dlt wrote its state but before its `_dlt_loads`
+  entry: its state file stays in bronze and is ignored.
 - State identity is `pipeline_name` + `dataset_name` + `bucket_url`. Changing any of them
   starts every cursor again from `initial_value`.
 

@@ -234,9 +234,31 @@ with each other, not with real-world sizes.
   A warm container then behaves exactly like a cold one, and a half-finished
   package left in `/tmp` by a failed run is never replayed in place of a fresh
   extract.
-- Restore takes the newest state attached to a **completed** load, so a failed
-  run cannot advance the cursor. *Verified across cold starts, server errors
-  and broken pages.*
+- Restore takes the newest state attached to a **completed** load (one with a
+  `status = 0` entry in `_dlt_loads`, the same test silver applies), so a
+  failed run cannot advance the cursor. dlt does not do this on its own: at
+  the end of a load, dlt 1.32.0's filesystem destination writes the state file
+  *first* and the `_dlt_loads` entry second (`complete_load`:
+  `_store_current_state`, then `_store_load`), and its `get_stored_state`
+  restores the newest state file without looking at `_dlt_loads`. A run killed
+  (Lambda timeout, failed S3 PUT) between the two writes would leave a state
+  whose cursor covers rows silver ignores, and the next run would start after
+  them: rows lost without an error. So the destination is dlt's filesystem
+  with one method overridden (`bronze/api/state.py`): `get_stored_state`
+  skips state files whose load has no `status = 0` entry. They are
+  **ignored, never deleted** (bronze stays append-only; dlt's own
+  `max_state_files` pruning of old state files is unchanged). The factory
+  keeps dlt's `destination_type`, so stored state records the same
+  destination as before. bronze_db has its own copy (D1 in
+  [../db/design.md](../db/design.md): no dlt-facing code in `bronze.common`).
+  *Verified by killing a run between the two writes
+  (`tests/api/test_api_state.py`): the next run re-lands its rows. The same
+  file pins the dlt write order and the `get_stored_state` signature, so a
+  dlt upgrade that changes them fails.* Rejected: deleting orphan state files
+  before the run (bronze is append-only, and a delete races a concurrent
+  writer); patching `complete_load` to write `_dlt_loads` first (a deeper
+  change to dlt internals that would still leave earlier orphan states in
+  place).
 - **One concurrent run per pipeline name.** Two concurrent runs both read the
   same state and the last writer wins. Backfills do write state objects (the
   cursor is unchanged in them), so parallel backfills need their own pipeline
@@ -313,6 +335,9 @@ parses, but skipping normalisation more than pays for it.
   receives the upper bound (§5.5).
 - `dlt.pipeline(restore_from_destination=False)` as a keyword argument is
   silently ignored (dlt issue 4584). It is not used here: restore must stay on.
+- The filesystem destination writes a load's state **before** its `_dlt_loads`
+  entry and restores the newest state without checking the load completed
+  (§5.9).
 - dlt's default Parquet codec is snappy. zstd is set through
   `DATA_WRITER__COMPRESSION`.
 - dlt wraps exceptions from a resource in `PipelineStepFailed`. The handler
@@ -329,7 +354,8 @@ parses, but skipping normalisation more than pays for it.
   per-row `response_sha256`, which proves which response a record came from
   but cannot rebuild it.
 - **dlt is pinned at 1.32.0.** The envelope depends on RESTClient behaviour
-  (hook semantics, `response.json()` call sites) that is not a public contract.
+  (hook semantics, `response.json()` call sites) that is not a public contract,
+  and state restore overrides a filesystem client method (§5.9).
 - **Memory:** a page is held several times at once (bytes, decoded text, parsed
   objects, Arrow table). Not yet measured on Lambda with large pages.
 - **Exclusive-`since` APIs** can miss records that tie on the boundary timestamp

@@ -15,13 +15,13 @@ from datetime import UTC, datetime
 from typing import Any
 
 import dlt
-from dlt.destinations import filesystem
 
 from bronze.common.config import partition_datetime
 from bronze.common.layout import LAYOUT
 
 from .config import ConfigError, RunRequest, SourceConfig
 from .source import make_resource
+from .state import bronze_filesystem
 
 log = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ def bronze_destination(cfg: SourceConfig, req: RunRequest):
     The date in the path is the run date (`partition_date`) in every mode,
     backfills included, so a run that crosses midnight lands in one folder.
     """
-    return filesystem(
+    return bronze_filesystem(
         bucket_url=cfg.bucket_url,
         layout=LAYOUT,
         extra_placeholders={"mode": req.mode},
