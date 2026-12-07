@@ -7,8 +7,9 @@ first version, `_valid_to` recomputed with lead(). The difference to the table i
 version commits nothing, so re-running a partition is a no-op.
 
 Deletes (S8): `soft_delete` marks a version `_is_deleted`; in a `full` run, keys of the table's live
-current versions that the complete snapshot lacks get a tombstone version (a copy of the current one,
-`_is_deleted`, dated by landing time), unless the snapshot guard fails the run first. A key whose
+versions as of the snapshot's landing time that the complete snapshot lacks get a tombstone version (a
+copy of that version, `_is_deleted`, dated by landing time), unless the snapshot guard fails the run
+first; an old date re-run compares with the table as it was then, not now. A key whose
 snapshot record was quarantined is in the snapshot.
 """
 
@@ -137,11 +138,15 @@ def snapshot_deletes(
 ) -> DataFrame:
     """Apply a complete `full` snapshot (`new`) to the live keys of table `name`; returns `new` plus tombstones.
 
-    `rejected_keys` are keys the snapshot has whose records were quarantined: present, so not tombstoned
-    (their versions stay as they are). Fails with SnapshotGuardError, before anything is written, when the
-    snapshot has no rows or fewer distinct keys than `snapshot_guard` x the live keys. A key that is live in
-    the snapshot but whose current version is a tombstone is dated by landing time, so its live version
-    follows the tombstone.
+    The snapshot is compared with the table as of its landing time (the latest landing time of its
+    rows), not now, so re-running an old date creates no false deletes: a key live at that time and
+    absent from the snapshot gets a tombstone (a copy of its version at that time) dated by the
+    landing time, which `rebuild` orders among the key's later versions. `rejected_keys` are keys the
+    snapshot has whose records were quarantined: present, so not tombstoned (their versions stay as
+    they are). Fails with SnapshotGuardError, before anything is written, when the snapshot has no rows
+    or fewer distinct keys than `snapshot_guard` x the keys live at that time. A key in the snapshot
+    whose version at that time is a tombstone is dated by landing time, so its live version follows
+    the tombstone.
     """
     key = list(cfg.key)
     cols = table_columns(cfg)
@@ -156,9 +161,14 @@ def snapshot_deletes(
     if not spark.catalog.tableExists(name):
         return new
     table = spark.table(name).select(*cols)
-    live = table.where(F.col(VALID_TO).isNull() & ~F.col(IS_DELETED))
+    if landed is None:  # no rows (every record rejected): the current versions, for the guard
+        as_of = table.where(F.col(VALID_TO).isNull())
+    else:  # each key's version at the snapshot's landing time
+        at = F.lit(landed).cast("timestamp")
+        as_of = table.where((F.col(VALID_FROM) <= at) & (F.col(VALID_TO).isNull() | (F.col(VALID_TO) > at)))
+    live = as_of.where(~F.col(IS_DELETED))
     guard(cfg, name, present.count(), n_new, live.count())
-    tombstoned = table.where(F.col(VALID_TO).isNull() & F.col(IS_DELETED)).select(*key).distinct()
+    tombstoned = as_of.where(F.col(IS_DELETED)).select(*key).distinct()
     back = tombstoned.join(present, key, "left_semi").withColumn("_back", F.lit(True))
     new = new.join(back, key, "left").withColumn(
         VALID_FROM, F.when(F.col("_back"), F.lit(landed)).otherwise(F.col(VALID_FROM))

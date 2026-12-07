@@ -78,19 +78,24 @@ Only `scd2` has `_is_deleted`; `soft_delete` with another `write_mode` fails wit
 - **`soft_delete`**: a Spark SQL boolean over the configured column names (`status = 'deleted'`),
   in any mode. A matching record becomes a version with `_is_deleted = true`; a null result is
   false. Deleted-ness is part of a version's state, so flipping it opens a version.
-- **Tombstones**: in a run with `--mode full`, every key whose current version is live
-  (`_valid_to IS NULL AND NOT _is_deleted`) but that is absent from the snapshot gets a new
-  current version: a copy of its last version with `_is_deleted = true` and `_valid_from` = the
-  snapshot's landing time (the latest `fetched_at` / `_extracted_at` of its rows). A key that
-  reappears in a later snapshot gets a live version dated by that snapshot's landing time, after
-  the tombstone. Everything in the `full` partition of the run date counts as the snapshot (a
-  paged snapshot's pages, or two snapshots landed the same day, are one union).
+- **Tombstones**: in a run with `--mode full`, the snapshot is compared with the table as of
+  its landing time (the latest `fetched_at` / `_extracted_at` of its rows). Every key whose
+  version at that time is live (not `_is_deleted`) but that is absent from the snapshot gets a
+  tombstone: a copy of that version with `_is_deleted = true` and `_valid_from` = the landing
+  time, placed in the key's history at that time (closed by the key's next version, if it has
+  one). A key that reappears in a later snapshot gets a live version dated by that snapshot's
+  landing time, after the tombstone. Everything in the `full` partition of the run date counts
+  as the snapshot (a paged snapshot's pages, or two snapshots landed the same day, are one
+  union).
+- **Re-running an old `full` date** is safe: keys created after that snapshot was landed were
+  not live then, so they are not tombstoned, and a re-run that changes nothing commits nothing.
 - **Never from `incremental` or `backfill`**: hard deletes are not detectable there. Use
   `soft_delete`, or a periodic `full` run.
 - **Snapshot guard**: a `full` run fails with `SnapshotGuardError` and writes nothing when the
   snapshot has no rows (a missing bronze partition counts as empty), or fewer distinct keys than
-  `snapshot_guard` (default 0.5) times the table's live keys. Exactly at the limit passes. A table
-  with no live keys has nothing to protect, so an empty snapshot there does nothing.
+  `snapshot_guard` (default 0.5) times the table's keys live at the snapshot's landing time
+  (when no row of the snapshot reaches silver, the keys live now). Exactly at the limit passes. A
+  table with no live keys has nothing to protect, so an empty snapshot there does nothing.
 - `filter` runs before the snapshot is compared: a key whose record the filter drops is absent
   from the snapshot and is tombstoned. A run the guard fails quarantines nothing either.
 - A key whose record in the snapshot is quarantined (a bronze error, a null cursor) is **present**:
