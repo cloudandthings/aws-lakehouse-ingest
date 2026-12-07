@@ -7,51 +7,22 @@ function its input names (docs/orchestration/design.md O16, "Custom ingestion").
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pytest
-import yaml
-from asl import StatesFailed, execution_context, run_states
+from asl import StatesFailed, drain_loop, execution_context, ingest_loop_input, run_states
 
-ROOT = Path(__file__).resolve().parents[2]
-TEMPLATE = ROOT / "terraform" / "modules" / "_internal" / "drain_loop" / "templates" / "loop.asl.json.tftpl"
 SHARED = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor"
 CUSTOM = "arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"
 MAX_ITERATIONS = 5
 
 
 def loop_machine() -> dict:
-    """The template as the drain_loop module's templatefile renders it for the shared function."""
-    text = TEMPLATE.read_text()
-    assert "%{" not in text
-    for name, value in {
-        "function_name": "bronze-api-vendor",
-        "function_arn": SHARED,
-        "max_loop_iterations": str(MAX_ITERATIONS),
-        "partition": "aws",
-    }.items():
-        text = text.replace("${" + name + "}", value)
-    assert "${" not in text
-    return json.loads(text)
+    """The drain loop as the drain_loop module renders it for the shared function."""
+    return drain_loop("bronze-api-vendor", SHARED, MAX_ITERATIONS)
 
 
 def execution_input(fixture: str, **params) -> dict:
     """A DAG fixture's ingest_loop input as Airflow renders it for an incremental run on 2026-11-30."""
-    [dag] = yaml.safe_load((ROOT / "tests" / "fixtures" / "dags" / f"{fixture}.yaml").read_text()).values()
-    [task] = [t for t in dag["tasks"] if t["task_id"] == "ingest_loop"]
-    rendered = task["state_machine_input"]
-    for template, value in {
-        "{{ params.mode }}": "incremental",
-        "{{ params.window_start | tojson }}": "null",
-        "{{ params.window_end | tojson }}": "null",
-        "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}": params.get("run_date", "2026-11-30"),
-        "{% raw %}": "",
-        "{% endraw %}": "",
-    }.items():
-        rendered = rendered.replace(template, value)
-    assert "{{" not in rendered and "{%" not in rendered
-    return json.loads(rendered)
+    return ingest_loop_input(fixture, **params)
 
 
 class Function:

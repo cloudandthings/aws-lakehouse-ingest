@@ -6,9 +6,13 @@ from urllib.parse import parse_qs, urlsplit
 
 import pyarrow.parquet as pq
 import pytest
+from asl import drain_loop, execution_context, ingest_loop_input, run_states
 from conftest import bronze_rows, cursor_state, data_files, event, make_config, serve
 
 from bronze.api import ConfigError, RunRequest, SourceConfig, run_pipeline
+from bronze.api.handler import handler
+
+FUNCTION_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor"
 
 
 def cfg_for(bucket, api, **overrides) -> SourceConfig:
@@ -177,6 +181,37 @@ def test_with_an_inclusive_since_a_run_the_budget_did_not_cut_short_is_drained(b
     again = run_pipeline(cfg, RunRequest(), pipelines_dir=pipelines_dir, max_time_s=60)
     assert again["rows"] == {"events_raw": 1}  # the boundary record, again
     assert not again["cut_short"]  # drained all the same
+
+
+class LambdaContext:
+    def get_remaining_time_in_millis(self) -> int:
+        return 900_000
+
+
+def test_with_an_inclusive_since_the_drain_loop_finishes_on_the_real_handler(bucket, api, tmp_path, monkeypatch):
+    """The drain loop ASL (tests/asl.py) invoking the handler: every run re-lands the boundary
+    record, yet each execution ends after one invocation instead of failing MaxIterationsReached."""
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    api.inclusive_since = True
+    api.upsert(*(event(i, f"2026-11-{i:02}T00:00:00Z") for i in range(1, 8)))
+    machine = drain_loop("bronze-api-vendor", FUNCTION_ARN, max_iterations=3)
+    given = ingest_loop_input("vendor__orders_raw")
+    given["event"]["config"] = make_config(bucket, api.base_url, resource=SORTED)
+    results = []
+
+    def invoke(payload: dict, function_name: str) -> dict:
+        assert function_name == FUNCTION_ARN
+        results.append(handler(json.loads(json.dumps(payload)), LambdaContext()))
+        return results[-1]
+
+    run_states(machine, given, invoke, execution_context())
+    run_states(machine, given, invoke, execution_context())  # the next scheduled run, nothing new
+
+    assert [(r["rows"], r["time_limited"], r["cut_short"]) for r in results] == [
+        ({"events_raw": 7}, True, False),
+        ({"events_raw": 1}, True, False),  # the boundary record, again: not empty, still drained
+    ]
+    assert ids(bucket) == [f"EV-{i:03}" for i in range(1, 8)] + ["EV-007"]
 
 
 def test_a_run_without_a_budget_is_never_cut_short(bucket, api, pipelines_dir):
