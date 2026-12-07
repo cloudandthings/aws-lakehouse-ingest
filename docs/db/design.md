@@ -255,7 +255,21 @@ Identical to `bronze_api`:
 
 - `pipe.drop()` on every invocation, so state is always restored from the destination.
 - One concurrent run per pipeline name.
-- Every run starts from the newest state attached to a completed load.
+- Every run starts from the newest state attached to a **completed load** (a
+  `status = 0` entry in `_dlt_loads`). dlt 1.32.0 alone does not guarantee
+  this: its filesystem destination writes the state file before the
+  `_dlt_loads` entry and restores the newest state file unchecked, so a run
+  killed between the two writes would advance the cursor past rows silver
+  ignores. `bronze/db/state.py` overrides `get_stored_state` to skip state
+  files without a completed load; they are ignored, never deleted. It is a
+  copy of bronze_api's module rather than shared code (D1), and the reasoning
+  and rejected alternatives are in
+  [../api/design.md §5.9](../api/design.md#59-state-on-lambda). It applies to
+  every dlt pipeline name the function runs under, so also to the separate
+  names of paged snapshots and parallel backfills. *Prototyped:*
+  `tests/db/test_db_state.py` kills a run between the two writes on both
+  backends and under both kinds of pipeline name; the next run re-lands the
+  rows.
 
 ### Memory
 

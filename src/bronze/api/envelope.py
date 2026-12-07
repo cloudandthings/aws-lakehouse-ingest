@@ -41,9 +41,11 @@ import posixpath
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 import fsspec
 import pyarrow as pa
+from dlt.sources.helpers.rest_client.auth import APIKeyAuth
 from requests import Response
 from requests.exceptions import JSONDecodeError as RequestsJSONDecodeError
 
@@ -56,7 +58,7 @@ CURSOR_COLUMN = "updated_at_utc"
 RECORD_SCHEMA = pa.schema(
     [
         ("endpoint", pa.string()),  # request path as configured
-        ("url", pa.string()),  # full URL actually fetched, query included
+        ("url", pa.string()),  # full URL fetched, query included, a query API key REDACTED
         ("status", pa.int32()),
         ("content_type", pa.string()),
         ("fetched_at", TS),
@@ -108,8 +110,40 @@ def parse_cursor(value: Any, cursor_type: str) -> datetime:
     return datetime.fromtimestamp(seconds, tz=UTC)
 
 
+REDACTED = "REDACTED"
+
+
+def secret_query_params(auth: object) -> frozenset[str]:
+    """Query parameter names whose values are secrets: an `APIKeyAuth` sent in the query."""
+    if isinstance(auth, APIKeyAuth) and auth.location in ("query", "param"):
+        return frozenset({auth.name})
+    return frozenset()
+
+
+def redact_url(url: str, names: frozenset[str]) -> str:
+    """`url` with the value of every query parameter in `names` replaced by `REDACTED`.
+
+    Every other byte of the URL is kept: the query is rewritten pair by pair, not
+    parsed and re-encoded, so the stored URL still shows what was sent.
+    """
+    if not names:
+        return url
+    parts = urlsplit(url)
+    pairs = []
+    for pair in parts.query.split("&"):
+        key, sep, _ = pair.partition("=")
+        pairs.append(f"{key}={REDACTED}" if sep and unquote_plus(key) in names else pair)
+    return urlunsplit(parts._replace(query="&".join(pairs)))
+
+
 def quarantine(
-    quarantine_url: str, pipeline_name: str, endpoint: str, page_seq: int, response: Response, reason: str
+    quarantine_url: str,
+    pipeline_name: str,
+    endpoint: str,
+    page_seq: int,
+    response: Response,
+    reason: str,
+    secret_params: frozenset[str] = frozenset(),
 ) -> str:
     """Write the exact response bytes plus metadata outside dlt (works for file:// and s3://)."""
     fs, root = fsspec.core.url_to_fs(quarantine_url)
@@ -131,7 +165,7 @@ def quarantine(
         json.dumps(
             {
                 "pipeline": pipeline_name,
-                "url": response.url,
+                "url": redact_url(response.url, secret_params),
                 "status": response.status_code,
                 "content_type": response.headers.get("Content-Type"),
                 "fetched_at": now.isoformat(),
@@ -211,6 +245,7 @@ def envelope_records(
         return response
 
     endpoint = path.strip("/")
+    secret_params = secret_query_params(client.auth)
     seq = 0
     pages = client.paginate(
         path,
@@ -229,13 +264,13 @@ def envelope_records(
         # JSONDecodeError, which is NOT a subclass of json.JSONDecodeError. Catch both.
         except (RequestsJSONDecodeError, json.JSONDecodeError) as e:
             resp = last["response"]
-            where = quarantine(quarantine_url, pipeline_name, path, seq + 1, resp, f"not JSON: {e}")
+            where = quarantine(quarantine_url, pipeline_name, path, seq + 1, resp, f"not JSON: {e}", secret_params)
             raise BrokenPageError(f"page {seq + 1} of {path}: not JSON ({e}); quarantined {where}") from e
         seq += 1
         resp = page.response
         meta = {
             "endpoint": endpoint,
-            "url": resp.url,
+            "url": redact_url(resp.url, secret_params),
             "status": resp.status_code,
             "content_type": resp.headers.get("Content-Type"),
             "fetched_at": datetime.now(UTC),
@@ -254,7 +289,8 @@ def envelope_records(
             records = split_records_parsed(text, records_path)
         except (SplitError, json.JSONDecodeError) as e:
             # RESTClient turns a missing/null records key into [] with only a warning: not here
-            where = quarantine(quarantine_url, pipeline_name, path, seq, resp, f"{type(e).__name__}: {e}")
+            reason = f"{type(e).__name__}: {e}"
+            where = quarantine(quarantine_url, pipeline_name, path, seq, resp, reason, secret_params)
             raise BrokenPageError(f"page {seq} of {path}: {e}; quarantined {where}") from e
         rows = [_record_row(meta, i, t, r, id_path, cursor_path, cursor_type) for i, (t, r) in enumerate(records)]
         if rows:

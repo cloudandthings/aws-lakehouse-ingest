@@ -228,15 +228,60 @@ with each other, not with real-world sizes.
   A warm container then behaves exactly like a cold one, and a half-finished
   package left in `/tmp` by a failed run is never replayed in place of a fresh
   extract.
-- Restore takes the newest state attached to a **completed** load, so a failed
-  run cannot advance the cursor. *Verified across cold starts, server errors
-  and broken pages.*
+- Restore takes the newest state attached to a **completed** load (one with a
+  `status = 0` entry in `_dlt_loads`, the same test silver applies), so a
+  failed run cannot advance the cursor. dlt does not do this on its own: at
+  the end of a load, dlt 1.32.0's filesystem destination writes the state file
+  *first* and the `_dlt_loads` entry second (`complete_load`:
+  `_store_current_state`, then `_store_load`), and its `get_stored_state`
+  restores the newest state file without looking at `_dlt_loads`. A run killed
+  (Lambda timeout, failed S3 PUT) between the two writes would leave a state
+  whose cursor covers rows silver ignores, and the next run would start after
+  them: rows lost without an error. So the destination is dlt's filesystem
+  with one method overridden (`bronze/api/state.py`): `get_stored_state`
+  skips state files whose load has no `status = 0` entry. They are
+  **ignored, never deleted** (bronze stays append-only; dlt's own
+  `max_state_files` pruning of old state files is unchanged). The factory
+  keeps dlt's `destination_type`, so stored state records the same
+  destination as before. bronze_db has its own copy (D1 in
+  [../db/design.md](../db/design.md): no dlt-facing code in `bronze.common`).
+  *Verified by killing a run between the two writes
+  (`tests/api/test_api_state.py`): the next run re-lands its rows. The same
+  file pins the dlt write order and the `get_stored_state` signature, so a
+  dlt upgrade that changes them fails.* Rejected: deleting orphan state files
+  before the run (bronze is append-only, and a delete races a concurrent
+  writer); patching `complete_load` to write `_dlt_loads` first (a deeper
+  change to dlt internals that would still leave earlier orphan states in
+  place).
 - **One concurrent run per pipeline name.** Two concurrent runs both read the
   same state and the last writer wins. Backfills do write state objects (the
   cursor is unchanged in them), so parallel backfills need their own pipeline
   name.
 
-### 5.10 Silver
+### 5.10 No API key in stored URLs
+
+Bronze keeps the URL each page was fetched from (the `url` column, and `url` in a
+quarantined page's `.meta.json`) so a record can be traced to its request. dlt's
+`APIKeyAuth` with `location: query` (or `param`) adds the key to that URL, so the
+stored URL would hold the secret in plain text in the bucket, readable by everyone
+who can read bronze. The envelope reads the client's auth, and when it is a query
+API key it replaces that parameter's value (its configured `name`) with `REDACTED`
+before storing the URL, on every page, including followed next links that carry
+the key.
+
+- **Only that parameter's value changes.** The query is rewritten pair by pair, not
+  parsed and re-encoded, so the rest of the stored URL is byte for byte what was
+  requested, and the cursor and page parameters stay visible for debugging.
+- **Not the whole query string.** Dropping it would also hide the window and page
+  that were fetched, which is what the column is for.
+- **Only the auth parameter.** Other auth types send secrets in headers, which are
+  not stored. A secret placed in a resource's static `params` is not known to be
+  one and is stored as sent; the configuration doc says to keep secrets in
+  `client.auth` or `client.headers`.
+- *Verified:* `tests/api/test_api_modes.py` (`url` column over two pages, header
+  auth unaffected) and `tests/api/test_api_policy.py` (quarantine `.meta.json`).
+
+### 5.11 Silver
 
 - Glue 6.0 (Spark 4.1): `try_parse_json(payload)`, then `try_variant_get` each
   field into a typed column. VARIANT exists only in memory.
@@ -284,6 +329,9 @@ parses, but skipping normalisation more than pays for it.
   receives the upper bound (§5.5).
 - `dlt.pipeline(restore_from_destination=False)` as a keyword argument is
   silently ignored (dlt issue 4584). It is not used here: restore must stay on.
+- The filesystem destination writes a load's state **before** its `_dlt_loads`
+  entry and restores the newest state without checking the load completed
+  (§5.9).
 - dlt's default Parquet codec is snappy. zstd is set through
   `DATA_WRITER__COMPRESSION`.
 - dlt wraps exceptions from a resource in `PipelineStepFailed`. The handler
@@ -300,7 +348,8 @@ parses, but skipping normalisation more than pays for it.
   per-row `response_sha256`, which proves which response a record came from
   but cannot rebuild it.
 - **dlt is pinned at 1.32.0.** The envelope depends on RESTClient behaviour
-  (hook semantics, `response.json()` call sites) that is not a public contract.
+  (hook semantics, `response.json()` call sites) that is not a public contract,
+  and state restore overrides a filesystem client method (§5.9).
 - **Memory:** a page is held several times at once (bytes, decoded text, parsed
   objects, Arrow table). Not yet measured on Lambda with large pages.
 - **Exclusive-`since` APIs** can miss records that tie on the boundary timestamp
@@ -315,8 +364,8 @@ parses, but skipping normalisation more than pays for it.
 | Test file | Covers |
 |---|---|
 | `tests/api/test_api_split.py` | Byte-identical slices for every §3 edge case, BOM, root arrays, dotted paths, duplicate records key, unusable shapes |
-| `tests/api/test_api_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. NaN / Infinity. Invalid UTF-8. Quiet run. A broken resource blocks its siblings |
-| `tests/api/test_api_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + dated by the run date, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref, `tables` runs only the named resources |
+| `tests/api/test_api_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. NaN / Infinity. Invalid UTF-8. Query API key redacted from `.meta.json`. Quiet run. A broken resource blocks its siblings |
+| `tests/api/test_api_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + dated by the run date, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref, query API key redacted from `url`, `tables` runs only the named resources |
 | `tests/api/test_api_handler_and_config.py` | Config from `CONFIG_URI`, `CONFIG_JSON` first, inline backfill, `partition_date` in the path, `BrokenPageError` surfaced as itself, unsafe `source_id`s, strict config and event validation |
 | `tests/silver/test_silver_glue.py` | Bronze from the handler through `silver.job.main` into Iceberg: completeness filter (incomplete load excluded), typed columns, offset-aware timestamps, rescued cast failures, unknown keys, Spark's NaN rejection and bronze errors kept out of silver, scd1 newer cursor wins, append, idempotent re-runs, missing partition |
 | `scripts/smoke_image.py` | The built Lambda image via the emulator: incremental, quiet rerun with state from bronze, broken page → `BrokenPageError` + quarantine |

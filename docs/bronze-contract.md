@@ -76,7 +76,7 @@ One row per API record.
 | Column | Type | Meaning |
 |---|---|---|
 | `endpoint` | string | Request path as configured |
-| `url` | string | Full URL fetched, query included |
+| `url` | string | Full URL fetched, query included; a query `api_key` value is `REDACTED` |
 | `status` | int32 | HTTP status |
 | `content_type` | string | Response `Content-Type` |
 | `fetched_at` | timestamp (UTC) | When the page was received |
