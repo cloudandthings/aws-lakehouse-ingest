@@ -12,7 +12,7 @@ from dlt.sources.rest_api.config_setup import create_auth, create_paginator
 
 from . import secrets
 from .config import ResourceConfig, RunRequest, SourceConfig, format_param
-from .envelope import CURSOR_COLUMN, FutureLimit, envelope_records
+from .envelope import CURSOR_COLUMN, FutureLimit, RecordFields, envelope_records
 
 log = logging.getLogger(__name__)
 
@@ -47,9 +47,7 @@ def make_resource(
     """One dlt resource for `rc`. Rows whose cursor is too far ahead are counted in `future_cursor_rows`."""
     client = make_client(cfg)
     quarantine_url = cfg.quarantine_url or cfg.bucket_url
-    common = dict(
-        pipeline_name=cfg.pipeline_name, records_path=rc.records_path, id_path=rc.id_path, quarantine_url=quarantine_url
-    )
+    common = dict(pipeline_name=cfg.pipeline_name, records_path=rc.records_path, quarantine_url=quarantine_url)
 
     def paginator():
         # a fresh paginator per run: paginators are stateful
@@ -61,7 +59,12 @@ def make_resource(
         @dlt.resource(name=rc.name, write_disposition="append", primary_key=())
         def snapshot():
             yield from envelope_records(
-                client, rc.path, params=dict(rc.params), cursor_path=None, paginator=paginator(), **common
+                client,
+                rc.path,
+                params=dict(rc.params),
+                fields=RecordFields(rc.id_path),
+                paginator=paginator(),
+                **common,
             )
 
         return snapshot
@@ -103,10 +106,10 @@ def make_resource(
             client,
             rc.path,
             params=params,
-            cursor_path=inc.cursor_path,
-            cursor_type=inc.cursor_type,
+            fields=RecordFields(
+                rc.id_path, inc.cursor_path, inc.cursor_type, FutureLimit(run_started, inc.max_future_s)
+            ),
             paginator=paginator(),
-            future=FutureLimit(run_started, inc.max_future_s),
             on_future_cursor=count_future,
             **common,
         )

@@ -24,7 +24,7 @@ from .manifest import finalize, new_snapshot_id, write_manifest
 from .plan import make_plan
 from .preflight import TableReport, preflight, raise_on_findings
 from .query import page_order
-from .source import RunStats, make_engine, make_resource, stopped_by_limit
+from .source import RunStats, make_engine, make_resource, time_limit_stopped
 from .state import bronze_filesystem
 
 log = logging.getLogger(__name__)
@@ -207,6 +207,6 @@ def run_pipeline(
         "null_cursor_rows": null_cursor_rows(tables, reports, stats),
         "is_empty": not any(rows.values()),
         "time_limited": any(b is not None for b in budgets.values()),
-        "cut_short": bool(stats.cut_short) or any(stopped_by_limit(r) for r in resources),
+        "cut_short": bool(stats.cut_short) or any(time_limit_stopped(r) for r in resources),
         "started_at": run_started.isoformat(),
     }

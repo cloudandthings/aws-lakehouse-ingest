@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from asl import drain_loop, execution_context, ingest_loop_input, run_states
 from test_db_incremental import SourceDB, ids, landed
 
 import bronze.db.extract
@@ -199,6 +200,46 @@ def test_a_lag_table_the_budget_did_not_cut_short_is_drained_though_it_re_lands_
     again = invoke(context=LambdaContext(900), **table)  # no source changes
     assert again["rows"] == {"transactions": 20}  # the lag window, again: rows never reach zero
     assert not again["cut_short"]  # drained all the same
+
+
+def test_with_lag_the_drain_loop_finishes_on_the_real_handler(db, bucket, pipelines_dir, backend, monkeypatch):
+    """The drain loop ASL (tests/asl.py) invoking the handler: every run re-lands the lag window,
+    yet each execution ends after one invocation instead of failing MaxIterationsReached."""
+    monkeypatch.setenv("DLT_DATA_DIR", pipelines_dir)
+    insert_with_ties(db, 1, 20)
+    function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking"
+    machine = drain_loop("bronze-db-core-banking", function_arn, max_iterations=3)
+    given = ingest_loop_input("core_banking__transactions")
+    given["event"]["config"] = {
+        "pipeline_name": given["event"]["config"]["pipeline_name"],
+        "dataset_name": "core_banking",
+        "bucket_url": bucket.as_uri(),
+        "connection": {"dialect": "sqlite", "path": str(db.path)},
+        "tables": [
+            {
+                "name": "transactions",
+                "table": "Transactions",
+                "primary_key": ["TransactionId"],
+                "backend": backend,
+                "chunking": KEYSET,
+            }
+            | LAG
+        ],
+    }
+    results = []
+
+    def lambda_invoke(payload: dict, function_name: str) -> dict:
+        assert function_name == function_arn
+        results.append(handler(json.loads(json.dumps(payload)), LambdaContext(900)))
+        return results[-1]
+
+    run_states(machine, given, lambda_invoke, execution_context())
+    run_states(machine, given, lambda_invoke, execution_context())  # the next scheduled run, nothing new
+
+    assert [(r["rows"], r["time_limited"], r["cut_short"]) for r in results] == [
+        ({"transactions": 20}, True, False),
+        ({"transactions": 20}, True, False),  # the lag window, again: not empty, still drained
+    ]
 
 
 def test_a_run_without_a_budget_is_never_cut_short(db, bucket, invoke):

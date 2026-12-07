@@ -34,9 +34,10 @@ locals {
     retries         = { total_max_attempts = 1 }
   }
 
-  # A Glue task's wait (O17): polled every minute, for its job's timeout plus this many polls
-  # (time before the run starts executing, and the last poll after the timeout fires).
-  glue_waiter_delay  = 60
+  # Every deferred wait polls once a minute. A Glue task's wait (O17) lasts its job's timeout
+  # plus glue_waiter_margin polls (time before the run starts executing, and the last poll after
+  # the timeout fires).
+  waiter_delay_s     = 60
   glue_waiter_margin = 15
 
   run_date_param = {

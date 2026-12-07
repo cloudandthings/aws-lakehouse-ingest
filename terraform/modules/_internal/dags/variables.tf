@@ -53,7 +53,7 @@ variable "pipeline" {
       config      = optional(string)
       job_name    = string
       custom      = optional(bool, false)
-      timeout_min = optional(number, 60)
+      timeout_min = number
     }))
   })
 }

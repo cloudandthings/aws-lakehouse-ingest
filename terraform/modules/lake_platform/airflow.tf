@@ -8,8 +8,10 @@ locals {
   # No "__": a pipeline DAG id is always <source_id>__<group>, so this one never collides.
   maintenance_dag_id = "iceberg_maintenance"
   # The maintenance job's timeout (glue.tf), which its DAG task waits for.
-  maintenance_timeout_min  = 240
-  maintenance_waiter_delay = 60
+  maintenance_timeout_min = 240
+  # Its wait (O17): polled every minute, for the timeout plus a margin of polls.
+  maintenance_waiter_delay_s = 60
+  maintenance_waiter_margin  = 15
   maintenance_job_arn = (
     "arn:${local.partition}:glue:${local.region}:${local.account_id}:job/${var.name_prefix}-iceberg-maintenance"
   )
@@ -36,8 +38,8 @@ locals {
         # durable it would stop that run and start a new one.
         durable                  = true
         resume_glue_job_on_retry = true
-        waiter_delay             = local.maintenance_waiter_delay
-        waiter_max_attempts      = ceil(local.maintenance_timeout_min * 60 / local.maintenance_waiter_delay) + 15
+        waiter_delay             = local.maintenance_waiter_delay_s
+        waiter_max_attempts      = ceil(local.maintenance_timeout_min * 60 / local.maintenance_waiter_delay_s) + local.maintenance_waiter_margin
       })]
     }
   }

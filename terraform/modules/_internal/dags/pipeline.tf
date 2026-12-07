@@ -67,8 +67,8 @@ locals {
   pipeline_sfn_base = merge(local.aws_conn, {
     operator            = local.sfn_operator
     deferrable          = true
-    waiter_delay        = 60
-    waiter_max_attempts = var.airflow.ingest_timeout_min
+    waiter_delay        = local.waiter_delay_s
+    waiter_max_attempts = ceil(var.airflow.ingest_timeout_min * 60 / local.waiter_delay_s)
     pool                = local.p.pool
   })
 
@@ -142,8 +142,8 @@ locals {
     # start a new one.
     durable                  = true
     resume_glue_job_on_retry = true
-    waiter_delay             = local.glue_waiter_delay
-    waiter_max_attempts      = ceil(local.p.silver.timeout_min * 60 / local.glue_waiter_delay) + local.glue_waiter_margin
+    waiter_delay             = local.waiter_delay_s
+    waiter_max_attempts      = ceil(local.p.silver.timeout_min * 60 / local.waiter_delay_s) + local.glue_waiter_margin
     # A skipped ingest (a past run_date, O5) still runs silver against that date's bronze.
     trigger_rule = "none_failed"
     # Airflow 3 Asset, for downstream (gold) DAGs.

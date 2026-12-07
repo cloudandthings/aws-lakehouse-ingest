@@ -42,9 +42,12 @@ def chain(exc: BaseException | None):
         exc = exc.__cause__ or exc.__context__
 
 
-# The incremental pipeline name, and the separate one a parallel backfill or paged snapshot function uses
-# (docs/db/design.md): the destination, not the name, decides how state is restored.
-@pytest.mark.parametrize("pipeline_name", ["core_banking", "core_banking_backfill"])
+# The incremental pipeline name, a separate one a parallel backfill could use, and the one the paged-snapshot
+# and windowed-backfill state machines get from Terraform (<source_id>__<name>_parallel, the pipeline module's
+# parallel_bronze_config; docs/db/design.md): the destination, not the name, decides how state is restored.
+@pytest.mark.parametrize(
+    "pipeline_name", ["core_banking", "core_banking_backfill", "core_banking__transactions_parallel"]
+)
 @pytest.mark.parametrize("backend", ["pyarrow", "connectorx"])
 def test_a_run_killed_after_its_state_write_is_re_landed(
     db, bucket, pipelines_dir, monkeypatch, pipeline_name, backend
