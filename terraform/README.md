@@ -331,7 +331,8 @@ A function cannot be created before its image exists in ECR, so the first apply 
 
 ```sh
 cd terraform/examples/api
-cp terraform.tfvars.example terraform.tfvars        # edit; uncomment the backend in versions.tf
+cp terraform.tfvars.example terraform.tfvars        # edit; region is required (data residency)
+# fill in the S3 backend's bucket and region in versions.tf (init fails on the placeholders)
 mise run silver:package                             # build/silver: glue_artifacts_dir
 terraform init
 terraform apply -target=module.platform             # ECR, lake bucket, Glue database, role and jobs

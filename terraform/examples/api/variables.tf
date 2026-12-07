@@ -1,10 +1,13 @@
 # STEP 0 — what differs between environments. The source itself (shopfront.tf) is the same
 # everywhere; only these values change, set in terraform.tfvars.
 
+# No default on purpose: the region decides where the lake data lives. Pick the one the client's
+# data residency rules allow (POPIA: personal information of South Africans sent abroad needs a
+# legal basis; af-south-1, Cape Town, keeps it in South Africa). The state backend's region is set
+# separately, in versions.tf.
 variable "region" {
-  description = "AWS region."
+  description = "AWS region every resource, and so all lake data, is created in."
   type        = string
-  default     = "eu-west-1"
 }
 
 variable "name_prefix" {
