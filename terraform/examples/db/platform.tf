@@ -25,7 +25,7 @@
 #
 # Every data source takes `lake = module.platform`, and its pipelines get it through the data
 # source: that is how they learn where bronze lives (bucket_url) and which Glue job runs their
-# silver. More data sources in the same environment are more module blocks with the same `lake`
+# silver (and, with a kms_key_arn here, which key their functions are granted). More data sources in the same environment are more module blocks with the same `lake`
 # (terraform/README.md "Several sources, one platform").
 
 module "platform" {

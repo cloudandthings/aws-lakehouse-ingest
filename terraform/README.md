@@ -56,7 +56,8 @@ Created resources are named from `name_prefix` (the database is always `silver`)
 silver and maintenance Glue jobs are create only (`create_silver_job`,
 `create_maintenance_job`); while either is on, set `glue_artifacts_dir` to the
 `mise run silver:package` output, which is uploaded to `artifacts/glue/`. Prefixes are
-variables (`bronze_prefix`, `silver_prefix`, `artifacts_prefix`); `kms_key_arn` is optional.
+variables (`bronze_prefix`, `silver_prefix`, `artifacts_prefix`); `kms_key_arn` is optional
+and output as `kms_key_arn`, so every data source given `lake = module.platform` grants it to its functions.
 
 While the maintenance job is on, the module also renders the **weekly maintenance DAG**
 `iceberg_maintenance` (create only; `create_maintenance_dag = false` turns it off): one
@@ -128,14 +129,14 @@ functions, bronze datasets and silver tables.
 | `source_id` | The bronze dataset folder `<bronze_root>/<source_id>/`, the function `bronze-<kind>-<source_id>`, the pool `ingest__<source_id>` and the prefix of its pipelines' names `<source_id>__<name>`. `^[a-z][a-z0-9_]*$` with no `__` |
 | `kind` | `api` (bronze_api) or `db` (bronze_db). Explicit, never inferred; it decides which of `client` / `connection`, and `db`, applies |
 | `source_system_name` | Optional, default `source_id`. Tags only (`source_system:<name>`) |
-| `lake` | `module.platform` (the `lake_platform` outputs), passed on to the pipelines |
+| `lake` | `module.platform` (the `lake_platform` outputs), passed on to the pipelines. Its `kms_key_arn` (optional) is granted to the function role (`kms:Decrypt`, `kms:GenerateDataKey`) |
 | `client` | api only, optional: the bronze config's client (`base_url`, `paginator`, optional `auth`, `headers`; values may be `{"env"}` / `{"secret_id"}` references). Set, it builds the shared function and drain loop. Without it only custom-ingestion pipelines may use the data source |
 | `connection` | db only, optional: the bronze config's connection fields (`dialect`, `host`, `port`, `database`, ... [docs/db/configuration.md](../docs/db/configuration.md)). Same as `client`: without it nothing is built |
 | `function` | Required with a `client` or `connection`: `image_uri`, `function_name`, `architecture` (api, `arm64`), `memory_mb` (1536 api, 1024 db), `timeout_s`, `ephemeral_storage_mb`, `safety_margin_s`, `log_level`, `log_retention_days`, `max_loop_iterations` ([defaults below](#what-a-data-source-encodes)) |
 | `db` | db only, required with a `connection`: `{ vpc_id, subnet_ids, port, cidr_blocks, security_group_id, https_egress_cidr_blocks, extra_security_group_ids }` |
 | `snapshot_state_machine`, `backfill_state_machine` | db only: `{ max_concurrency }` (4) builds the paged-snapshot or the windowed-backfill state machine on the parallel function; a pipeline's `page_size` or a manual backfill with `windows` starts it. `max_concurrency` bounds the pages or windows in flight, so the load on the database |
 | `max_concurrency` | Source protection: ingestions at once against the data source (default 1; null: unlimited). The size of the Airflow pool and the shared function's reserved concurrency |
-| `extra_secret_ids`, `kms_key_arns` | Secrets beyond the `{"secret_id"}` references found directly under `client.auth` / `client.headers` / `connection`; customer managed keys the function needs |
+| `extra_secret_ids`, `kms_key_arns` | Secrets beyond the `{"secret_id"}` references found directly under `client.auth` / `client.headers` / `connection`; customer managed keys the function needs beyond the lake's `kms_key_arn` (granted already; one listed in both is granted once) |
 | `dag_bucket`, `dag_prefix`, `airflow` | Defaults for its pipelines (each may override): where DAG files are written (`dag_prefix` default `dags`), and `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable`, `ingest_route_callable`, `ingest_timeout_min` (720), `aws_conn_id`, `silver_pool` |
 | `create_function_role`, `existing_function_role_arn`, `create_state_machine_role`, `existing_state_machine_role_arn`, `alarm_actions`, `tags` | [Roles and alarms below](#what-a-data-source-encodes) |
 
