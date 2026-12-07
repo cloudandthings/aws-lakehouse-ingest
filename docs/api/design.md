@@ -251,7 +251,30 @@ with each other, not with real-world sizes.
   cursor is unchanged in them), so parallel backfills need their own pipeline
   name.
 
-### 5.10 Silver
+### 5.10 No API key in stored URLs
+
+Bronze keeps the URL each page was fetched from (the `url` column, and `url` in a
+quarantined page's `.meta.json`) so a record can be traced to its request. dlt's
+`APIKeyAuth` with `location: query` (or `param`) adds the key to that URL, so the
+stored URL would hold the secret in plain text in the bucket, readable by everyone
+who can read bronze. The envelope reads the client's auth, and when it is a query
+API key it replaces that parameter's value (its configured `name`) with `REDACTED`
+before storing the URL, on every page, including followed next links that carry
+the key.
+
+- **Only that parameter's value changes.** The query is rewritten pair by pair, not
+  parsed and re-encoded, so the rest of the stored URL is byte for byte what was
+  requested, and the cursor and page parameters stay visible for debugging.
+- **Not the whole query string.** Dropping it would also hide the window and page
+  that were fetched, which is what the column is for.
+- **Only the auth parameter.** Other auth types send secrets in headers, which are
+  not stored. A secret placed in a resource's static `params` is not known to be
+  one and is stored as sent; the configuration doc says to keep secrets in
+  `client.auth` or `client.headers`.
+- *Verified:* `tests/api/test_api_modes.py` (`url` column over two pages, header
+  auth unaffected) and `tests/api/test_api_policy.py` (quarantine `.meta.json`).
+
+### 5.11 Silver
 
 - Glue 6.0 (Spark 4.1): `try_parse_json(payload)`, then `try_variant_get` each
   field into a typed column. VARIANT exists only in memory.
@@ -334,8 +357,8 @@ parses, but skipping normalisation more than pays for it.
 | Test file | Covers |
 |---|---|
 | `tests/api/test_api_split.py` | Byte-identical slices for every §3 edge case, BOM, root arrays, dotted paths, duplicate records key, unusable shapes |
-| `tests/api/test_api_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. NaN / Infinity. Invalid UTF-8. Quiet run. A broken resource blocks its siblings |
-| `tests/api/test_api_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + dated by the run date, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref, `tables` runs only the named resources |
+| `tests/api/test_api_policy.py` | Each broken-page shape → quarantine (byte-identical), run fails, nothing lands, cursor held. Page 2 broken discards page 1, and the rerun recovers. 5xx. Bad records inline. NaN / Infinity. Invalid UTF-8. Query API key redacted from `.meta.json`. Quiet run. A broken resource blocks its siblings |
+| `tests/api/test_api_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + dated by the run date, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref, query API key redacted from `url`, `tables` runs only the named resources |
 | `tests/api/test_api_handler_and_config.py` | Config from `CONFIG_URI`, `CONFIG_JSON` first, inline backfill, `partition_date` in the path, `BrokenPageError` surfaced as itself, unsafe `source_id`s, strict config and event validation |
 | `tests/silver/test_silver_glue.py` | Bronze from the handler through `silver.job.main` into Iceberg: completeness filter (incomplete load excluded), typed columns, offset-aware timestamps, rescued cast failures, unknown keys, Spark's NaN rejection and bronze errors kept out of silver, scd1 newer cursor wins, append, idempotent re-runs, missing partition |
 | `scripts/smoke_image.py` | The built Lambda image via the emulator: incremental, quiet rerun with state from bronze, broken page → `BrokenPageError` + quarantine |
