@@ -72,7 +72,7 @@ def cursor_state(bucket: Path, pipelines_dir: str):
     return pipe.state["sources"]["it"]["resources"]["transactions"]["incremental"]["UpdatedAt"]["last_value"]
 
 
-def test_a_tiny_budget_stops_between_pages_and_looping_until_empty_lands_every_row_once(
+def test_a_tiny_budget_stops_between_pages_and_looping_while_cut_short_lands_every_row_once(
     source, run, tx, bucket, pipelines_dir
 ):
     expected = insert_with_ties(source, 1, 53)
@@ -83,7 +83,7 @@ def test_a_tiny_budget_stops_between_pages_and_looping_until_empty_lands_every_r
     assert cursor_state(bucket, pipelines_dir) == datetime(2026, 11, 20, 8, 0)
 
     runs = [first]
-    while not runs[-1]["is_empty"]:
+    while runs[-1]["cut_short"]:  # as the drain loop does
         runs.append(run({"source_id": "core"}, tx, max_time_s=1e-6))
         assert len(runs) < 30
     assert len(runs) > 5  # really was cut short, run after run
@@ -100,7 +100,7 @@ def test_a_traditional_stream_table_is_split_loaded_only_where_closing_it_ends_t
             run({"source_id": "core"}, stream, max_time_s=1e-6)
         return
     runs = [run({"source_id": "core"}, stream, max_time_s=1e-6)]
-    while not runs[-1]["is_empty"]:
+    while runs[-1]["cut_short"]:  # as the drain loop does
         runs.append(run({"source_id": "core"}, stream, max_time_s=1e-6))
         assert len(runs) < 30
     assert runs[0]["time_limited"] and runs[0]["rows"] == {"transactions": 12}  # one batch, then the limit

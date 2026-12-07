@@ -172,6 +172,13 @@ filters each record. The same scenario kept exactly the in-window records
 - Split loading (`add_limit(max_time)`) stops between pages. It is enabled only
   for APIs declared `sorted_ascending`, because otherwise later pages could
   hold older records that the advanced cursor would then skip.
+- The result's `cut_short` says the budget stopped extraction; the drain loop
+  re-invokes only then ([orchestration O6](../orchestration/design.md#o6-step-functions-only-for-multi-invocation-ingestion)).
+  Because of the inclusive `since` above, a drained run may still land rows, so
+  the row count cannot decide. `cut_short` reads dlt 1.32.0's `LimitItem.exhausted`
+  on the resource's own pipe step (dlt shares the step object with the pipe it
+  extracts); it is set when a page arrives after the deadline, so the last page
+  arriving late counts too and costs at most one extra, quick run.
 
 ### 5.7 Modes, layout and append-only (verified)
 

@@ -115,9 +115,17 @@ harmless.
 A state machine wraps **ingestion only**, and only for the three shapes that need more
 than one invocation, so they can run without Airflow:
 
-1. **Drain loop** (split loading): invoke until `is_empty`, capped by `max_loop_iterations`.
-   Built in the `_internal/drain_loop` building block, for every source with at least one
-   incremental table (O7).
+1. **Drain loop** (split loading): invoke until a run is **drained** (`cut_short` false: the
+   time budget did not stop it), capped by `max_loop_iterations`. Built in the
+   `_internal/drain_loop` building block, for every source with at least one incremental
+   table (O7). Row counts do not decide: a `lag` window (bronze_db) and an API's inclusive
+   `since` (bronze_api, `primary_key=()`) re-land rows on every run, so a loop that waited for
+   an empty run never ended and failed at `MaxIterationsReached`, landing duplicates on every
+   pass (readiness review B3). `time_limited` alone does not decide either: it says a budget
+   applied, not that it ran out. *Considered:* cursor progress (stop when the cursor did not
+   move). Rejected: the cursor moves on every run that lands a newer record, and a lag window
+   holds the cursor still while rows keep landing; the budget is what actually leaves work
+   behind.
 2. **Paged db snapshot:** `plan` → Map over pages → `finalize`. Exists today
    (`bronze_db/snapshot.tf`, `templates/db_snapshot.asl.json.tftpl`).
 3. **Windowed db backfill:** `plan` with `plan=backfill` → Map over windows. **New**, now
@@ -558,7 +566,7 @@ the variable it is about (O14):
 A pipeline's `bronze` is exactly one of `standard` (one resource or table entry for the data
 source's function) or `custom = { function_arn, timeout_s, config }`: a Lambda function its
 operator builds and deploys. The modules build nothing for it and ship no helper library, base
-image or checker. The contract (event in, `{ load_ids, is_empty, time_limited }` out, and exactly
+image or checker. The contract (event in, `{ load_ids, time_limited, cut_short }` out, and exactly
 what lands) is documented in the "Custom ingestion" section of
 [../bronze-contract.md](../bronze-contract.md#custom-ingestion), and the author is trusted to meet
 it.
@@ -586,7 +594,7 @@ it.
 *Considered:*
 
 - **A drain loop on a data source without a connection**, for a looping custom pipeline there
-  (spec 5.2 lists the drain loop without qualification and 8.2 has `is_empty` make `loop = true`
+  (spec 5.2 lists the drain loop without qualification and 8.2 has the result make `loop = true`
   work). Rejected: spec 5.1 builds no state machines without a connection, and the drain loop
   lives with the shared function in `_internal/bronze_api` / `bronze_db` (its default target, its
   role and its `max_loop_iterations` come from `function`). Building it alone would add a

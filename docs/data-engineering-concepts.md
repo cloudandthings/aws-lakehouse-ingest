@@ -322,8 +322,9 @@ invocations instead of failing:
 
 - Each incremental run has a **time budget** (the remaining Lambda time minus a safety
   margin). When it runs out, the run stops **between pages**, commits what it landed,
-  advances the cursor to there, and reports `is_empty: false`.
-- A Step Function **drain loop** re-invokes until `is_empty` is true.
+  advances the cursor to there, and reports `cut_short: true`.
+- A Step Function **drain loop** re-invokes until a run is **drained**: not cut short,
+  whatever rows it landed (a `lag` window or an inclusive `since` re-lands rows on every run).
 - This is safe only when rows arrive in cursor order. API endpoints must be declared
   `sorted_ascending`; database reads order by the cursor. A stream that cannot be
   stopped without leaving its query running on the server (ConnectorX, MySQL) is never

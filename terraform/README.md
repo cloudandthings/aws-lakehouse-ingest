@@ -304,10 +304,10 @@ least one), and HTTPS to `https_egress_cidr_blocks` (default `0.0.0.0/0`) for S3
 and CloudWatch. `extra_security_group_ids` adds further groups.
 
 **Drain loop**: a data source with a `client` or `connection` always gets a state machine
-`<function_name>-loop` that re-invokes the function while `is_empty` is false, capped by
+`<function_name>-loop` that re-invokes the function while its result's `cut_short` is true (the time budget stopped extraction; a run that was not is drained, whatever rows it landed), capped by
 `max_loop_iterations` (48; reaching it fails the execution, which alarms). A pipeline's DAG starts it only
-for a schedule with `loop = true`. Only incremental events may loop: a full or backfill run returns
-`is_empty: false` whenever it lands rows. The loop fixes `partition_date` once (the event's own, else the
+for a schedule with `loop = true`. Only incremental events loop: no other mode gets a time budget, so
+a full or backfill run is drained after one invocation. The loop fixes `partition_date` once (the event's own, else the
 UTC date the execution started) and passes it to every invocation. Start it with `{"event": <Lambda event>}`
 (a custom pipeline also names its `function`). db: the parallel function has none. The definition is
 `_internal/drain_loop/templates/loop.asl.json.tftpl`; `tests/orchestration/test_drain_loop.py` runs it.
