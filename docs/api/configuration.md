@@ -40,7 +40,8 @@ Terraform modules may instead take it from its env `CONFIG_JSON` (which wins ove
       "start_param": "updated_since", // query param that gets the lower bound
       "end_param": "updated_before",  // query param for the upper bound, if the API has one
       "param_format": "iso8601",      // iso8601 (+00:00) | iso8601_z (Z) | epoch_s | epoch_ms
-      "sorted_ascending": false       // true only if the API returns records in ascending cursor order
+      "sorted_ascending": false,      // true only if the API returns records in ascending cursor order
+      "max_future_s": 86400           // a cursor more than this many seconds past the run start is a bad record
     }
   }]
 }
@@ -71,3 +72,9 @@ Terraform modules may instead take it from its env `CONFIG_JSON` (which wins ove
   `incremental` and `backfill` fail on a snapshot endpoint ([runs.md](runs.md)).
 - **`sorted_ascending`** enables split loading; set it only when the API really returns
   records in ascending cursor order ([runs.md](runs.md#split-loading)).
+- **`max_future_s`** (whole seconds, `>= 0`, default `86400`): a record whose cursor is
+  later than the run start plus this many seconds lands with `error` set and a null
+  cursor, so a sentinel such as `9999-12-31` cannot become the cursor and stop every
+  later run. Each run counts them in `future_cursor_rows` and the `FutureCursorRows`
+  metric ([broken-responses.md](broken-responses.md)). Raise it only for an API whose
+  clock runs ahead.

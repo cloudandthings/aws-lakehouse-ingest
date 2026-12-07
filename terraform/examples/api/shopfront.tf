@@ -113,6 +113,8 @@ module "shopfront_orders" {
         end_param        = "updated_before"
         param_format     = "iso8601_z"
         sorted_ascending = true # oldest first: allows split loading, so the schedule can loop
+        # max_future_s = 86400  # the default: a cursor more than a day past the run start (a
+        #                       # 9999-12-31 sentinel) lands with error set and never becomes the cursor
       }
     }
   }

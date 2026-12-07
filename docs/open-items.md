@@ -119,7 +119,8 @@ The Glue checks need SP1's environment.
    template fields (Rendered Template tab) of `ingest` (`partition_date`) and a silver task
    (`--partition_date`): today's UTC date.
 3. **Manual run without `run_date`**: same check on a manual run of the main DAG `<source_id>__<name>`. The param itself
-   stays empty; only the templated fields fall back to `run_after`.
+   stays empty; only the templated fields fall back to `run_after`. `ingest_needed`'s
+   `run_after` renders as the run's ISO 8601 timestamp, and `ingest` runs.
 4. **Manual run with a past `run_date`**: `ingest_needed` returns false, `ingest` is skipped, the
    silver tasks run (`none_failed`) and render that date.
 5. **Assets**: after a silver task succeeds, the Asset `silver.<source_id>__<name>` shows an

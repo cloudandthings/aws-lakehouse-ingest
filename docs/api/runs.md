@@ -48,8 +48,10 @@ Sample events (test data): `tests/fixtures/configs/api/events.json`.
 If every resource in the run is `sorted_ascending`, an incremental run stops extracting
 when the time budget runs out (the Lambda's remaining time minus `SAFETY_MARGIN_S`,
 default 120, but at least 60 s; or `max_time_s` if smaller). It stops between pages, and
-the cursor advances to what landed. The drain-loop state machine re-invokes while
-`is_empty` is false; the Airflow DAG of a pipeline whose schedule has `loop = true` starts it
+the cursor advances to what landed, and the result says `cut_short`. The drain-loop state
+machine re-invokes while `cut_short` is true; a run that was not cut short is **drained**,
+whatever rows it landed (an API whose `since` filter is inclusive re-lands its boundary
+records on every run, so row counts never decide). The Airflow DAG of a pipeline whose schedule has `loop = true` starts it
 ([../deployment.md](../deployment.md#orchestration)). For unsorted APIs there is no
 limit: a run must finish inside the Lambda timeout, because stopping early would skip
 older records on later pages.
@@ -62,12 +64,20 @@ The handler returns:
 {"pipeline_name": "vendor_orders", "mode": "incremental", "partition_date": "2026-11-23",
  "window_start": null, "window_end": null,
  "load_ids": ["1795437864.2080688"], "rows": {"orders_raw": 4}, "is_empty": false,
- "time_limited": false, "started_at": "2026-11-23T12:44:24.174512+00:00"}
+ "time_limited": false, "cut_short": false, "future_cursor_rows": {"orders_raw": 0},
+ "started_at": "2026-11-23T12:44:24.174512+00:00"}
 ```
 
 `rows` counts the rows landed per resource; `is_empty` is true when none landed (a quiet
 run also has no `load_ids`). `time_limited` is true when split loading applied to the
-run, whether or not the budget ran out. The handler logs a `run start` line (pipeline,
+run, whether or not the budget ran out; `cut_short` is true only when the budget stopped
+extraction (a page arrived after the deadline, so a cut-short run can be followed by one
+that has nothing left to fetch). `future_cursor_rows` counts, per incremental
+resource, the rows whose cursor was more than `max_future_s` past `started_at`: they
+landed with `error` set and a null cursor
+([broken-responses.md](broken-responses.md#policy)); the handler also prints it as the
+EMF metric `FutureCursorRows` (namespace `bronze_api`, dimensions `pipeline`, `table`).
+The handler logs a `run start` line (pipeline,
 mode, `partition_date`, window) and a `run done` line (the result) as JSON, from logger
 `bronze_api`.
 

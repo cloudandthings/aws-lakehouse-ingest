@@ -145,15 +145,44 @@ def test_split_loading_with_time_limit_eventually_lands_everything(bucket, api, 
     )
     api.upsert(*(event(i, f"2026-11-{i:02}T00:00:00Z") for i in range(1, 11)))  # 4 pages of 3
     invocations = []
-    while True:
+    while True:  # as the drain loop does: again while the run was cut short
         result = run_pipeline(cfg, RunRequest(), pipelines_dir=pipelines_dir, max_time_s=0.000001)
-        invocations.append(result["rows"].get("events_raw", 0))
-        if result["is_empty"]:
+        invocations.append(result)
+        if not result["cut_short"]:
             break
         assert len(invocations) < 20
-    assert result["time_limited"]
+    assert all(r["time_limited"] for r in invocations)
     assert len(invocations) > 2  # really was cut short
     assert ids(bucket) == [f"EV-{i:03}" for i in range(1, 11)]
+
+
+SORTED = {
+    "incremental": {
+        "cursor_path": "updatedAt",
+        "initial_value": "2026-01-01T00:00:00Z",
+        "start_param": "updated_since",
+        "sorted_ascending": True,
+    }
+}
+
+
+def test_with_an_inclusive_since_a_run_the_budget_did_not_cut_short_is_drained(bucket, api, pipelines_dir):
+    """The boundary record re-lands on every run (no primary key, no dedup), so rows never reach zero."""
+    api.inclusive_since = True
+    cfg = cfg_for(bucket, api, resource=SORTED)
+    api.upsert(*(event(i, f"2026-11-{i:02}T00:00:00Z") for i in range(1, 8)))
+    first = run_pipeline(cfg, RunRequest(), pipelines_dir=pipelines_dir, max_time_s=60)
+    assert first["rows"] == {"events_raw": 7} and first["time_limited"] and not first["cut_short"]
+
+    again = run_pipeline(cfg, RunRequest(), pipelines_dir=pipelines_dir, max_time_s=60)
+    assert again["rows"] == {"events_raw": 1}  # the boundary record, again
+    assert not again["cut_short"]  # drained all the same
+
+
+def test_a_run_without_a_budget_is_never_cut_short(bucket, api, pipelines_dir):
+    api.upsert(*(event(i, f"2026-11-{i:02}T00:00:00Z") for i in range(1, 8)))
+    result = run_pipeline(cfg_for(bucket, api), RunRequest(), pipelines_dir=pipelines_dir)
+    assert not result["time_limited"] and not result["cut_short"]
 
 
 def test_time_limit_ignored_unless_sorted(bucket, api, pipelines_dir):

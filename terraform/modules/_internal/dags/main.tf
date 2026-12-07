@@ -6,6 +6,9 @@ locals {
   # Airflow 3, unlike logical_date on a manual run). Rendered inside every templated field.
   run_date_expr = "(params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))"
   run_date      = "{{ ${local.run_date_expr} }}"
+  # ingest_needed (O5) compares run_date with the date of the run's own run_after, never now: a
+  # run queued or retried past midnight still ingests.
+  run_after = "{{ dag_run.run_after.isoformat() }}"
 
   aws_conn = var.airflow.aws_conn_id == null ? {} : { aws_conn_id = var.airflow.aws_conn_id }
 

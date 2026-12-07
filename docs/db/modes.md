@@ -40,8 +40,9 @@ cursor order; paging needs a `primary_key` or keyset `order_by`.
 
 The result of a run reports `pipeline_name`, `mode`, `partition_date`, `window_start` and
 `window_end` (backfill), `page` (a page), `snapshot_id`, `load_ids`, `rows` per table,
-`backends`, `null_cursor_rows`, `is_empty`, `time_limited` (a time budget applied to at
-least one table) and `started_at` (the run start, which is every row's `_extracted_at`). A paged snapshot is
+`backends`, `null_cursor_rows`, `is_empty` (no rows landed), `time_limited` (a time budget
+applied to at least one table), `cut_short` (a time budget stopped at least one table's
+extraction) and `started_at` (the run start, which is every row's `_extracted_at`). A paged snapshot is
 orchestrated by a Step Function: [db_snapshot.asl.json.tftpl](../../terraform/modules/_internal/bronze_db/templates/db_snapshot.asl.json.tftpl)
 runs `plan`, a `Map` over the pages, then `finalize` with the collected `load_ids`. Its
 execution input takes an optional `partition_date`; without one it uses the UTC date the
@@ -58,9 +59,13 @@ that one run date, so the whole backfill is one folder.
 
 An incremental run gets a budget of Lambda's remaining time minus `SAFETY_MARGIN_S`
 (default 120, never under 60 s); `max_time_s` caps it further. The result says
-`time_limited`; the drain-loop state machine re-invokes while `is_empty` is false (the
-Airflow DAG of a pipeline whose schedule has `loop = true` starts it,
-[../deployment.md](../deployment.md#orchestration)).
+`time_limited` when a budget applied and `cut_short` when it actually stopped extraction
+(a keyset table stopped between pages, or dlt cut a stream). The drain-loop state machine
+re-invokes while `cut_short` is true (the Airflow DAG of a pipeline whose schedule has
+`loop = true` starts it, [../deployment.md](../deployment.md#orchestration)). A run that
+was not cut short is **drained**, whatever it landed: a `lag` table re-lands its window on
+every run, so its rows never reach zero, and row counts never decide. Only incremental
+runs get a budget, so every other mode is drained after one invocation.
 
 | Table | What happens at the budget |
 |---|---|

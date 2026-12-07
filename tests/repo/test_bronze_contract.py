@@ -56,7 +56,7 @@ def flat(text: str) -> str:
         # event in, response out
         "bronze_root",
         "window_start",
-        "is_empty",
+        "cut_short",
         "time_limited",
         "load_ids",
         # state ownership
