@@ -15,8 +15,9 @@ locals {
   # The script's own configuration, as the shared job gets its silver config: base64 JSON.
   custom_silver_config = try(local.custom_silver.config, null) == null ? null : jsonencode(local.custom_silver.config)
 
-  # The job's timeout, which its DAG task waits for (plus a margin, O17).
-  custom_silver_timeout_min = 60
+  # The job's timeout, which its DAG task waits for (plus a margin, O17): the shared job's
+  # default (silver_default_timeout_min, main.tf).
+  custom_silver_timeout_min = local.silver_default_timeout_min
 }
 
 resource "aws_s3_object" "custom_silver_script" {

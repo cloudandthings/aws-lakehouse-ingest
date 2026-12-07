@@ -31,7 +31,7 @@ variables {
     modes              = ["full"]
     default_mode       = "full"
     schedule           = { cron = "0 2 * * *", timezone = "UTC", mode = "full", loop = false }
-    silver             = { config = "{}", job_name = "silver-vendor" }
+    silver             = { config = "{}", job_name = "silver-vendor", timeout_min = 60 }
   }
 
   lambda_timeout_s = 900
@@ -65,7 +65,7 @@ run "airflow_policy_covers_a_custom_job_only" {
       pool               = "ingest__vendor"
       modes              = ["full"]
       default_mode       = "full"
-      silver             = { job_name = "acme-silver", custom = true }
+      silver             = { job_name = "acme-silver", custom = true, timeout_min = 60 }
     }
   }
 
