@@ -320,5 +320,8 @@ on every run:
   the column too.
 - A column whose type changed, or a column removed from the config, **fails the run**
   (`SchemaChangeError`), as bronze does. Start a new `table` name to change either.
+- `smallint` and `tinyint` columns (a configured `type`, a `derived` cast, or an untyped db
+  column) are stored as `int`, the narrowest integer Iceberg has. Later runs compare them
+  as `int`, so they do not count as a type change.
 - `partition_by` and `history_partition` apply when the table is created; changing them later
   does not repartition it.

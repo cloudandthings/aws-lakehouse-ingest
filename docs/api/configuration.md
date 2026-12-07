@@ -55,6 +55,11 @@ Terraform modules may instead take it from its env `CONFIG_JSON` (which wins ove
   `api_key`, `http_basic`, `oauth2_client_credentials`).
   See the dlt 1.32 REST API source docs for each type's options. `auto` detection is
   rejected: it can guess wrong silently.
+- **An `api_key` sent in the query** (`"location": "query"`) is redacted from what is
+  stored: the value of the parameter called `name` becomes `REDACTED` in the bronze `url`
+  column and the quarantine `.meta.json`, and the rest of the query string is kept. Any
+  other secret placed in `resources[].params` is stored as sent; put it in `client.auth`
+  or `client.headers` instead.
 - **Secret references.** Any value under `client.auth` or `client.headers` may be
   `{"env": "VAR"}`, `{"secret_id": "id"}`, `{"secret_id": "id", "key": "json_key"}`,
   optionally with `"format": "Bearer {}"`. Secrets Manager values are cached per

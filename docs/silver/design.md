@@ -165,6 +165,12 @@ key + cursor, never updated).
 - The **job creates** each table on its first run from the config and adds new columns
   with `ALTER TABLE ADD COLUMN`. A type change or a removed column fails the run (the same
   freeze rule as bronze). Terraform owns the database only.
+- `smallint` and `tinyint` columns are **widened to `int` in the batch** before the table
+  is created or compared. Iceberg has no narrower integer type, so it stores both as `int`;
+  a batch that kept `smallint` would differ from its own table on every run after the
+  first, and the strict comparison would fail it with `SchemaChangeError` (reproduced by
+  `test_smallint_and_tinyint_columns_are_int_and_survive_the_second_run`). Widening the
+  batch keeps that comparison strict instead of teaching it which type pairs are equal.
 - Iceberg commit retries are set high (`commit.retry.num-retries`): concurrent silver runs
   on one table (a scheduled run and a manual one) conflict at commit, and the idempotent
   merge makes a retried commit safe. Airflow adds a per-source pool
