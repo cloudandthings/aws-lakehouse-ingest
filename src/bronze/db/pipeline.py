@@ -25,7 +25,7 @@ from .manifest import finalize, new_snapshot_id, write_manifest
 from .plan import make_plan
 from .preflight import TableReport, preflight, raise_on_findings
 from .query import page_order
-from .source import RunStats, make_engine, make_resource
+from .source import RunStats, make_engine, make_resource, stopped_by_limit
 
 log = logging.getLogger(__name__)
 
@@ -149,8 +149,9 @@ def run_pipeline(
 
     `max_time_s` is the caller's time budget (the handler derives it from
     Lambda's remaining time); see `time_budget`. `time_limited` in the result
-    says a budget applied to at least one table: callers loop while `is_empty`
-    is false.
+    says a budget applied to at least one table, `cut_short` that a budget
+    actually stopped one: callers loop while `cut_short` is true. A run that was
+    not cut short is drained, whatever its row count (`lag` re-lands its window).
     """
     if req.mode == "validate":
         return validate(cfg, req)
@@ -206,5 +207,6 @@ def run_pipeline(
         "null_cursor_rows": null_cursor_rows(tables, reports, stats),
         "is_empty": not any(rows.values()),
         "time_limited": any(b is not None for b in budgets.values()),
+        "cut_short": bool(stats.cut_short) or any(stopped_by_limit(r) for r in resources),
         "started_at": run_started.isoformat(),
     }

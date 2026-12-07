@@ -15,6 +15,7 @@ from typing import Any
 
 import dlt
 from dlt.destinations import filesystem
+from dlt.extract.items_transform import LimitItem
 
 from bronze.common.config import partition_datetime
 from bronze.common.layout import LAYOUT
@@ -23,6 +24,17 @@ from .config import ConfigError, RunRequest, SourceConfig
 from .source import make_resource
 
 log = logging.getLogger(__name__)
+
+
+def cut_short(resource) -> bool:
+    """Whether dlt's `add_limit(max_time=...)` stopped this resource's extraction.
+
+    dlt 1.32.0 internals: the LimitItem step is shared with the pipe dlt extracts
+    from, and sets `exhausted` when an item arrives past the deadline (it then
+    closes the generator). Pinned by tests/api/test_api_modes.py.
+    """
+    limit = resource._pipe.get_by_type(LimitItem)
+    return bool(limit is not None and getattr(limit, "exhausted", False))
 
 def bronze_destination(cfg: SourceConfig, req: RunRequest):
     """Filesystem destination with the bronze layout.
@@ -46,7 +58,8 @@ def run_pipeline(
     `max_time_s` (the caller's time budget) and `cfg.max_time_s` bound extraction
     for split loading; the smaller wins. It applies in incremental mode only, and
     only when every resource is `sorted_ascending`. Callers loop while the
-    result's `is_empty` is false.
+    result's `cut_short` is true (the budget stopped extraction); a run that
+    was not cut short is drained, whatever its row count.
     """
     selected = cfg.resources_for(req)
     if req.mode in ("incremental", "backfill"):
@@ -94,5 +107,6 @@ def run_pipeline(
         "rows": rows,
         "is_empty": not any(rows.values()),
         "time_limited": limited,
+        "cut_short": any(cut_short(r) for r in resources),
         "started_at": run_started.isoformat(),
     }

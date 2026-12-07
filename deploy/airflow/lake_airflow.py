@@ -38,7 +38,8 @@ def ingest_route(
       is ignored, as `loop` is: a schedule's page_size is the param's default for every run.
     - `ingest_loop` (start the drain loop) for an incremental run of a pipeline whose schedule has
       `loop` (docs/orchestration/design.md O16). Any other mode invokes the function once: the drain
-      loop re-invokes until a run lands nothing, which a full or backfill run never stops doing.
+      loop re-invokes while the time budget cuts a run short, and the budget applies to incremental
+      runs only, so a full or backfill run is always drained after one invocation.
 
     The arguments are the params as Jinja renders them with `tojson` (or the values themselves). The
     backfill state machine plans one table's whole cursor range into `windows` windows

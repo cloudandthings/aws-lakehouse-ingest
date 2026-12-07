@@ -20,7 +20,8 @@ Environment:
     SAFETY_MARGIN_S     seconds kept free before the Lambda timeout (default 120)
     LOG_LEVEL           default INFO
 
-Returns the run summary; the orchestrator re-invokes while `is_empty` is false.
+Returns the run summary; the orchestrator re-invokes while `cut_short` is true
+(the time budget stopped extraction). A run that was not cut short is drained.
 Any failure raises, so the invocation is marked failed and the Lambda Errors
 metric fires; cursor state does not move. A broken page raises BrokenPageError
 itself (errorType "BrokenPageError"), its message naming the quarantined body.

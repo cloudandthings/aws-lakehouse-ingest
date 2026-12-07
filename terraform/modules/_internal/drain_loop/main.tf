@@ -1,8 +1,8 @@
 data "aws_partition" "current" {}
 
 # The split-loading loop (drain loop). An incremental run that stops at its time budget
-# returns is_empty=false; the state machine re-invokes until a run lands nothing
-# (docs/api/runs.md, docs/db/modes.md "Time budget and re-invocation"). The loop fixes the
+# returns cut_short=true; the state machine re-invokes until a run is drained (not cut
+# short, whatever rows it landed) (docs/api/runs.md, docs/db/modes.md "Time budget and re-invocation"). The loop fixes the
 # run date once, so a drain that crosses midnight lands in one year/month/day folder.
 
 locals {

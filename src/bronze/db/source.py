@@ -10,6 +10,7 @@ from datetime import datetime
 
 import dlt
 import sqlalchemy as sa
+from dlt.extract.items_transform import LimitItem
 from sqlalchemy.dialects import oracle
 
 from . import dialects
@@ -46,6 +47,18 @@ class RunStats:
     """Counts the extraction adds up for the run's metrics."""
 
     null_cursor_rows: dict[str, int] = field(default_factory=dict)
+    cut_short: set[str] = field(default_factory=set)  # keyset tables the time budget stopped between pages
+
+
+def stopped_by_limit(resource) -> bool:
+    """Whether dlt's `add_limit(max_time=...)` stopped this (stream) resource's extraction.
+
+    dlt 1.32.0 internals: the LimitItem step is shared with the pipe dlt extracts
+    from, and sets `exhausted` when a batch arrives past the deadline (it then
+    closes the generator). Pinned by tests/db/test_db_keyset.py.
+    """
+    limit = resource._pipe.get_by_type(LimitItem)
+    return bool(limit is not None and getattr(limit, "exhausted", False))
 
 
 def make_engine(cfg: SourceConfig) -> sa.Engine:
@@ -242,6 +255,8 @@ def make_resource(
             past_landed = landed_up_to is None or after[0] > landed_up_to
             if deadline is not None and past_landed and time.monotonic() >= deadline:
                 log.info(json.dumps({"event": "time budget reached", "table": tc.name, "stopped": "between pages"}))
+                if stats is not None:
+                    stats.cut_short.add(tc.name)
                 return
 
     if max_time_s is not None and tc.chunking.strategy == "stream":
