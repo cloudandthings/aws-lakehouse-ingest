@@ -14,6 +14,10 @@ locals {
     create_state_machine_role       = var.create_state_machine_role
     existing_state_machine_role_arn = var.existing_state_machine_role_arn
   }
+
+  # The lake's key (lake_platform's kms_key_arn) is granted without being listed; kms_key_arns
+  # adds the others. A key in both is granted once.
+  kms_key_arns = distinct([for k in concat([var.lake.kms_key_arn], var.kms_key_arns) : k if k != null])
 }
 
 # The shared function renders no config: each pipeline's DAG sends its config in the event.
@@ -32,7 +36,7 @@ module "bronze_api" {
   roles                = local.roles
 
   extra_secret_ids = var.extra_secret_ids
-  kms_key_arns     = var.kms_key_arns
+  kms_key_arns     = local.kms_key_arns
 
   alarm_actions = var.alarm_actions
   tags          = var.tags
@@ -66,7 +70,7 @@ module "bronze_db" {
   backfill_max_concurrency = try(var.backfill_state_machine.max_concurrency, 4)
 
   extra_secret_ids = var.extra_secret_ids
-  kms_key_arns     = var.kms_key_arns
+  kms_key_arns     = local.kms_key_arns
 
   alarm_actions = var.alarm_actions
   tags          = var.tags

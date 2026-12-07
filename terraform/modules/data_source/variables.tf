@@ -40,6 +40,7 @@ variable "lake" {
     glue_role_arn               = string
     silver_glue_zip             = optional(string)
     glue_security_configuration = optional(string)
+    kms_key_arn                 = optional(string)
     common_arguments            = map(string)
     glue_job_defaults = object({
       glue_version      = string
@@ -228,7 +229,7 @@ variable "extra_secret_ids" {
 }
 
 variable "kms_key_arns" {
-  description = "Customer managed keys the shared function needs (lake bucket, secrets)."
+  description = "Customer managed keys the shared function needs beyond the lake's kms_key_arn, which is granted without being listed here (a secrets key, for one)."
   type        = list(string)
   default     = []
 }

@@ -58,6 +58,7 @@ run "incremental" {
     condition = jsonencode(output.grants) == jsonencode({
       s3_data_urls = ["s3://bronze-bucket/bronze/core_banking"]
       secret_ids   = ["ingest/core_banking"]
+      kms_key_arns = []
     })
     error_message = "Grants come from the data source: its dataset and the connection's secret references."
   }

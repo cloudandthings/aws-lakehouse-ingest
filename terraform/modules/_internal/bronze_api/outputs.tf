@@ -44,10 +44,11 @@ output "loop_state_machine_arn" {
 }
 
 output "grants" {
-  description = "What the function role was granted, derived from the data source: S3 prefixes (list/read/write/delete) and secret ids."
+  description = "What the function role was granted, derived from the data source: S3 prefixes (list/read/write/delete), secret ids and KMS keys (kms:Decrypt, kms:GenerateDataKey)."
   value = {
     s3_data_urls = local.s3_data_urls
     secret_ids   = local.secret_ids
+    kms_key_arns = var.kms_key_arns
   }
 }
 

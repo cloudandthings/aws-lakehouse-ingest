@@ -170,7 +170,7 @@ variable "noncurrent_version_days" {
 }
 
 variable "kms_key_arn" {
-  description = "Customer managed KMS key. Null uses SSE-S3. Encrypts a created bucket and created ECR repositories, is granted to created Glue roles and backs the Glue security configuration. Grant every function kms:Decrypt and kms:GenerateDataKey on it."
+  description = "Customer managed KMS key. Null uses SSE-S3. Encrypts a created bucket and created ECR repositories, is granted to created Glue roles and backs the Glue security configuration. Output as kms_key_arn: every data_source given lake = this module grants its functions kms:Decrypt and kms:GenerateDataKey on it."
   type        = string
   default     = null
 }
