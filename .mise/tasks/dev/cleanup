@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-#MISE description="Remove dev images, the colima mssql VM, .venv and mise tools. Dry run unless --yes"
+#MISE description="Remove dev images, the colima mssql VM and .venv. Dry run unless --yes"
 #USAGE flag "--yes" help="Actually delete (default: only print what would be removed)"
-#USAGE flag "--keep-tools" help="Keep mise-installed python/uv/java"
 #USAGE flag "--keep-colima" help="Keep the Colima mssql VM"
 set -euo pipefail
 
@@ -59,10 +58,6 @@ fi
 echo "== Project-local files"
 run rm -rf .venv .smoke .pytest_cache .ruff_cache
 
-if [[ "${usage_keep_tools:-false}" != "true" ]]; then
-  echo "== mise tools (python, uv, java)"
-  run mise uninstall python@3.13 uv@0.13 java@temurin-21
-fi
-
+echo "== mise tools are kept (remove by hand with 'mise uninstall' if wanted)"
 echo "== uv cache is shared across projects; run 'uv cache clean' by hand if wanted"
 [[ "${usage_yes:-false}" == "true" ]] || echo "Dry run only. Re-run with --yes to delete."
