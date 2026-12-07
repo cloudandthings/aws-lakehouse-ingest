@@ -13,7 +13,7 @@ config. Config keys are in
 | `{"config": {...}, ...}` | any | | | Inline config instead of `source_id`, for tests and ad hoc runs |
 
 `source_id` must be a plain name (no `/`, not starting with `.`). A function with env
-`CONFIG_JSON` (what Terraform sets) runs that config: `source_id` is then optional and the
+`CONFIG_JSON` (not set by Terraform: a deployed function gets `config` in every event) runs that config: `source_id` is then optional and the
 event's `config` is ignored ([../deployment.md](../deployment.md#environment)). Other event
 keys are ignored.
 
@@ -49,7 +49,7 @@ If every resource in the run is `sorted_ascending`, an incremental run stops ext
 when the time budget runs out (the Lambda's remaining time minus `SAFETY_MARGIN_S`,
 default 120, but at least 60 s; or `max_time_s` if smaller). It stops between pages, and
 the cursor advances to what landed. The drain-loop state machine re-invokes while
-`is_empty` is false; the Airflow DAG of a schedule group with `loop = true` starts it
+`is_empty` is false; the Airflow DAG of a pipeline whose schedule has `loop = true` starts it
 ([../deployment.md](../deployment.md#orchestration)). For unsorted APIs there is no
 limit: a run must finish inside the Lambda timeout, because stopping early would skip
 older records on later pages.

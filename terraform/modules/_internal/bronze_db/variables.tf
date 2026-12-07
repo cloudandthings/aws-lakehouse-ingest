@@ -8,20 +8,15 @@ variable "source_id" {
   }
 }
 
-variable "config" {
-  description = "The bronze_db config document (decoded JSON, docs/db/configuration.md). bucket_url, dataset_name, connection secrets and tables drive IAM, networking and alarms."
-  type        = any
-
+variable "data_source" {
+  description = "A data source's shared functions: no config on either (each event carries its pipeline's, and the snapshot and backfill state machines forward it). The grants come from the data source: bronze_root (S3 on <bronze_root>/<source_id>/) and connection (its secret references, and port for the egress rule). The drain loop is always built."
+  type = object({
+    bronze_root = string
+    connection  = any
+  })
   validation {
-    condition = alltrue([
-      for k in ["pipeline_name", "dataset_name", "bucket_url", "connection", "tables"] : can(var.config[k])
-    ])
-    error_message = "config must have pipeline_name, dataset_name, bucket_url, connection and tables."
-  }
-
-  validation {
-    condition     = startswith(try(var.config.bucket_url, ""), "s3://")
-    error_message = "config.bucket_url must be an s3:// URL for a Lambda deployment."
+    condition     = startswith(try(var.data_source.bronze_root, ""), "s3://")
+    error_message = "data_source.bronze_root must be an s3:// URL for a Lambda deployment."
   }
 }
 
@@ -41,7 +36,7 @@ variable "function" {
 }
 
 variable "reserved_concurrency" {
-  description = "The main function's reserved concurrency. Keep 1 for incremental loads (two concurrent runs of one pipeline both read state and the last writer wins). The parallel function is always unreserved."
+  description = "The main function's reserved concurrency. Keep 1 for incremental loads of one config (two concurrent runs of one pipeline both read state and the last writer wins). A data source's shared function takes its max_concurrency. The parallel function is always unreserved."
   type        = number
   default     = 1
   nullable    = true
@@ -60,7 +55,7 @@ variable "subnet_ids" {
 }
 
 variable "db_port" {
-  description = "Database port. Default: connection.port from the config."
+  description = "Database port. Default: connection.port from the data source."
   type        = number
   default     = null
 }
@@ -135,7 +130,7 @@ variable "backfill_max_concurrency" {
 # --- Roles: created, or brought in ----------------------------------------------------
 
 variable "roles" {
-  description = "Created or brought in, exactly one of each pair (default: neither, roles are owned by the IAM repo). create_function_role: <function_name>-function, shared by the main and parallel functions, with exactly the grants derived from the config; existing_function_role_arn: the role brought in. create_state_machine_role: <function_name>-states for this source's state machines (drain loop, paged snapshot, windowed backfill), when one exists (_internal/states_role); existing_state_machine_role_arn: the role brought in. Nothing is attached to a role brought in: docs/deployment.md lists what it must allow."
+  description = "Created or brought in, exactly one of each pair (default: neither, roles are owned by the IAM repo). create_function_role: <function_name>-function, shared by the main and parallel functions, with exactly the grants derived from the data source; existing_function_role_arn: the role brought in. create_state_machine_role: <function_name>-states for this source's state machines (drain loop, paged snapshot, windowed backfill), when one exists (_internal/states_role); existing_state_machine_role_arn: the role brought in. Nothing is attached to a role brought in: docs/deployment.md lists what it must allow."
   type = object({
     create_function_role            = optional(bool, false)
     existing_function_role_arn      = optional(string)

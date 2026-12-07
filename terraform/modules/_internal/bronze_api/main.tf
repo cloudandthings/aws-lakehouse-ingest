@@ -1,42 +1,43 @@
-# One API source = one config document + one function (docs/deployment.md), its drain loop
-# when a resource is incremental, and the source's states role when the module creates it.
+# A data source's shared API function (docs/orchestration/design.md O16): no config (each event
+# carries its pipeline's), grants from the data source, and its drain loop.
 
 locals {
   function_name = coalesce(var.function.function_name, "bronze-api-${replace(var.source_id, "_", "-")}")
 
-  bucket_url     = trimsuffix(var.config.bucket_url, "/")
-  quarantine_url = trimsuffix(coalesce(try(var.config.quarantine_url, null), var.config.bucket_url), "/")
-  pipeline_name  = var.config.pipeline_name
+  bucket_url     = trimsuffix(var.data_source.bronze_root, "/")
+  quarantine_url = local.bucket_url
+  dataset_name   = var.source_id
+  client         = var.data_source.client
 
-  broken_page_metric = "BrokenPage.${var.config.pipeline_name}"
+  # The quarantine folder is the pipeline_name; a data source's pipelines are all named
+  # <source_id>__<name> (source ids have no '__', so the prefix is this data source's alone).
+  quarantine_folder = "${var.source_id}__*"
+
+  # A text pattern cannot carry dimensions: one metric per data source.
+  broken_page_metric = "BrokenPage.${var.source_id}"
 
   # dlt writes data, _dlt_loads and _dlt_pipeline_state under <bucket_url>/<dataset_name>;
   # broken pages go to <quarantine_url>/_quarantine/<pipeline_name>.
   s3_data_urls = [
-    "${local.bucket_url}/${var.config.dataset_name}",
-    "${local.quarantine_url}/_quarantine/${local.pipeline_name}",
+    "${local.bucket_url}/${local.dataset_name}",
+    "${local.quarantine_url}/_quarantine/${local.quarantine_folder}",
   ]
 
   # {"secret_id": ...} references directly under client.auth and client.headers.
   client_refs = concat(
-    values(try(var.config.client.auth, {})),
-    values(try(var.config.client.headers, {})),
+    values(try(local.client.auth, {})),
+    values(try(local.client.headers, {})),
   )
   secret_ids = distinct(concat(
     compact([for v in local.client_refs : try(v.secret_id, null)]),
     var.extra_secret_ids,
   ))
-
-  # The drain loop exists whenever a resource is incremental; Airflow chooses per group
-  # whether to start it (docs/orchestration/design.md O7).
-  drain_loop = anytrue([for r in try(var.config.resources, []) : try(r.incremental, null) != null])
 }
 
 module "function" {
   source = "../lambda_function"
 
   function_name = local.function_name
-  config        = var.config
 
   image_uri            = var.function.image_uri
   architecture         = var.function.architecture
@@ -61,7 +62,6 @@ module "function" {
 
 module "drain_loop" {
   source = "../drain_loop"
-  count  = local.drain_loop ? 1 : 0
 
   function_name       = module.function.function_name
   function_arn        = module.function.function_arn
@@ -87,7 +87,7 @@ resource "aws_cloudwatch_log_metric_filter" "broken_page" {
 
 resource "aws_cloudwatch_metric_alarm" "broken_page" {
   alarm_name          = "${module.function.function_name}-broken-page"
-  alarm_description   = "${local.pipeline_name}: a 2xx page was unusable. The raw body is under ${local.quarantine_url}/_quarantine/${local.pipeline_name}/ (docs/api/broken-responses.md). The cursor has not moved."
+  alarm_description   = "${var.source_id}: a 2xx page was unusable. The raw body is under ${local.quarantine_url}/_quarantine/${local.quarantine_folder}/ (docs/api/broken-responses.md). The cursor has not moved."
   namespace           = "bronze_api"
   metric_name         = local.broken_page_metric
   statistic           = "Sum"

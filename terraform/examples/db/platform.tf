@@ -3,7 +3,7 @@
 #
 #   versions.tf, variables.tf   step 0: provider and the inputs that differ per environment
 #   platform.tf                 step 1: the shared lake platform (this file)
-#   inventory.tf                step 2: the source: bronze, silver and schedules in one module block
+#   inventory.tf                step 2: the data source and one pipeline per table
 #   outputs.tf                  step 3: what to inspect after `terraform plan` and hand over
 #   tests/plan.tftest.hcl       an offline plan of all of it (mocked AWS)
 #
@@ -23,8 +23,10 @@
 #   - the shared silver Glue job (runs every table's silver config) and the Iceberg maintenance job
 #   - the weekly maintenance DAG, written to dag_bucket beside the sources' DAGs
 #
-# Every source takes `lake = module.platform`. More sources in the same environment are more
-# module blocks with the same `lake` (terraform/README.md "Several sources, one platform").
+# Every data source takes `lake = module.platform`, and its pipelines get it through the data
+# source: that is how they learn where bronze lives (bucket_url) and which Glue job runs their
+# silver. More data sources in the same environment are more module blocks with the same `lake`
+# (terraform/README.md "Several sources, one platform").
 
 module "platform" {
   source = "../../modules/lake_platform"

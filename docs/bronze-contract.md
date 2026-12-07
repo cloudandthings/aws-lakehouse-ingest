@@ -2,7 +2,8 @@
 
 What silver (and anyone else reading bronze) can rely on, for both packages. The
 per-package detail is in [api/](api/) and [db/](db/); the reasons are in
-[api/design.md](api/design.md) and [db/design.md](db/design.md).
+[api/design.md](api/design.md) and [db/design.md](db/design.md). A custom-ingestion
+function must land the same; its own rules are in [Custom ingestion](#custom-ingestion).
 
 ## Paths
 
@@ -117,3 +118,94 @@ per backend and engine, is in [db/types.md](db/types.md).
   (integer widths, `binary` vs `large_binary`, every decimal). A backend change since
   the last successful run fails with `BackendChanged`, so **switching backend means a
   new table `name`** (a new bronze prefix; silver unions old and new).
+
+## Custom ingestion
+
+Custom ingestion is only for **authentication or pagination** the standard function of
+its kind cannot handle, and a custom function must land **exactly what the standard
+function of its kind would land** for the same table: the same paths, files, rows,
+completeness markers and manifests. Nothing else may differ. Silver and the DAG cannot
+tell the difference and do not try: silver reads the table with its data source's
+`kind` reader, whoever wrote it. The rules below are the whole contract; the modules
+build nothing for the function and ship no helper, base image or checker, so following
+them is the author's job.
+
+A pipeline declares it with `bronze = { custom = { function_arn, timeout_s, config } }`
+(see [terraform.md](terraform.md)). Below, `<name>` is the pipeline's `name` (the
+table), `<source_id>` the data source's.
+
+**Event in.** The pipeline's main DAG invokes the function synchronously (and, with
+`loop = true`, the data source's drain loop invokes it repeatedly) with:
+
+| Key | Value |
+|---|---|
+| `source_id` | the data source's `source_id` |
+| `table` | the pipeline's `name` |
+| `bronze_root` | where bronze lands (the lake's bronze root, e.g. `s3://<bucket>/bronze`) |
+| `mode` | `incremental`, `full` or `backfill` |
+| `window_start`, `window_end` | `backfill`: the window, ISO-8601 or an integer cursor, start inclusive, end exclusive; otherwise null |
+| `partition_date` | the run date, `YYYY-MM-DD`: the date folder everything lands under |
+| `config` | `bronze.custom.config`, verbatim. It holds `{"env": ...}` / `{"secret_id": ...}` secret references, never values: resolving them is the function's job |
+
+The data source's connection is not sent. A mode the function does not support must
+fail the invocation. The DAG waits `timeout_s` plus a minute and never retries the
+invocation, so set the function's own timeout to `timeout_s`.
+
+**Response out.** `{"load_ids": [...], "is_empty": <bool>, "time_limited": <bool>}`,
+all three always present. `is_empty` is true when the run landed nothing; the drain
+loop re-invokes until it is (a function that never returns `is_empty = true` fails the
+loop at its iteration cap). `time_limited` is true when the run stopped early to stay
+inside its time budget. Any other keys are ignored. A failure raises: the invocation
+fails, and so does the task.
+
+**Paths and file names.** Data files go to
+
+```
+<bronze_root>/<source_id>/<name>/year=YYYY/month=MM/day=DD/mode=<mode>/<load_id>.<file_id>.parquet
+```
+
+with the date from the event's `partition_date` and the event's `mode`, whatever the
+run's wall clock says. A `load_id` is the run's start as Unix seconds with a fractional
+part, digits on both sides of one dot (`1795437864.2080688`), unique within
+`<bronze_root>/<source_id>/` and never reused; one run may write several loads. A
+`file_id` is letters, digits, `_` or `-` (no dot), unique within its load.
+
+**Completeness.** A load counts only once its `_dlt_loads` entry exists:
+`<bronze_root>/<source_id>/_dlt_loads/<source_id>__<name>__<load_id>.jsonl`, one JSON
+line `{"load_id": "<load_id>", "status": 0, "inserted_at": "<ISO-8601 UTC>"}`, written
+**after** every data file of the load is in place. A failed load writes no entry, so
+its files are ignored.
+
+**Rows, by the data source's kind.**
+
+- api: exactly the columns and types of [API rows](#api-rows-bronze_api)
+  (`RECORD_SCHEMA` in `src/bronze/api/envelope.py`), one row per record, with the
+  record's JSON text cut verbatim from the response body into `payload` (never parsed
+  and re-serialised), and `fetched_at` the page's arrival time.
+- db: as [Database rows](#database-rows-bronze_db): the source columns with their source
+  names and types, plus `_extracted_at` (`timestamp[us, UTC]`, the run start). Naive
+  timestamps stay naive. A column's type never changes within one `<name>`.
+
+**db `full` loads need a manifest.** For a db data source, every `full` run writes
+`<bronze_root>/<source_id>/_manifests/<name>/<snapshot_id>.json`
+(`{"table", "snapshot_id", "load_ids", "written_at"}`) listing all of the snapshot's
+loads, after all of them completed. Silver ignores an unlisted `full` load.
+
+**Append-only, at-least-once.** Only ever add objects: never overwrite or delete a data
+file, a `_dlt_loads` entry or a manifest, yours or another pipeline's. Landing a record
+twice is fine (silver deduplicates on its `key` and `cursor`); losing one is not.
+
+**State is the function's own.** Cursors, checkpoints and retries are the function's
+business: keep them wherever it likes, but never in, or under the name of, another
+pipeline's state. The modules guarantee only that one pipeline never ingests twice at
+once (its main DAG has `max_active_runs = 1`) and that the data source's ingest pool
+bounds how many ingestions run against it.
+
+**What the modules grant, and nothing more.** `lambda:InvokeFunction` on `function_arn`
+in the pipeline's `airflow_policy_json` output (plus starting and watching the data
+source's drain loop when a schedule loops), and, when a schedule loops, invoke on
+`function_arn` for the drain loop's role if the data source created that role. The
+function's execution role, its S3 access to `<bronze_root>/<source_id>/`, its secrets,
+networking and reserved concurrency are the author's. `page_size` and `windows` (the
+paged-snapshot and windowed-backfill state machines) need the standard function and are
+rejected on a custom pipeline.

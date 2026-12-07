@@ -1,106 +1,82 @@
-output "function_name" {
-  description = "Lambda function name."
-  value       = local.bronze.function_name
+output "bronze_config" {
+  description = "The rendered bronze config (JSON) of a standard pipeline, as its DAG sends it inline in the event's config: secret references unresolved. Validate before apply. Null for custom ingestion (its event's config is bronze.custom.config, as given)."
+  value       = local.bronze_config == null ? null : jsonencode(local.bronze_config)
 }
 
-output "function_arn" {
-  description = "Lambda function ARN."
-  value       = local.bronze.function_arn
+output "parallel_bronze_config" {
+  description = "kind db: the bronze config (JSON) under the dlt pipeline name <source_id>__<name>_parallel, as the DAG sends it to the paged-snapshot and windowed-backfill state machines (null for api). Validate before apply."
+  value       = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
 }
 
-output "role_arn" {
-  description = "Function execution role ARN, created or brought in."
-  value       = local.bronze.role_arn
+output "silver_config" {
+  description = "The rendered silver config (JSON), as the Glue job gets it base64 in --pipeline_config (null without silver). Validate before apply."
+  value       = local.silver_config == null ? null : jsonencode(local.silver_config)
 }
 
-output "state_machine_role_arn" {
-  description = "Role of the source's state machines, created or brought in."
-  value       = local.bronze.state_machine_role_arn
+output "schedule" {
+  description = "The main DAG's schedule, defaults filled in (null: manual runs only)."
+  value       = local.schedule
 }
 
-output "loop_state_machine_arn" {
-  description = "Drain-loop state machine ARN (null without an incremental resource or cursor table)."
-  value       = local.bronze.loop_state_machine_arn
+output "extra_schedules" {
+  description = "The extra schedules, defaults filled in: each is a trigger DAG <source_id>__<name>__<key>."
+  value       = local.extra_schedules
 }
 
-output "config_json" {
-  description = "The (main) function's rendered bronze config, as it receives it in CONFIG_JSON. Validate before apply."
-  value       = local.bronze.config_json
+output "dag_bucket" {
+  description = "Bucket of the pipeline's DAG file (null: output only), the data source's unless overridden."
+  value       = local.dag_bucket
 }
 
-output "grants" {
-  description = "What the function role was granted, derived from the config."
-  value       = local.bronze.grants
+output "dag_prefix" {
+  description = "Key prefix of the pipeline's DAG file, the data source's unless overridden."
+  value       = local.dag_prefix
 }
 
-output "silver_configs" {
-  description = "Rendered silver config per table (JSON), as the Glue job gets it base64 in --pipeline_config. Validate before apply."
-  value       = module.silver.pipeline_configs
+output "airflow" {
+  description = "The pipeline's DAG settings: the data source's, with the pipeline's overrides; tags merged."
+  value       = local.airflow
 }
 
-output "silver_jobs" {
-  description = "Glue job per silver table."
-  value       = module.silver.job_names
-}
-
-output "dag_yaml" {
-  description = "The rendered dag-factory YAML (null when there is no DAG: no group and no incremental table)."
-  value       = module.dags.dag_yaml
+output "tags" {
+  description = "The pipeline's tags: the data source's, with the pipeline's merged over them."
+  value       = local.tags
 }
 
 output "dag_ids" {
-  description = "DAG ids in the YAML."
+  description = "The pipeline's DAG ids: its main DAG <source_id>__<name>."
   value       = module.dags.dag_ids
 }
 
-output "dag_s3_uri" {
-  description = "Where the YAML was written."
-  value       = module.dags.dag_s3_uri
+output "dag_yaml" {
+  description = "The pipeline's DAG file (dag-factory YAML), as written to dag_key. Validate before apply (tf:configs loads it into a DagBag)."
+  value       = module.dags.dag_yaml
 }
 
-output "pool" {
-  description = "Airflow pool of this source's silver tasks: create it with 1 slot."
-  value       = module.dags.pool
+output "dag_key" {
+  description = "S3 key of the pipeline's DAG file in dag_bucket: <dag_prefix>/<source_id>__<name>.yaml (written only with a dag_bucket; destroying the pipeline deletes it)."
+  value       = module.dags.dag_key
+}
+
+output "silver_table" {
+  description = "The silver table, silver.<source_id>__<name> (null without silver); its main DAG's silver task emits it as an Airflow Asset of the same name."
+  value       = local.silver_config == null && local.custom_silver == null ? null : "silver.${local.source_id}__${var.name}"
+}
+
+output "silver_job" {
+  description = "The pipeline's custom silver Glue job (null unless silver.custom): name, arn, role_arn, script_location, default_arguments, max_retries and max_concurrent_runs."
+  value = one([for j in module.custom_silver_job : {
+    name                = j.name
+    arn                 = j.arn
+    role_arn            = j.role_arn
+    script_location     = j.command.script_location
+    default_arguments   = j.default_arguments
+    max_retries         = j.max_retries
+    max_concurrent_runs = j.max_concurrent_runs
+  }])
 }
 
 output "airflow_policy_json" {
-  description = "IAM policy document (JSON) for the Airflow role, which lives outside this repo: lambda:InvokeFunction, states:StartExecution/DescribeExecution and the Glue job-run actions on exactly this pipeline's resources."
-  value       = module.dags.airflow_policy_json
-}
-
-output "custom_job" {
-  description = "The pipeline's custom silver Glue job: name, arn, role_arn, glue_version, worker_type, number_of_workers, timeout, max_retries, max_concurrent_runs, security_configuration, command_name, python_version, script_location, default_arguments (null without custom_job)."
-  value       = module.silver.custom_job
-}
-
-# --- kind db only (null for api) ------------------------------------------------------
-
-output "security_group_id" {
-  description = "The function's security group (and the parallel function's: parallel_security_group_id): allow it in the database's ingress."
-  value       = one(module.bronze_db[*].security_group_id)
-}
-
-output "parallel_function_name" {
-  description = "The parallel function (paged snapshots, windowed backfills; null when neither is configured)."
-  value       = one(module.bronze_db[*].parallel_function_name)
-}
-
-output "parallel_security_group_id" {
-  description = "The parallel function's security group (null without one): allow it in the database's ingress."
-  value       = one(module.bronze_db[*].parallel_security_group_id)
-}
-
-output "parallel_config_json" {
-  description = "The parallel function's rendered config (its own pipeline_name, <pipeline_name>_parallel). Validate before apply."
-  value       = one(module.bronze_db[*].parallel_config_json)
-}
-
-output "snapshot_state_machine_arn" {
-  description = "Paged-snapshot state machine (null without a page_size group)."
-  value       = local.snapshot_state_machine_arn
-}
-
-output "backfill_state_machine_arn" {
-  description = "Windowed-backfill state machine (null unless db.backfill_state_machine). The manual DAG starts it (mode backfill with windows); by hand, start it with {\"source_id\", \"table\", \"windows\", \"partition_date\"}, then re-run silver with the manual DAG (mode backfill, that run_date)."
-  value       = local.backfill_state_machine_arn
+  description = "IAM policy (JSON) for the Airflow role, which lives outside this repo, for what is the pipeline's own: with bronze.custom, lambda:InvokeFunction on its function (and, with a looping schedule, starting and watching the data source's drain loop); with silver.custom, the Glue job-run actions on its job. Null when it has neither (the data source's policy covers the rest)."
+  value       = local.custom_silver == null && local.custom_ingest == null ? null : module.dags.airflow_policy_json
 }

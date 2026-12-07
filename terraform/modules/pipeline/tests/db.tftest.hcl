@@ -1,6 +1,6 @@
-# Offline: mocked AWS provider, plan only. kind = "db", the sample source: transactions
-# incremental (drain loop), branches (a snapshot table) daily full, and transactions as a
-# weekly paged snapshot.
+# Offline: mocked AWS provider, plan only. One db table as a pipeline on a data source built by
+# the data_source module: with the paged-snapshot and windowed-backfill state machines (the first
+# run) and without them (the second), with the repo's sample config.
 
 mock_provider "aws" {
   override_during = plan
@@ -20,63 +20,41 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/created" }
   }
+  mock_resource "aws_security_group" {
+    defaults = { id = "sg-0123456789abcdef0" }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking" }
+  }
   mock_resource "aws_sfn_state_machine" {
-    defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:sm" }
+    defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-loop" }
   }
 }
 
-override_resource {
-  target          = module.bronze_db[0].module.function.aws_lambda_function.this
-  override_during = plan
-  values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking" }
-}
-
-override_resource {
-  target          = module.bronze_db[0].module.drain_loop[0].aws_sfn_state_machine.this
-  override_during = plan
-  values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-loop" }
-}
-
-override_resource {
-  target          = module.bronze_db[0].module.parallel[0].aws_lambda_function.this
-  override_during = plan
-  values          = { arn = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-db-core-banking-parallel" }
-}
-
-override_resource {
-  target          = module.bronze_db[0].aws_sfn_state_machine.snapshot[0]
-  override_during = plan
-  values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot" }
-}
-
 variables {
-  # Roles are off by default; these tests exercise the created-role path.
+  # The data source (first runs): the connection of the sample config.
+  source_id                 = "core_banking"
+  kind                      = "db"
+  connection                = jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).connection
+  function                  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
+  max_concurrency           = 2
   create_function_role      = true
   create_state_machine_role = true
-
-  source_id = "core_banking"
-  kind      = "db"
-  config    = jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json"))
-  function  = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1" }
-  db        = { vpc_id = "vpc-1", subnet_ids = ["subnet-1"], cidr_blocks = ["10.0.0.10/32"] }
-
+  db = {
+    vpc_id      = "vpc-1"
+    subnet_ids  = ["subnet-1"]
+    cidr_blocks = ["10.0.0.10/32"]
+  }
   lake = {
-    bucket                      = "lake"
-    bronze_root                 = "s3://lake/bronze"
-    warehouse                   = "s3://lake/silver"
-    artifacts_root              = "s3://lake/artifacts"
+    bucket                      = "bronze-bucket"
+    bronze_root                 = "s3://bronze-bucket/bronze"
+    warehouse                   = "s3://bronze-bucket/silver"
+    artifacts_root              = "s3://bronze-bucket/artifacts"
     silver_job_name             = "acme-silver"
     glue_role_arn               = "arn:aws:iam::123456789012:role/acme-silver-glue"
-    silver_glue_zip             = "s3://lake/artifacts/glue/silver_glue.zip"
+    silver_glue_zip             = "s3://bronze-bucket/artifacts/glue/silver_glue.zip"
     glue_security_configuration = null
-    common_arguments = {
-      "--extra-py-files"                   = "s3://lake/artifacts/glue/silver_glue.zip"
-      "--datalake-formats"                 = "iceberg"
-      "--conf"                             = "spark.sql.extensions=x"
-      "--warehouse"                        = "s3://lake/silver"
-      "--enable-continuous-cloudwatch-log" = "true"
-      "--job-language"                     = "python"
-    }
+    common_arguments            = { "--warehouse" = "s3://bronze-bucket/silver" }
     glue_job_defaults = {
       glue_version      = "6.0"
       worker_type       = "G.1X"
@@ -86,138 +64,33 @@ variables {
     }
   }
 
-  silver = {
-    transactions = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_transactions.json")) }
-    branches     = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_branches.json")) }
-  }
-
-  schedules = {
-    incremental   = { mode = "incremental", tables = ["transactions"], schedule = "*/30 * * * *", loop = true }
-    branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *", timezone = "Africa/Johannesburg" }
-    weekly_full   = { mode = "full", tables = ["transactions"], schedule = "0 4 * * 0", page_size = 500000 }
-  }
-}
-
-run "dags" {
-  command = plan
-
-  assert {
-    condition     = jsonencode(output.dag_ids) == jsonencode(["core_banking__branches_full", "core_banking__incremental", "core_banking__manual", "core_banking__weekly_full"])
-    error_message = "One DAG per group plus the manual DAG."
-  }
-
-  assert {
-    condition     = jsondecode(yamldecode(output.dag_yaml).core_banking__incremental.tasks[1].state_machine_input).event.tables == ["transactions"]
-    error_message = "The incremental group drains the loop with its own tables."
-  }
-
-  assert {
-    condition = (
-      yamldecode(output.dag_yaml).core_banking__branches_full.timezone == "Africa/Johannesburg"
-      && jsondecode(yamldecode(output.dag_yaml).core_banking__branches_full.tasks[1].payload).tables == ["branches"]
-      && yamldecode(output.dag_yaml).core_banking__branches_full.tasks[1].function_name == output.function_arn
-    )
-    error_message = "The snapshot table's daily full invokes the function with tables = [branches], in its timezone."
-  }
-
-  assert {
-    condition = (
-      yamldecode(output.dag_yaml).core_banking__weekly_full.tasks[1].state_machine_arn == output.snapshot_state_machine_arn
-      && jsondecode(yamldecode(output.dag_yaml).core_banking__weekly_full.tasks[1].state_machine_input) == {
-        source_id      = "core_banking"
-        table          = "transactions"
-        page_size      = 500000
-        partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
-      }
-    )
-    error_message = "A group with page_size runs the paged-snapshot state machine with the run date."
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).core_banking__weekly_full.tasks[2].script_args["--mode"] == "full"
-    error_message = "Silver reads the full folder after a paged snapshot."
-  }
-
-  assert {
-    condition     = jsondecode(output.silver_configs.transactions).kind == "db"
-    error_message = "db pipelines render kind = db."
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).core_banking__weekly_full.tasks[2].run_job_kwargs == { WorkerType = "G.2X", NumberOfWorkers = 4, Timeout = 120 }
-    error_message = "The config's glue sizing goes into run_job_kwargs."
-  }
-}
-
-run "parallel_function" {
-  command = plan
-
-  assert {
-    condition     = jsondecode(output.parallel_config_json).pipeline_name == "core_banking_parallel" && jsondecode(output.parallel_config_json).dataset_name == "core_banking"
-    error_message = "Paged snapshots run on their own function with their own pipeline_name, same dataset."
-  }
-
-  assert {
-    condition     = jsondecode(output.config_json).bucket_url == "s3://lake/bronze" && jsondecode(output.config_json).pipeline_name == "core_banking"
-    error_message = "The main function lands under the lake's bronze root."
-  }
-
-  assert {
-    condition = toset(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource])) == toset([
-      output.function_arn,
-      output.loop_state_machine_arn,
-      output.snapshot_state_machine_arn,
-      "arn:aws:states:eu-west-1:123456789012:execution:bronze-db-core-banking-loop:*",
-      "arn:aws:states:eu-west-1:123456789012:execution:bronze-db-core-banking-parallel-snapshot:*",
-      "arn:aws:glue:eu-west-1:123456789012:job/acme-silver",
-    ])
-    error_message = "The Airflow policy covers exactly the function, both state machines and the silver job; never the parallel function (only its state machine invokes it)."
-  }
-}
-
-run "manual_defaults_to_cursor_tables" {
-  command = plan
-
-  assert {
-    condition     = strcontains(yamldecode(output.dag_yaml).core_banking__manual.tasks[1].payload, "params.tables or ([\"transactions\"] if params.mode != \"full\" else none)")
-    error_message = "Manual incremental and backfill runs default to the cursor tables: a snapshot table cannot run them."
-  }
-}
-
-run "no_parallel_function_unless_needed" {
-  command = plan
-
-  variables {
-    schedules = {
-      incremental = { mode = "incremental", tables = ["transactions"], schedule = "*/30 * * * *", loop = true }
+  # The pipeline: the sample's transactions table (a cursor table), without its name.
+  name = "transactions"
+  bronze = {
+    standard = {
+      for k, v in jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).tables[0] : k => v if k != "name"
     }
   }
-
-  assert {
-    condition     = output.parallel_config_json == null && output.snapshot_state_machine_arn == null
-    error_message = "No paged snapshot, no windowed backfill: no second function."
-  }
+  silver = { config = jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_transactions.json")) }
 }
 
-run "windowed_backfill" {
+run "data_source" {
   command = plan
 
-  variables {
-    db        = merge(var.db, { backfill_state_machine = true })
-    schedules = {}
+  module {
+    source = "../data_source"
   }
 
-  assert {
-    condition     = output.backfill_state_machine_arn != null && output.parallel_config_json != null
-    error_message = "The windowed backfill runs on the parallel function."
-  }
-}
-
-run "manual_dag_starts_the_windowed_backfill" {
-  command = plan
-
   variables {
-    db = merge(var.db, { backfill_state_machine = true })
+    snapshot_state_machine = {}
+    backfill_state_machine = {}
+    alarm_actions          = ["arn:aws:sns:eu-west-1:123456789012:lake-alerts"]
+  }
+
+  override_resource {
+    target          = module.bronze_db[0].aws_sfn_state_machine.snapshot[0]
+    override_during = plan
+    values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot" }
   }
 
   override_resource {
@@ -225,233 +98,386 @@ run "manual_dag_starts_the_windowed_backfill" {
     override_during = plan
     values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill" }
   }
+}
 
-  assert {
-    condition     = yamldecode(output.dag_yaml).core_banking__manual.params.windows.type == ["null", "integer"]
-    error_message = "The manual DAG takes a window count for the state machine."
-  }
+run "data_source_without_state_machines" {
+  command = plan
 
-  assert {
-    condition = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : [t.task_id, try(t.dependencies, [])]] == [
-      ["ingest_needed", []],
-      ["ingest_route", ["ingest_needed"]],
-      ["ingest", ["ingest_route"]],
-      ["ingest_windows", ["ingest_route"]],
-      ["silver__branches", ["ingest", "ingest_windows"]],
-      ["silver__transactions", ["ingest", "ingest_windows"]],
-    ]
-    error_message = "ingest_needed -> ingest_route branches to the function or the state machine; silver waits for whichever ran."
-  }
-
-  assert {
-    condition = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : [t.operator, t.python_callable] if t.task_id == "ingest_route"] == [
-      ["airflow.providers.standard.operators.python.BranchPythonOperator", "lake_airflow.ingest_route"],
-    ]
-    error_message = "The branch is the shipped ingest_route callable."
-  }
-
-  assert {
-    condition = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : [t.operator, t.state_machine_arn, t.deferrable] if t.task_id == "ingest_windows"] == [
-      ["airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator", "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill", true],
-    ]
-    error_message = "mode=backfill with windows starts the windowed-backfill state machine (O6) and waits for it."
-  }
-
-  assert {
-    condition = alltrue([for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : alltrue([
-      strcontains(t.state_machine_input, "\"table\": (params.tables or [\"transactions\"])[0]"),
-      strcontains(t.state_machine_input, "\"windows\": params.windows"),
-      strcontains(t.state_machine_input, "\"partition_date\": (params.run_date or"),
-    ]) if t.task_id == "ingest_windows"])
-    error_message = "The state machine gets {source_id, table, windows, partition_date}."
-  }
-
-  assert {
-    condition     = contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill") && contains(flatten([for s in jsondecode(output.airflow_policy_json).Statement : s.Resource]), "arn:aws:states:eu-west-1:123456789012:execution:bronze-db-core-banking-parallel-backfill:*")
-    error_message = "The Airflow role may start and watch the backfill state machine."
+  module {
+    source = "../data_source"
   }
 }
 
-run "custom_ingest_route_callable" {
+# --- The bronze configs: the pipeline's and its _parallel one -----------------------------------
+
+run "renders_the_bronze_config" {
   command = plan
 
   variables {
-    db      = merge(var.db, { backfill_state_machine = true })
-    airflow = { ingest_route_callable = "my_dags.route" }
+    data_source = run.data_source
   }
 
-  override_resource {
-    target          = module.bronze_db[0].aws_sfn_state_machine.backfill[0]
-    override_during = plan
-    values          = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill" }
-  }
-
+  # The fixture is what tf:configs' checks validate with config.py (tests/orchestration/test_airflow.py).
   assert {
-    condition     = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : t.python_callable if t.task_id == "ingest_route"] == ["my_dags.route"]
-    error_message = "airflow.ingest_route_callable replaces the manual DAG's branch callable."
+    condition     = jsondecode(output.bronze_config) == jsondecode(file("../../../tests/fixtures/configs/db/core_banking__transactions.json"))
+    error_message = "One table named after the pipeline, dlt pipeline name <source_id>__<name>, the data source's connection with its secret references unresolved, bucket_url the lake's bronze root, dataset_name the source_id."
   }
 }
 
-run "manual_dag_without_backfill_state_machine" {
-  command = plan
-
-  assert {
-    condition     = [for t in yamldecode(output.dag_yaml).core_banking__manual.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__branches", "silver__transactions"] && !contains(keys(yamldecode(output.dag_yaml).core_banking__manual.params), "windows")
-    error_message = "Without the state machine the manual DAG invokes the function only."
-  }
-}
-
-# --- The drain loop and the ingest operator (O7) ------------------------------------------
-
-run "drain_loop_without_a_looping_group" {
+run "renders_the_parallel_bronze_config" {
   command = plan
 
   variables {
-    schedules = {
-      incremental = { mode = "incremental", tables = ["transactions"], schedule = "@hourly" }
-      weekly_full = { mode = "full", tables = ["transactions"], schedule = "0 4 * * 0", page_size = 500000 }
-    }
+    data_source = run.data_source
   }
 
   assert {
-    condition     = output.loop_state_machine_arn != null
-    error_message = "A source with a cursor table gets the drain loop though no group loops."
+    condition     = jsondecode(output.parallel_bronze_config).pipeline_name == "core_banking__transactions_parallel"
+    error_message = "Paged snapshots and windowed backfills run under <source_id>__<name>_parallel, never the incremental's dlt pipeline name."
   }
 
   assert {
     condition = (
-      yamldecode(output.dag_yaml).core_banking__incremental.tasks[1].operator == "airflow.providers.amazon.aws.operators.lambda_function.LambdaInvokeFunctionOperator"
-      && yamldecode(output.dag_yaml).core_banking__incremental.tasks[1].function_name == output.function_arn
+      { for k, v in jsondecode(output.parallel_bronze_config) : k => v if k != "pipeline_name" }
+      == { for k, v in jsondecode(file("../../../tests/fixtures/configs/db/core_banking__transactions.json")) : k => v if k != "pipeline_name" }
     )
-    error_message = "Without loop the incremental group invokes the Lambda once, not the drain loop."
+    error_message = "Otherwise the _parallel config is the pipeline's bronze config."
   }
 }
 
-run "snapshot_only_source_has_no_drain_loop" {
+# --- page_size: a paged snapshot on the data source's snapshot state machine ---------------------
+
+run "page_size_needs_the_snapshot_state_machine" {
   command = plan
 
   variables {
-    config = merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")), {
-      tables = [for t in jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).tables : t if t.name == "branches"]
+    data_source = run.data_source_without_state_machines
+    schedule    = { cron = "@weekly", mode = "full", page_size = 500000 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "extra_page_size_needs_the_snapshot_state_machine" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source_without_state_machines
+    extra_schedules = { weekly_full = { cron = "@weekly", mode = "full", page_size = 500000 } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "page_size_is_a_full_snapshot" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@hourly", mode = "incremental", page_size = 500000 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "extra_page_size_is_a_full_snapshot" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { hourly = { cron = "@hourly", mode = "incremental", page_size = 500000 } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "page_size_is_a_positive_whole_number" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@weekly", mode = "full", page_size = 0 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "extra_page_size_is_a_positive_whole_number" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    extra_schedules = { weekly_full = { cron = "@weekly", mode = "full", page_size = 2.5 } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "page_size_on_a_data_source_with_the_snapshot_state_machine" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    schedule        = { cron = "@weekly", mode = "full", page_size = 500000 }
+    extra_schedules = { monthly = { cron = "@monthly", mode = "full", page_size = 100000 } }
+  }
+
+  assert {
+    condition     = output.schedule.page_size == 500000 && output.extra_schedules.monthly.page_size == 100000
+    error_message = "page_size is accepted on a full schedule of a data source with the snapshot state machine."
+  }
+}
+
+# --- The main DAG: routes to the paged-snapshot and windowed-backfill state machines --------------
+
+run "main_dag_routes_to_the_state_machines" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__transactions.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_loop", "ingest_snapshot", "ingest_windows", "silver__transactions"]
+    error_message = "ingest_route picks ingest, ingest_loop (drain loop), ingest_snapshot (paged snapshot) or ingest_windows (windowed backfill); silver after whichever ran."
+  }
+
+  assert {
+    condition = yamldecode(output.dag_yaml).core_banking__transactions.tasks[1].op_kwargs == {
+      mode      = "{{ params.mode }}"
+      loop      = "{{ params.loop }}"
+      page_size = "{{ params.page_size | tojson }}"
+      windows   = "{{ params.windows | tojson }}"
+    }
+    error_message = "The route gets the run's mode, loop, page_size and windows."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).core_banking__transactions.params.page_size.default == null
+      && yamldecode(output.dag_yaml).core_banking__transactions.params.page_size.type == ["null", "integer"]
+      && yamldecode(output.dag_yaml).core_banking__transactions.params.page_size.minimum == 1
+      && yamldecode(output.dag_yaml).core_banking__transactions.params.windows.default == null
+      && yamldecode(output.dag_yaml).core_banking__transactions.params.windows.type == ["null", "integer"]
+      && yamldecode(output.dag_yaml).core_banking__transactions.params.windows.minimum == 1
+    )
+    error_message = "page_size and windows are params (manual runs and trigger confs set them), unset by default."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).core_banking__transactions.tasks[4].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[4].state_machine_arn == "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-snapshot"
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[4].pool == "ingest__core_banking"
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[4].deferrable == true
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[4].dependencies == ["ingest_route"]
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[5].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[5].state_machine_arn == "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-db-core-banking-parallel-backfill"
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[5].pool == "ingest__core_banking"
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[5].deferrable == true
+      && yamldecode(output.dag_yaml).core_banking__transactions.tasks[5].dependencies == ["ingest_route"]
+    )
+    error_message = "ingest_snapshot and ingest_windows start the data source's state machines, deferred, in the ingest pool."
+  }
+
+  assert {
+    condition = jsondecode(replace(replace(replace(
+      yamldecode(output.dag_yaml).core_banking__transactions.tasks[4].state_machine_input,
+      "{{ params.page_size | tojson }}", "500000"), "{% raw %}", ""), "{% endraw %}", "")) == {
+      source_id      = "core_banking"
+      table          = "transactions"
+      page_size      = 500000
+      partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+      config         = jsondecode(output.parallel_bronze_config)
+    }
+    error_message = "The paged snapshot's execution input: the table, page_size, the run date and the _parallel config inline."
+  }
+
+  assert {
+    condition = jsondecode(replace(replace(replace(
+      yamldecode(output.dag_yaml).core_banking__transactions.tasks[5].state_machine_input,
+      "{{ params.windows | tojson }}", "12"), "{% raw %}", ""), "{% endraw %}", "")) == {
+      source_id      = "core_banking"
+      table          = "transactions"
+      windows        = 12
+      partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+      config         = jsondecode(output.parallel_bronze_config)
+    }
+    error_message = "The windowed backfill's execution input: the table, windows, the run date and the _parallel config inline."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__transactions.tasks[6].dependencies == ["ingest", "ingest_loop", "ingest_snapshot", "ingest_windows"]
+    error_message = "Silver waits for whichever ingest ran (none_failed)."
+  }
+}
+
+run "a_full_schedule_with_page_size_defaults_the_param" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    schedule    = { cron = "@weekly", mode = "full", page_size = 500000 }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__transactions.params.page_size.default == 500000
+    error_message = "A scheduled run takes the schedule's page_size."
+  }
+}
+
+run "main_dag_without_state_machines" {
+  command = plan
+
+  variables {
+    data_source = run.data_source_without_state_machines
+    schedule    = { cron = "@hourly", mode = "incremental" }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__transactions.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__transactions"]
+    error_message = "Without the state machines: no route, no ingest_snapshot or ingest_windows."
+  }
+
+  assert {
+    condition     = !contains(keys(yamldecode(output.dag_yaml).core_banking__transactions.params), "page_size") && !contains(keys(yamldecode(output.dag_yaml).core_banking__transactions.params), "windows")
+    error_message = "Nor the page_size and windows params."
+  }
+}
+
+run "a_snapshot_table_has_no_windowed_backfill" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    name        = "branches"
+    bronze = {
+      standard = { for k, v in jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).tables[1] : k => v if k != "name" }
+    }
+    silver   = null
+    schedule = { cron = "@daily", mode = "full" }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__branches.tasks : t.task_id] == ["ingest_needed", "ingest_route", "ingest", "ingest_snapshot"]
+    error_message = "A table without a cursor never backfills: a paged snapshot, but no ingest_windows."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__branches.tasks[1].op_kwargs == { mode = "{{ params.mode }}", page_size = "{{ params.page_size | tojson }}" }
+    error_message = "The route gets the mode and page_size only."
+  }
+}
+
+# --- The table's alarms: the EMF metrics bronze_db emits when an error ends a run -----------------
+
+run "emf_alarms_per_table" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition = jsonencode({ for k, a in aws_cloudwatch_metric_alarm.emf : a.alarm_name => [a.namespace, a.metric_name, a.dimensions] }) == jsonencode({
+      "bronze-db-core-banking-transactions-preflightfailed"           = ["bronze_db", "PreflightFailed", { pipeline = "core_banking__transactions", table = "transactions" }]
+      "bronze-db-core-banking-transactions-connectorxfailed"          = ["bronze_db", "ConnectorXFailed", { pipeline = "core_banking__transactions", table = "transactions" }]
+      "bronze-db-core-banking-transactions-backendchanged"            = ["bronze_db", "BackendChanged", { pipeline = "core_banking__transactions", table = "transactions" }]
+      "bronze-db-core-banking-parallel-transactions-preflightfailed"  = ["bronze_db", "PreflightFailed", { pipeline = "core_banking__transactions_parallel", table = "transactions" }]
+      "bronze-db-core-banking-parallel-transactions-connectorxfailed" = ["bronze_db", "ConnectorXFailed", { pipeline = "core_banking__transactions_parallel", table = "transactions" }]
+      "bronze-db-core-banking-parallel-transactions-backendchanged"   = ["bronze_db", "BackendChanged", { pipeline = "core_banking__transactions_parallel", table = "transactions" }]
     })
-    silver    = {}
-    schedules = { branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *" } }
+    error_message = "One alarm per metric for each dlt pipeline name the table runs under (the parallel function's _parallel one with the state machines), named after the function that emits it."
   }
 
   assert {
-    condition     = output.loop_state_machine_arn == null && output.state_machine_role_arn == null
-    error_message = "A source with only snapshot tables gets neither the drain loop nor its role."
+    condition = alltrue([for a in aws_cloudwatch_metric_alarm.emf : (
+      a.alarm_actions == toset(["arn:aws:sns:eu-west-1:123456789012:lake-alerts"])
+      && a.ok_actions == toset(["arn:aws:sns:eu-west-1:123456789012:lake-alerts"])
+      && a.threshold == 1 && a.treat_missing_data == "notBreaching"
+    )])
+    error_message = "The alarms notify the data source's alarm_actions on the first error."
   }
 }
 
-run "expression_is_rejected" {
+run "emf_alarms_without_state_machines" {
   command = plan
 
   variables {
-    schedules = { branches_full = { mode = "full", tables = ["branches"], schedule = "0 3 * * *", expression = "rate(1 day)" } }
-  }
-
-  expect_failures = [var.schedules]
-}
-
-# --- Validation ------------------------------------------------------------------------
-
-run "incremental_group_with_snapshot_table" {
-  command = plan
-  variables {
-    schedules = { incremental = { mode = "incremental", tables = ["branches"], schedule = "@hourly" } }
-  }
-  expect_failures = [var.schedules]
-}
-
-run "page_size_needs_one_full_table" {
-  command = plan
-  variables {
-    schedules = { weekly_full = { mode = "full", tables = ["transactions", "branches"], schedule = "@weekly", page_size = 1000 } }
-  }
-  expect_failures = [var.schedules]
-}
-
-run "table_name_with_double_underscore" {
-  command = plan
-  variables {
-    config = merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")), {
-      tables = [merge(jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).tables[1], { name = "bran__ches" })]
-    })
-    silver    = {}
-    schedules = {}
-  }
-  expect_failures = [var.config]
-}
-
-run "silver_kind_must_be_db" {
-  command = plan
-  variables {
-    silver = { branches = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_core_banking_branches.json")), { kind = "api" }) } }
-  }
-  expect_failures = [var.silver]
-}
-
-run "source_id_with_double_underscore" {
-  command = plan
-  variables {
-    source_id = "core__banking"
-  }
-  expect_failures = [var.source_id]
-}
-
-# --- kind and the per-kind objects ------------------------------------------------------
-
-run "db_defaults" {
-  command = plan
-
-  assert {
-    condition     = module.bronze_db[0].memory_mb == 1024
-    error_message = "A db function gets 1024 MB unless function.memory_mb says otherwise."
-  }
-}
-
-run "db_settings" {
-  command = plan
-
-  variables {
-    function = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/db:v1", memory_mb = 2048, function_name = "core-banking-ingest" }
+    data_source = run.data_source_without_state_machines
   }
 
   assert {
-    condition     = module.bronze_db[0].memory_mb == 2048 && output.function_name == "core-banking-ingest" && output.parallel_function_name == "core-banking-ingest-parallel"
-    error_message = "function.memory_mb and function.function_name reach both functions."
+    condition     = sort([for a in aws_cloudwatch_metric_alarm.emf : a.alarm_name]) == tolist(["bronze-db-core-banking-transactions-backendchanged", "bronze-db-core-banking-transactions-connectorxfailed", "bronze-db-core-banking-transactions-preflightfailed"])
+    error_message = "Without the state machines the table runs only under its own dlt pipeline name."
   }
 }
 
-run "db_object_is_required_for_db" {
-  command = plan
-  variables {
-    db = null
-  }
-  expect_failures = [var.db]
-}
+# --- The DAG file tests/orchestration/test_airflow.py loads into a DagBag -----------------------
 
-run "api_object_is_rejected_for_db" {
-  command = plan
-  variables {
-    api = { architecture = "x86_64" }
-  }
-  expect_failures = [var.api]
-}
-
-run "existing_roles" {
+run "dag_file_with_state_machines" {
   command = plan
 
   variables {
-    create_function_role            = false
-    create_state_machine_role       = false
-    existing_function_role_arn      = "arn:aws:iam::123456789012:role/iam-repo-core-banking-function"
-    existing_state_machine_role_arn = "arn:aws:iam::123456789012:role/iam-repo-core-banking-states"
+    data_source = run.data_source
+    schedule    = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+    extra_schedules = {
+      weekly_full = { cron = "0 4 * * 0", mode = "full", page_size = 500000 }
+    }
   }
 
   assert {
-    condition     = output.role_arn == var.existing_function_role_arn && output.state_machine_role_arn == var.existing_state_machine_role_arn
-    error_message = "The pipeline runs on the roles it is given."
+    condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/core_banking__transactions.yaml"))
+    error_message = "transactions, incremental through the drain loop plus a weekly paged snapshot, renders the DAG file the DagBag tests load."
   }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__transactions__weekly_full.tasks[0].conf == { mode = "full", loop = false, page_size = 500000 }
+    error_message = "The weekly trigger starts the main DAG with a full run and page_size: a paged snapshot."
+  }
+}
+
+# --- Custom ingestion on a db data source with both state machines ------------------------------
+
+run "custom_ingestion_gets_no_state_machines" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:core-banking-transactions", timeout_s = 900 } }
+    schedule    = { cron = "@hourly", mode = "incremental" }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__transactions.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__transactions"]
+    error_message = "The paged-snapshot and windowed-backfill state machines run the standard function's plan and finalize modes: a custom pipeline gets no ingest_snapshot or ingest_windows."
+  }
+
+  assert {
+    condition     = !contains(keys(yamldecode(output.dag_yaml).core_banking__transactions.params), "page_size") && !contains(keys(yamldecode(output.dag_yaml).core_banking__transactions.params), "windows")
+    error_message = "Nor the page_size and windows params."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).core_banking__transactions.tasks[1].function_name == "arn:aws:lambda:eu-west-1:123456789012:function:core-banking-transactions"
+    error_message = "ingest invokes the custom function."
+  }
+
+  assert {
+    condition     = length(aws_cloudwatch_metric_alarm.emf) == 0
+    error_message = "A custom function emits no bronze_db metrics: no alarms on them."
+  }
+}
+
+run "custom_ingestion_rejects_page_size_beside_the_snapshot_state_machine" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:core-banking-transactions", timeout_s = 900 } }
+    schedule    = { cron = "@weekly", mode = "full", page_size = 100000 }
+  }
+
+  expect_failures = [var.schedule]
 }

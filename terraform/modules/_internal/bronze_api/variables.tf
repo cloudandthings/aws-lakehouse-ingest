@@ -8,20 +8,15 @@ variable "source_id" {
   }
 }
 
-variable "config" {
-  description = "The bronze_api config document (decoded JSON, docs/api/configuration.md). bucket_url, dataset_name, pipeline_name, quarantine_url and the client's secret references drive the IAM grants."
-  type        = any
-
+variable "data_source" {
+  description = "A data source's shared function: no config (each event carries its pipeline's). The grants come from the data source: bronze_root (S3 on <bronze_root>/<source_id>/ and <bronze_root>/_quarantine/<source_id>__*) and client (its secret references). The drain loop is always built."
+  type = object({
+    bronze_root = string
+    client      = any
+  })
   validation {
-    condition = alltrue([
-      for k in ["pipeline_name", "dataset_name", "bucket_url", "resources"] : can(var.config[k])
-    ])
-    error_message = "config must have pipeline_name, dataset_name, bucket_url and resources."
-  }
-
-  validation {
-    condition     = startswith(try(var.config.bucket_url, ""), "s3://")
-    error_message = "config.bucket_url must be an s3:// URL for a Lambda deployment."
+    condition     = startswith(try(var.data_source.bronze_root, ""), "s3://")
+    error_message = "data_source.bronze_root must be an s3:// URL for a Lambda deployment."
   }
 }
 
@@ -42,7 +37,7 @@ variable "function" {
 }
 
 variable "reserved_concurrency" {
-  description = "Keep 1 for any function running incremental loads. Null only for a dedicated parallel-backfill function whose config has its own pipeline_name."
+  description = "A data source's shared function takes its max_concurrency; null is unreserved."
   type        = number
   default     = 1
   nullable    = true

@@ -7,87 +7,24 @@ data "aws_partition" "current" {}
 
 locals {
   partition = data.aws_partition.current.partition
-
-  # Transient Lambda service errors only. A handler error (BrokenPageError, ConfigError,
-  # PreflightError...) fails the execution: retrying it would not change the outcome, and the
-  # next scheduled run retries anyway because a failed run holds the cursor.
-  transient_retry = [
-    {
-      ErrorEquals     = ["Lambda.ServiceException", "Lambda.AWSLambdaException", "Lambda.SdkClientException"]
-      IntervalSeconds = 2
-      MaxAttempts     = 3
-      BackoffRate     = 2
-    },
-    {
-      # Reserved concurrency 1: an overlapping run (another DAG, a manual backfill on the
-      # same function) is throttled. Wait for it rather than fail.
-      ErrorEquals     = ["Lambda.TooManyRequestsException"]
-      IntervalSeconds = 30
-      MaxAttempts     = 10
-      BackoffRate     = 1.5
-    },
-  ]
-
-  loop_definition = {
-    Comment = "Split loading for ${var.function_name}: invoke while is_empty is false. Input: {\"event\": <incremental Lambda event>}. Every invocation gets the same partition_date: the event's own, else the UTC date the execution started."
-    StartAt = "RunDate"
-    States = {
-      RunDate = {
-        Type       = "Pass"
-        Parameters = { "partition_date.$" = "States.ArrayGetItem(States.StringSplit($$.Execution.StartTime, 'T'), 0)" }
-        ResultPath = "$.default"
-        Next       = "Init"
-      }
-      Init = {
-        # The event's own partition_date wins (the second object of JsonMerge overrides the first).
-        Type       = "Pass"
-        Parameters = { "event.$" = "States.JsonMerge($.default, $.event, false)", iteration = 1 }
-        Next       = "Run"
-      }
-      Run = {
-        Type     = "Task"
-        Resource = "arn:${local.partition}:states:::lambda:invoke"
-        Parameters = {
-          FunctionName = var.function_arn
-          "Payload.$"  = "$.event"
-        }
-        ResultSelector = {
-          "is_empty.$"     = "$.Payload.is_empty"
-          "time_limited.$" = "$.Payload.time_limited"
-          "load_ids.$"     = "$.Payload.load_ids"
-        }
-        ResultPath = "$.result"
-        Retry      = local.transient_retry
-        Next       = "Drained"
-      }
-      Drained = {
-        Type = "Choice"
-        Choices = [
-          { Variable = "$.result.is_empty", BooleanEquals = true, Next = "Done" },
-          { Variable = "$.iteration", NumericGreaterThanEquals = var.max_loop_iterations, Next = "MaxIterationsReached" },
-        ]
-        Default = "Again"
-      }
-      Again = {
-        Type       = "Pass"
-        Parameters = { "event.$" = "$.event", "iteration.$" = "States.MathAdd($.iteration, 1)" }
-        Next       = "Run"
-      }
-      Done = { Type = "Succeed" }
-      MaxIterationsReached = {
-        Type  = "Fail"
-        Error = "MaxIterationsReached"
-        Cause = "Still landing rows after ${var.max_loop_iterations} runs: raise max_loop_iterations, schedule the group more often, or check for an API that never drains."
-      }
-    }
-  }
 }
 
 resource "aws_sfn_state_machine" "this" {
-  name       = "${var.function_name}-loop"
-  role_arn   = var.role_arn
-  definition = jsonencode(local.loop_definition)
-  tags       = var.tags
+  name     = "${var.function_name}-loop"
+  role_arn = var.role_arn
+  # templates/loop.asl.json.tftpl: tests/orchestration/test_drain_loop.py runs the same template.
+  # Its Run state retries transient Lambda service errors and throttling only: a handler error
+  # (BrokenPageError, ConfigError, PreflightError...) fails the execution, and the next scheduled
+  # run retries anyway because a failed run holds the cursor. A custom-ingestion pipeline's input
+  # names its own function (docs/orchestration/design.md O16): the loop is shared by the data
+  # source's pipelines, standard and custom.
+  definition = templatefile("${path.module}/templates/loop.asl.json.tftpl", {
+    function_name       = var.function_name
+    function_arn        = var.function_arn
+    max_loop_iterations = var.max_loop_iterations
+    partition           = local.partition
+  })
+  tags = var.tags
 }
 
 resource "aws_cloudwatch_metric_alarm" "failed" {
