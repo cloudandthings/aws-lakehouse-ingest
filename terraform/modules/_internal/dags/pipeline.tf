@@ -135,6 +135,15 @@ locals {
     )
     wait_for_completion = true
     deferrable          = true
+    # No duplicate runs (O17): the task waits the run's whole Glue timeout plus a margin, and a
+    # retry reattaches to the run its first try started (durable) instead of starting another.
+    # durable takes effect from Airflow 3.3; below it only the deprecated resume_glue_job_on_retry
+    # does (drop it on 3.3). No stop_job_run_on_kill: with durable it would stop that run and
+    # start a new one.
+    durable                  = true
+    resume_glue_job_on_retry = true
+    waiter_delay             = local.glue_waiter_delay
+    waiter_max_attempts      = ceil(local.p.silver.timeout_min * 60 / local.glue_waiter_delay) + local.glue_waiter_margin
     # A skipped ingest (a past run_date, O5) still runs silver against that date's bronze.
     trigger_rule = "none_failed"
     # Airflow 3 Asset, for downstream (gold) DAGs.
@@ -151,7 +160,7 @@ locals {
       run_job_kwargs = {
         WorkerType      = try(local.pipeline_silver_glue.worker_type, "G.1X")
         NumberOfWorkers = try(local.pipeline_silver_glue.workers, 2)
-        Timeout         = try(local.pipeline_silver_glue.timeout_min, 60)
+        Timeout         = local.p.silver.timeout_min
       }
     },
     var.airflow.silver_pool == null ? {} : {

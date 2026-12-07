@@ -267,8 +267,9 @@ class SilverConfig:
             raise ConfigError(f"glue.worker_type must look like G.1X or R.2X, got {g.worker_type!r}")
         if not _integer(g.workers) or g.workers < 2:
             raise ConfigError(f"glue.workers must be an integer >= 2, got {g.workers!r}")
-        if not _integer(g.timeout_min) or g.timeout_min < 1:
-            raise ConfigError(f"glue.timeout_min must be an integer >= 1, got {g.timeout_min!r}")
+        # The silver task waits the run's whole timeout (docs/orchestration/design.md O17); Glue's maximum is 2880.
+        if not _integer(g.timeout_min) or not 1 <= g.timeout_min <= 2880:
+            raise ConfigError(f"glue.timeout_min must be an integer from 1 to 2880 (48 hours), got {g.timeout_min!r}")
         days = self.quarantine_retention_days
         if days is not None and (not _integer(days) or days < 1):
             raise ConfigError(f"quarantine_retention_days must be an integer >= 1, got {days!r}")

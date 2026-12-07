@@ -616,6 +616,53 @@ its output is a silver table only it writes, so it may transform freely. Custom 
 reverse: its runtime is open-ended, so the modules do not build it, and its output is bronze that
 the shared silver reader consumes, so its format is fixed.
 
+### O17. A Glue task waits out its run and never starts a second one
+
+**Status:** decided 2026-12-07, built: the silver tasks (`_internal/dags/pipeline.tf`) and the
+maintenance task (`lake_platform/airflow.tf`). Readiness review finding B5.
+
+**The failure.** The deferrable `GlueJobOperator` waits `waiter_delay` × `waiter_max_attempts`,
+by default 60 s × 75 (75 minutes). Only the ingest tasks set their own wait. The maintenance job's
+Glue timeout is 240 minutes and silver's `glue.timeout_min` had no upper bound, so the Airflow task
+could fail while its Glue run was still going. The DAGs' `retries: 1` (`deploy/airflow/defaults.yml`)
+then started a second run on the same table: the shared silver job allows concurrent runs, and two
+runs of one table race their Iceberg commits.
+
+**The decision.** Every Glue task (each pipeline's silver task, standard or custom, and
+`iceberg_maintenance`) gets:
+
+- **`waiter_max_attempts = ceil(timeout_min × 60 / waiter_delay) + 15`**, `waiter_delay = 60`:
+  the run's own Glue timeout plus 15 one-minute polls (time before the run starts executing, and
+  the poll after the timeout fires). The timeout is the run's: a standard silver task's
+  `glue.timeout_min` (default 60, the same value it passes as `run_job_kwargs.Timeout`), a custom
+  silver job's (60) and the maintenance job's (240). Glue then ends the run before Airflow gives up
+  on it, so a wait never times out on a run that is still working.
+- **`durable: true` and `resume_glue_job_on_retry: true`**: a retry (a worker lost mid-wait, or a
+  wait that failed anyway) reattaches to the run its first try started, found by the
+  `--airflow_task_uuid` argument the operator adds, instead of starting another. Only an active
+  run is reattached; a finished or failed one gets a fresh run, as before. On the pinned Airflow
+  3.2 `durable` alone does nothing: provider amazon 9.41.0 routes it to a compat stand-in that warns
+  "`durable` has no effect on Airflow versions below 3.3" and turns it off; the deprecated
+  `resume_glue_job_on_retry` is what sets it there (and maps to `durable` on 3.3+). Drop
+  `resume_glue_job_on_retry` when Airflow moves to 3.3. The DagBag tests
+  (`tests/orchestration/test_airflow.py`) assert the loaded operator's effective `durable`, so a
+  version where this stops holding fails them. Loading the DAGs logs the two warnings.
+- **No `stop_job_run_on_kill`**: with `durable` a retried or cleared task would stop its previous
+  run and start a new one (and in deferrable mode it needs Airflow 3.3+).
+- **Silver's `glue.timeout_min` is 1 to 2880** (48 hours, Glue's maximum), in `silver/config.py`
+  and as a `pipeline` variable validation, so the wait is always bounded.
+
+*Considered:*
+
+- **A long fixed wait** for every Glue task. Rejected: a lost run would hold its task (and a
+  `silver_pool` slot) for the full fixed wait; deriving the wait from the timeout bounds it by the
+  run itself.
+- **`stop_job_run_on_kill` with no reattach**: a retry stops the old run and starts afresh.
+  Rejected: it throws away a run that may be about to finish, and needs Airflow 3.3 when
+  deferrable.
+- **`max_concurrent_runs = 1` on the shared silver job**. Rejected: it serialises every table's
+  silver, not one table's.
+
 ## Build order
 
 1. Python 3.13 across the repo

@@ -7,6 +7,9 @@ locals {
   maintenance_dag = var.create_maintenance_job && var.create_maintenance_dag
   # No "__": a pipeline DAG id is always <source_id>__<group>, so this one never collides.
   maintenance_dag_id = "iceberg_maintenance"
+  # The maintenance job's timeout (glue.tf), which its DAG task waits for.
+  maintenance_timeout_min  = 240
+  maintenance_waiter_delay = 60
   maintenance_job_arn = (
     "arn:${local.partition}:glue:${local.region}:${local.account_id}:job/${var.name_prefix}-iceberg-maintenance"
   )
@@ -27,6 +30,14 @@ locals {
         script_args         = merge(var.maintenance_arguments, { "--database" = local.database_name })
         wait_for_completion = true
         deferrable          = true
+        # No duplicate runs (O17): wait the job's whole timeout plus a margin of one-minute polls,
+        # and reattach a retry to the run its first try started (durable; below Airflow 3.3 only
+        # the deprecated resume_glue_job_on_retry takes effect). No stop_job_run_on_kill: with
+        # durable it would stop that run and start a new one.
+        durable                  = true
+        resume_glue_job_on_retry = true
+        waiter_delay             = local.maintenance_waiter_delay
+        waiter_max_attempts      = ceil(local.maintenance_timeout_min * 60 / local.maintenance_waiter_delay) + 15
       })]
     }
   }

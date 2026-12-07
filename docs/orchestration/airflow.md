@@ -24,7 +24,9 @@ to (`dag_bucket`, `dag_prefix` default `dags`):
 
 Change `owner` or the retries in `defaults.yml` to suit. A retry re-invokes the ingest Lambda
 (an incremental pipeline resumes from the state in bronze) or re-runs a silver job for the same
-run date. Every other `*.yaml` in the folder is also read as a dag-factory file, so give
+run date. A Glue task (silver, maintenance) waits its run's whole Glue timeout plus 15 minutes, and
+a retry reattaches to its earlier run while that run is still going rather than starting a second
+one ([design.md O17](design.md#o17-a-glue-task-waits-out-its-run-and-never-starts-a-second-one)). Every other `*.yaml` in the folder is also read as a dag-factory file, so give
 the pipeline DAGs a folder of their own.
 
 For each data source and pipeline also:

@@ -112,12 +112,14 @@
     "dependencies":
     - "ingest"
     - "ingest_loop"
+    "durable": true
     "job_name": "acme-silver"
     "operator": "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
     "outlets":
     - "__type__": "airflow.sdk.Asset"
       "name": "silver.vendor__orders_raw"
       "uri": "iceberg://glue_catalog/silver/vendor__orders_raw"
+    "resume_glue_job_on_retry": true
     "run_job_kwargs":
       "NumberOfWorkers": 2
       "Timeout": 60
@@ -132,6 +134,8 @@
     "task_id": "silver__orders_raw"
     "trigger_rule": "none_failed"
     "wait_for_completion": true
+    "waiter_delay": 60
+    "waiter_max_attempts": 75
   "timezone": "UTC"
 "vendor__orders_raw__weekly_full":
   "catchup": false

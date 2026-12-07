@@ -75,7 +75,7 @@ are rejected.
 - `soft_delete` needs `write_mode` `scd2`. `snapshot_guard` is a number from 0 to 1;
   `quarantine_retention_days` an integer of at least 1.
 - `glue`: `worker_type` (`G.1X`, `G.2X`, `R.1X`, ...), `workers` (at least 2), `timeout_min`
-  (at least 1).
+  (1 to 2880, Glue's 48-hour maximum; the silver task waits that long plus 15 minutes).
 
 ### Every key
 

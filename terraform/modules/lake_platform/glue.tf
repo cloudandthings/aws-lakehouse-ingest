@@ -134,7 +134,7 @@ module "maintenance_job" {
   role_arn        = local.maintenance_role_arn
   script_location = local.artifact_uri["maintenance_job.py"]
   arguments       = { "--database" = local.database_name }
-  timeout         = 240
+  timeout         = local.maintenance_timeout_min
   max_retries     = 0
 
   max_concurrent_runs = 2 # silver, plus another database's run (gold)

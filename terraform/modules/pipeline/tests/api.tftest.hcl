@@ -711,6 +711,30 @@ run "silver_task_sizing_from_the_config" {
     condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].run_job_kwargs == { WorkerType = "G.2X", NumberOfWorkers = 4, Timeout = 90 }
     error_message = "The shared job's run takes its worker type, count and timeout from the silver config's glue (S9)."
   }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].durable == true
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].resume_glue_job_on_retry == true
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].waiter_delay == 60
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].waiter_max_attempts == 105
+      && !contains(keys(yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2]), "stop_job_run_on_kill")
+    )
+    error_message = "The silver task waits the job's whole timeout plus a margin (90 + 15 one-minute polls) and reattaches to its run on a retry (durable, and resume_glue_job_on_retry below Airflow 3.3; no stop_job_run_on_kill), so a retry never starts a second run (O17)."
+  }
+}
+
+run "silver_timeout_has_an_upper_bound" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { config = merge(jsondecode(file("../../../tests/fixtures/configs/silver/silver_vendor_orders.json")), {
+      glue = { timeout_min = 2881 }
+    }) }
+  }
+
+  expect_failures = [var.silver]
 }
 
 run "silver_pool_and_delivery_overrides" {
