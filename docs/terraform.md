@@ -59,6 +59,16 @@ One **root folder** with its own state and `terraform.tfvars` is one environment
 blocks are the same in every environment: what differs is a Terraform variable used in the
 block (`base_url = var.shopfront_base_url`) or a secret (for example a database host).
 
+The examples make two choices explicit, so a copied example cannot fall back to a default:
+
+- **`region` has no default.** It decides where all lake data lives, so set it in
+  `terraform.tfvars` to a region the client's data residency rules allow (under POPIA, for
+  example, `af-south-1` keeps South African personal information in the country).
+- **State is remote.** `versions.tf` has an S3 backend (`use_lockfile = true`) with placeholder
+  `bucket` and `region`; `terraform init` fails until you fill them in or pass them with
+  `-backend-config`. Give each environment its own `key`. The `mise run tf:*` checks initialise
+  with `-backend=false` and need neither.
+
 ## Deploying
 
 The first apply has two phases, because a Lambda needs its image in ECR and ECR is created by
