@@ -24,11 +24,35 @@ def custom_ingestion_section() -> str:
     return match.group(1)
 
 
-def test_the_section_opens_with_the_boundary():
-    """Custom code is for authentication or pagination only, and lands what the standard function would."""
-    first_paragraph = flat(custom_ingestion_section().strip().split("\n\n")[0])
-    assert "authentication" in first_paragraph and "pagination" in first_paragraph
-    assert "exactly what the standard function" in first_paragraph
+def test_the_section_has_no_authentication_or_pagination_boundary():
+    """Custom ingestion is for anything the standard function cannot do, migrated code included."""
+    text = flat(custom_ingestion_section())
+    assert "only for authentication or pagination" not in text
+    assert "exactly what the standard function" not in text
+
+
+def test_the_section_splits_must_from_should():
+    text = custom_ingestion_section()
+    must = re.search(r"^### Must\n(.*?)(?=^### |\Z)", text, re.M | re.S)
+    should = re.search(r"^### Should\n(.*?)(?=^### |\Z)", text, re.M | re.S)
+    assert must and should, "Custom ingestion needs '### Must' and '### Should' subsections"
+    for term in ("path", "load_id", "file name", "_dlt_loads", "append-only", "manifest", "column"):
+        assert term in flat(must.group(1)), term
+    for term in ("provenance", "verbatim"):
+        assert term in flat(should.group(1)), term
+
+
+def test_the_section_lists_the_three_runtimes():
+    text = flat(custom_ingestion_section())
+    for term in ("function_arn", "state_machine_arn", "package"):
+        assert term in text
+
+
+def test_the_guide_is_linked_and_names_the_escape_hatches():
+    guide = (ROOT / "docs" / "custom.md").read_text()
+    assert "](custom.md)" in (ROOT / "docs" / "README.md").read_text()
+    for term in ("custom ingestion", "custom silver", "custom dag", "bronze:check", "kind", "templates/custom"):
+        assert term in flat(guide), term
 
 
 def flat(text: str) -> str:

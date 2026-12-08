@@ -267,9 +267,9 @@ module "shopfront_customers" {
 # --- orders_export: custom ingestion ---------------------------------------------------------
 # The orders export endpoint signs every request with a per-request HMAC, which the shared
 # function's client cannot do. So this table runs on a Lambda function you build and deploy
-# yourself (nothing here builds it); the modules only invoke it. Custom ingestion is for
-# authentication or pagination only: the function must land exactly what the shared function
-# would (docs/bronze-contract.md "Custom ingestion"), so silver reads it like any api table.
+# yourself (nothing here builds it); the modules only invoke it. The function must land what
+# docs/bronze-contract.md "Custom ingestion" requires (docs/custom.md is the guide), so silver
+# reads it like any api table.
 module "shopfront_orders_export" {
   source = "../../modules/pipeline"
 
