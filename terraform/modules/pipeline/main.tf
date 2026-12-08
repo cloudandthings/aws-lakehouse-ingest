@@ -219,7 +219,7 @@ resource "aws_s3_object" "silver_pools" {
     (local.silver_pool_name) = {
       description      = "Silver writes of ${local.source_id}__${var.name}: one at a time."
       slots            = 1
-      include_deferred = false
+      include_deferred = true # the silver task defers its Glue wait: a deferred task keeps its slot
     }
   })
   content_type = "application/json"

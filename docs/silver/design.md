@@ -456,7 +456,7 @@ cleaning, `snapshot_guard`), so the operator cannot make the two disagree.
   never held is ignored; a null key is ignored and counted in the job summary. If the source
   keeps a recreated key's old cursor value, the key stays deleted (documented).
 - **One writer at a time.** Every pipeline's silver task runs in a size-1 Airflow pool
-  `silver__<source_id>__<name>`; a keys pipeline's silver task takes its target's pool. Two MERGE
+  `silver__<source_id>__<name>` that counts deferred tasks (the Glue wait is deferred); a keys pipeline's silver task takes its target's pool. Two MERGE
   commits on one Iceberg table can fail with a `ValidationException` that commit retries
   (S6) do not cover.
 - The load-id comparison of S8 holds across the two pipelines: both pipelines' load ids are

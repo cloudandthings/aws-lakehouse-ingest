@@ -50,7 +50,8 @@ For each data source and pipeline also:
   Every ingestion task of every pipeline of the data source runs in it (a drain loop or a state
   machine holds its slot while deferred), so `max_concurrency` bounds how many run against the
   source at once. Each pipeline with silver also has its own **silver pool**
-  `silver__<source_id>__<name>` (1 slot: one writer per silver table), from the pipeline module's
+  `silver__<source_id>__<name>` (1 slot: one writer per silver table; `include_deferred`, so the
+  silver task holds its slot while its Glue wait is deferred), from the pipeline module's
   `silver_pool` output (the examples' `pools` output lists them too).
 
   **Importing the pools.** With a `dag_bucket`, each data source writes its ingest pool to

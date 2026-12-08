@@ -688,8 +688,8 @@ run "silver_task" {
   }
 
   assert {
-    condition     = output.silver_pool == { name = "silver__vendor__orders_raw", slots = 1, description = "Silver writes of vendor__orders_raw: one at a time." }
-    error_message = "The pipeline outputs its silver pool: name, 1 slot, description."
+    condition     = output.silver_pool == { name = "silver__vendor__orders_raw", slots = 1, include_deferred = true, description = "Silver writes of vendor__orders_raw: one at a time." }
+    error_message = "The pipeline outputs its silver pool: name, 1 slot, include_deferred (a deferred Glue wait holds its slot), description."
   }
 
   assert {
@@ -1333,7 +1333,7 @@ run "writes_the_silver_pool_import_file" {
       && aws_s3_object.silver_pools[0].key == "dags/vendor/silver__vendor__orders_raw.pools.json"
       && jsondecode(aws_s3_object.silver_pools[0].content) == jsondecode(file("../../../tests/fixtures/pools/silver__vendor__orders_raw.pools.json"))
     )
-    error_message = "The silver pool is written in the `airflow pools import` format beside the DAG: one slot, not counting deferred tasks."
+    error_message = "The silver pool is written in the `airflow pools import` format beside the DAG: one slot, held while the Glue wait is deferred."
   }
 }
 

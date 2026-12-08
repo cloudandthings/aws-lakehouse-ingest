@@ -538,10 +538,11 @@ references, never values, so it is safe to show in the Airflow UI.
   and one DAG with a combined timetable (an Airflow DAG has one schedule; its runs cannot carry a
   different mode per cron).
 - **A silver pool per pipeline.** The silver task runs in pool `silver__<source_id>__<name>` with
-  1 slot, so one silver table has one writer at a time, which silver S13 (hard deletes from a keys
+  1 slot and `include_deferred = true` (the task defers its Glue wait; without it a deferred task
+  frees its slot and a second MERGE could start), so one silver table has one writer at a time, which silver S13 (hard deletes from a keys
   snapshot) relies on: a keys pipeline's silver task shares its target's pool (the `dags` component's `silver.pool`), so two
   pipelines never write one table at once, which `max_active_runs = 1` per DAG cannot prevent.
-  The pipeline module outputs it (`silver_pool`: name, slots, description). It is per pipeline,
+  The pipeline module outputs it (`silver_pool`: name, slots, include_deferred, description). It is per pipeline,
   not per source (O8's `silver__<source_id>` pool made unrelated tables wait for each other).
   `airflow.silver_pool` (an optional shared pool) is removed. *Considered:* no pool, leaning on
   `max_active_runs = 1` (it serialises one DAG, not two DAGs writing one table).
