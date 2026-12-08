@@ -54,3 +54,11 @@ variable "tags" {
   type        = map(string)
   default     = { project = "bronze" }
 }
+
+# Declared here so the delivery tasks can always pass it; the data source files read it.
+# tflint-ignore: terraform_unused_declarations
+variable "image_tag" {
+  description = "Tag of the Lambda images in this environment's ECR (the commit: `mise run release:build --env <env>` pushes it, `deploy:plan` / `deploy:apply` pass it). Data source files use it; null when the root deploys only the platform."
+  type        = string
+  default     = null
+}
