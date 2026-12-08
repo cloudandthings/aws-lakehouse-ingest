@@ -11,7 +11,24 @@ mkdir -p "$out"
 
 # Only silver and bronze.common (strict_builder): no dlt in the zip. bronze/__init__.py is empty,
 # so importing bronze.common pulls in nothing else.
-(cd src && zip -qr "$out/silver_glue.zip" silver bronze/__init__.py bronze/common -x '*/__pycache__/*' '*.pyc')
+# Deterministic: sorted entries, fixed timestamps and permissions, so the sha256 changes only
+# when the sources do (a Terraform plan then shows a diff only for real silver changes).
+(cd src && uv run python - "$out/silver_glue.zip" <<'PY'
+import sys
+import zipfile
+from pathlib import Path
+
+paths = [Path("bronze/__init__.py")]
+for root in ("silver", "bronze/common"):
+    paths += [p for p in Path(root).rglob("*") if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc"]
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as z:
+    for p in sorted(paths, key=lambda p: p.as_posix()):
+        info = zipfile.ZipInfo(p.as_posix(), date_time=(1980, 1, 1, 0, 0, 0))
+        info.external_attr = 0o644 << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        z.writestr(info, p.read_bytes())
+PY
+)
 
 # Glue runs a script file; --extra-py-files puts the zip on the path.
 cat > "$out/silver_job.py" <<'PY'
