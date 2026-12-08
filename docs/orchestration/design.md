@@ -232,7 +232,9 @@ per pipeline.
   S3 sync picks it up) and also outputs the rendered YAML.
 - The repo scaffolds `deploy/airflow/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
   (owner, retries; Terraform names the pools) and the `ingest_needed` and `ingest_route`
-  callables (`lake_airflow.py`); you deploy those once.
+  callables (`lake_airflow.py`); `lake_platform` uploads those to `dag_bucket`/`dag_prefix` with each
+  release. The loader puts its own folder on `sys.path`, so the prefix may be a subfolder of a shared
+  DAG folder (the platform's real layout is unknown; this is a default to refactor).
 - Terraform outputs an **IAM policy document** for the Airflow role, which lives outside
   this repo: `lambda:InvokeFunction` on the pipeline Lambdas, `states:StartExecution` /
   `DescribeExecution` on its state machines, `glue:StartJobRun` / `GetJobRun` /

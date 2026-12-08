@@ -126,7 +126,7 @@ real table has **not** been measured yet.
   role's policy ([terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline)). The data source's
   Airflow pool `ingest__<source_id>` bounds how many ingestions run against it at once.
   Ingestion runs unless `run_date` is earlier than the run's own date (`run_after`); an earlier `run_date` re-runs silver only.
-  Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
+  `lake_platform` uploads the `deploy/airflow/` scaffolding to `dag_bucket` ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** each pipeline's DAG ingests its table. Every data source has a drain-loop
   state machine; a pipeline whose schedule has `loop = true` (split loading) starts it, and it
   loops while a run's `cut_short` is true (until a run is drained). It fixes the run date once (the event's
