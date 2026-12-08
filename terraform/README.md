@@ -380,7 +380,7 @@ After the first apply, outside Terraform:
 - **Secrets:** create the secrets the config references (api: `ingest/shopfront` with
   `api_token`; db: `ingest/inventory` with `host`, `username`, `password`).
 - **Airflow:** create each output `pools` entry (the slots it gives), attach each `airflow_policies` entry to
-  the Airflow role, and deploy `deploy/airflow/` once
+  the Airflow role, and pass `dag_bucket` to `lake_platform`, which uploads `deploy/airflow/`
   ([docs/orchestration/airflow.md](../docs/orchestration/airflow.md)).
 - **Database check** (db): before the first scheduled run, invoke the function with
   `{"mode": "validate"}` ([docs/db/preflight.md](../docs/db/preflight.md)).
