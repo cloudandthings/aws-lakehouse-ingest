@@ -562,6 +562,105 @@ def test_a_manual_backfill_with_a_window_invokes_the_function(with_airflow, tmp_
     assert event["config"]["pipeline_name"] == "core_banking__transactions"
 
 
+# --- A custom DAG (docs/orchestration/design.md O19) -------------------------------------------
+# tests/fixtures/dags/custom_dag.py: the standard tasks rebuilt by lake_airflow.pipeline_tasks from
+# the spec beside it, plus a `ready` task of its own before ingest_needed. The specs
+# tests/fixtures/dags/<dag_id>.json are what terraform/modules/pipeline renders beside the YAML
+# fixtures of the same name (its db and custom tftests assert both).
+
+CUSTOM_DAG = (ROOT / "tests" / "fixtures" / "dags" / "custom_dag.py").read_text()
+
+
+def load_custom_dag(scaffolding, tmp_path: Path, dag_id: str, text: str = CUSTOM_DAG):
+    """The custom DAG file as <dag_id>.py with the fixture spec <dag_id>.json beside it: (the DAG, the load errors)."""
+    spec = (ROOT / "tests" / "fixtures" / "dags" / f"{dag_id}.json").read_text()
+    dags, errors = scaffolding.load_dags({}, tmp_path / "dags", custom_dags={dag_id: {"dag": text, "spec": spec}})
+    return dags.get(dag_id), errors
+
+
+# What a task does, for the attributes its spec entry sets: what dag-factory passed to the operator.
+def task_settings(task, spec_task: dict, standard: set[str]) -> dict:
+    keys = set(spec_task) - {"task_id", "operator", "dependencies"}
+    return {
+        "operator": type(task),
+        "upstream": task.upstream_task_ids & standard,
+        **{k: getattr(task, k) for k in sorted(keys) if hasattr(task, k)},
+    }
+
+
+def dag_settings(dag) -> dict:
+    return {
+        "schedule": dag.schedule,
+        "timezone": dag.timezone,
+        "start_date": dag.start_date,
+        "catchup": dag.catchup,
+        "max_active_runs": dag.max_active_runs,
+        "description": dag.description,
+        "tags": set(dag.tags) - {"dagfactory"},
+        "params": {name: param.dump() for name, param in dag.params.items()},
+        "retries": dag.default_args.get("retries"),
+        "owner": dag.default_args.get("owner"),
+    }
+
+
+@pytest.mark.airflow
+@pytest.mark.parametrize("dag_id", ["core_banking__transactions", "vendor__orders_custom"])
+def test_a_custom_dag_rebuilds_the_standard_tasks(with_airflow, tmp_path, dag_id):
+    spec = json.loads((ROOT / "tests" / "fixtures" / "dags" / f"{dag_id}.json").read_text())
+    generated, generated_errors = load_pipeline_dag(with_airflow, tmp_path / "generated", dag_id)
+    custom, errors = load_custom_dag(with_airflow, tmp_path / "custom", dag_id)
+
+    assert generated_errors == errors == []
+    standard = set(generated.task_ids)
+    assert set(custom.task_ids) == standard | {"ready"}
+    for entry in spec["tasks"]:
+        task_id = entry["task_id"]
+        built, expected = custom.get_task(task_id), generated.get_task(task_id)
+        assert task_settings(built, entry, standard) == task_settings(expected, entry, standard), task_id
+        assert (built.pool, built.trigger_rule) == (expected.pool, expected.trigger_rule), task_id
+    assert dag_settings(custom) == dag_settings(generated)
+    assert custom.get_task("ingest_needed").upstream_task_ids == {"ready"}
+
+
+@pytest.mark.airflow
+def test_a_custom_dag_renders_the_standard_event(with_airflow, tmp_path):
+    """The rebuilt tasks render as the generated ones do: the params are the DAG's."""
+    custom, _ = load_custom_dag(with_airflow, tmp_path, "vendor__orders_custom")
+
+    event = json.loads(render(custom, custom.get_task("ingest").payload, mode="full"))
+
+    assert (event["table"], event["mode"], event["partition_date"]) == ("orders_custom", "full", "2026-11-30")
+    assert custom.get_task("silver__orders_custom").pool == "silver__vendor__orders_custom"
+
+
+WRONG_ID_DAG = """
+from airflow.providers.standard.operators.empty import EmptyOperator
+from airflow.sdk import DAG
+
+with DAG(dag_id="orders_custom_v2", schedule=None):
+    EmptyOperator(task_id="ingest")
+"""
+
+
+@pytest.mark.airflow
+def test_a_custom_dag_with_another_id_is_an_error(with_airflow, tmp_path):
+    """Pools, assets and the run model assume the main DAG is <source_id>__<name>."""
+    dag, errors = load_custom_dag(with_airflow, tmp_path, "vendor__orders_custom", text=WRONG_ID_DAG)
+
+    assert dag is None
+    assert errors == [
+        "vendor__orders_custom.py: defines DAG orders_custom_v2; a custom DAG defines exactly one DAG, vendor__orders_custom"
+    ]
+
+
+@pytest.mark.airflow
+def test_a_custom_dag_that_does_not_import_is_an_error(with_airflow, tmp_path):
+    dag, errors = load_custom_dag(with_airflow, tmp_path, "vendor__orders_custom", text=CUSTOM_DAG + "\nraise RuntimeError('boom')\n")
+
+    assert dag is None
+    assert len(errors) == 2 and "boom" in errors[0] and "exactly one DAG" in errors[1]
+
+
 # --- The examples' rendered configs ----------------------------------------------------------
 
 
@@ -627,6 +726,24 @@ def test_an_invalid_silver_config_names_its_table(tmp_path):
     [error] = tf_configs.check_outputs(outputs(silver_configs=silver), tmp_path / "dags")
 
     assert error.startswith("silver_configs.vendor.orders_raw: ")
+
+
+def custom_dags(text: str = CUSTOM_DAG) -> dict:
+    """An example's custom_dags output: the custom DAG file and its spec per <source_id>__<name>."""
+    spec = (ROOT / "tests" / "fixtures" / "dags" / "vendor__orders_custom.json").read_text()
+    return {"vendor__orders_custom": {"dag": text, "spec": spec}}
+
+
+@pytest.mark.airflow
+def test_an_examples_custom_dag_loads(with_airflow, tmp_path):
+    assert tf_configs.check_outputs(outputs(custom_dags=custom_dags()), tmp_path / "dags") == []
+
+
+@pytest.mark.airflow
+def test_an_examples_custom_dag_with_another_id_fails(with_airflow, tmp_path):
+    [error] = tf_configs.check_outputs(outputs(custom_dags=custom_dags(WRONG_ID_DAG)), tmp_path / "dags")
+
+    assert "a custom DAG defines exactly one DAG, vendor__orders_custom" in error
 
 
 # --- tf:configs reads `terraform test -json -verbose` -----------------------------------------
