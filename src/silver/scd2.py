@@ -11,6 +11,9 @@ versions as of the snapshot's landing (by bronze load id) that the complete snap
 tombstone version (a copy of that version, `_is_deleted`, dated by landing time), unless the snapshot
 guard fails the run first; an old date re-run compares with the table as it was then, not now. A key whose
 snapshot record was quarantined is in the snapshot.
+
+The keys form (S13, `deletes_of`): a keys snapshot, only the target's key columns, takes the same comparison
+against the target table and writes its tombstones only (`write_tombstones`).
 """
 
 from __future__ import annotations
@@ -78,12 +81,13 @@ def candidates(cfg: SilverConfig, rows: DataFrame) -> DataFrame:
     )
 
 
-def rebuild(cfg: SilverConfig, new: DataFrame, existing: DataFrame) -> DataFrame:
+def rebuild(cfg: SilverConfig, new: DataFrame, existing: DataFrame, columns: list[str] | None = None) -> DataFrame:
     """The rebuilt timeline of every key in `new`, from `new` and the keys' `existing` versions.
 
     One row per (key, `_valid_from`): the state of the latest bronze load wins; among rows with that
     state the earliest is kept (an existing version before a re-landed copy), so re-arrivals change
-    nothing. Consecutive versions with the same state collapse into the first.
+    nothing. Consecutive versions with the same state collapse into the first. `columns`: the table's
+    columns (default `table_columns(cfg)`).
     """
     key = list(cfg.key)
     load = load_order(BRONZE_LOAD_ID)
@@ -104,14 +108,14 @@ def rebuild(cfg: SilverConfig, new: DataFrame, existing: DataFrame) -> DataFrame
     changed = one.withColumn("_prev", F.lag(_STATE).over(timeline)).where(
         F.col("_prev").isNull() | (F.col("_prev") != F.col(_STATE))
     )
-    return changed.withColumn(VALID_TO, F.lead(VALID_FROM).over(timeline)).select(*table_columns(cfg))
+    return changed.withColumn(VALID_TO, F.lead(VALID_FROM).over(timeline)).select(*(columns or table_columns(cfg)))
 
 
-def changes(cfg: SilverConfig, rebuilt: DataFrame, existing: DataFrame) -> DataFrame:
+def changes(cfg: SilverConfig, rebuilt: DataFrame, existing: DataFrame, columns: list[str] | None = None) -> DataFrame:
     """Rows to MERGE with `_op`: `upsert` for new or different versions, `delete` for versions the
     rebuilt timeline no longer has (a late row with the same state as a later version absorbs it)."""
     on = [*cfg.key, VALID_FROM]
-    columns = table_columns(cfg)
+    columns = columns or table_columns(cfg)
     matched = [F.col(f"s.{c}") == F.col(f"t.{c}") for c in on]
     joined = rebuilt.alias("s").join(existing.alias("t"), on=matched, how="full")
     in_s, in_t = F.col(f"s.{VALID_FROM}").isNotNull(), F.col(f"t.{VALID_FROM}").isNotNull()
@@ -140,7 +144,12 @@ def guard_missing_snapshot(spark: SparkSession, cfg: SilverConfig, name: str) ->
 
 
 def snapshot_deletes(
-    spark: SparkSession, cfg: SilverConfig, new: DataFrame, name: str, rejected_keys: DataFrame | None = None
+    spark: SparkSession,
+    cfg: SilverConfig,
+    new: DataFrame,
+    name: str,
+    rejected_keys: DataFrame | None = None,
+    keys_only: bool = False,
 ) -> DataFrame:
     """Apply a complete `full` snapshot (`new`) to the live keys of table `name`; returns `new` plus tombstones.
 
@@ -155,9 +164,13 @@ def snapshot_deletes(
     or fewer distinct keys than `snapshot_guard` x the keys live at that time. A key in the snapshot
     whose version at that time is a tombstone is dated by landing time, so its live version follows
     the tombstone.
+
+    `keys_only` (the keys form, S13): `new` is a keys snapshot (key columns, `_bronze_load_id`, `_landed_at`)
+    of the existing table `name`, whose columns the tombstones copy. Returns the tombstones alone: a keys
+    snapshot holds no values, so it never brings a tombstoned key back.
     """
     key = list(cfg.key)
-    cols = table_columns(cfg)
+    cols = spark.table(name).columns if keys_only else table_columns(cfg)
     present = new.select(*key)
     if rejected_keys is not None:
         present = present.unionByName(rejected_keys.select(*key))
@@ -183,12 +196,6 @@ def snapshot_deletes(
         )
     live = as_of.where(~F.col(IS_DELETED))
     guard(cfg, name, present.count(), n_new, live.count())
-    tombstoned = as_of.where(F.col(IS_DELETED)).select(*key).distinct()
-    back = tombstoned.join(present, key, "left_semi").withColumn("_back", F.lit(True))
-    new = new.join(back, key, "left").withColumn(
-        VALID_FROM, F.when(F.col("_back"), F.lit(landed)).otherwise(F.col(VALID_FROM))
-    )
-    new = new.drop("_back")
     gone = live.join(present, key, "left_anti")
     tombstones = gone.select(
         *[c for c in cols if c not in (VALID_FROM, IS_DELETED, BRONZE_LOAD_ID)],
@@ -197,6 +204,14 @@ def snapshot_deletes(
         F.lit(load).alias(BRONZE_LOAD_ID),
         F.lit(landed).cast("timestamp").alias(LANDED_AT),
     )
+    if keys_only:
+        return tombstones.select(*cols, LANDED_AT)
+    tombstoned = as_of.where(F.col(IS_DELETED)).select(*key).distinct()
+    back = tombstoned.join(present, key, "left_semi").withColumn("_back", F.lit(True))
+    new = new.join(back, key, "left").withColumn(
+        VALID_FROM, F.when(F.col("_back"), F.lit(landed)).otherwise(F.col(VALID_FROM))
+    )
+    new = new.drop("_back")
     return new.unionByName(tombstones.select(*new.columns))
 
 
@@ -217,14 +232,34 @@ def write_scd2(
     if mode == "full":
         new = snapshot_deletes(spark, cfg, new, name, rejected_keys)
     ensure_table(spark, cfg, name, new.select(*table_columns(cfg)), partitioning(cfg))
+    return merge(spark, cfg, new, name, table_columns(cfg))
+
+
+def write_tombstones(
+    spark: SparkSession, cfg: SilverConfig, rows: DataFrame, name: str, rejected_keys: DataFrame | None = None
+) -> int:
+    """The keys form (S13): tombstone the live keys of the target table `name` missing from the keys snapshot
+    `rows`, as a `full` run would (snapshot_deletes, guard included). Writes tombstones only; returns the
+    versions inserted, changed or removed. A target that does not exist yet holds no key: nothing to do.
+    """
+    if not spark.catalog.tableExists(name):
+        return 0
+    keys = rows.select(*cfg.key, BRONZE_LOAD_ID, LANDED_AT)
+    tombstones = snapshot_deletes(spark, cfg, keys, name, rejected_keys, keys_only=True)
+    return merge(spark, cfg, tombstones, name, spark.table(name).columns)
+
+
+def merge(spark: SparkSession, cfg: SilverConfig, new: DataFrame, name: str, columns: list[str]) -> int:
+    """MERGE the rebuilt timelines of `new`'s keys into the existing table `name` (whose columns are `columns`);
+    returns the number of versions inserted, changed or removed."""
     key = list(cfg.key)
-    existing = spark.table(name).select(*table_columns(cfg)).join(new.select(*key).distinct(), key, "left_semi")
-    diff = changes(cfg, rebuild(cfg, new, existing), existing).localCheckpoint()  # before the MERGE changes it
+    existing = spark.table(name).select(*columns).join(new.select(*key).distinct(), key, "left_semi")
+    # checkpointed: the MERGE changes the table the diff is computed from
+    diff = changes(cfg, rebuild(cfg, new, existing, columns), existing, columns).localCheckpoint()
     n = diff.count()
     if n == 0:
         return 0  # nothing would change: commit nothing
     diff.createOrReplaceTempView("_silver_scd2_changes")
-    columns = table_columns(cfg)
     on = " AND ".join(f"t.{quote(c)} <=> s.{quote(c)}" for c in [*key, VALID_FROM])
     update = ", ".join(f"{quote(c)} = s.{quote(c)}" for c in columns)
     insert = ", ".join(quote(c) for c in columns)

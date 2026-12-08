@@ -26,7 +26,7 @@ def test_every_config_key_is_documented(cls):
 def test_every_enum_value_is_documented():
     values = (
         *config.KINDS, *config.WRITE_MODES, *config.CASES, *config.EPOCHS, *config.STRING_CLEANING_KEYS,
-        *config.HISTORY_PARTITIONS, *config.MODES,
+        *config.HISTORY_PARTITIONS, *config.MODES, *config.DELETES_FROM,
     )  # fmt: skip
     assert not [v for v in values if f"`{v}`" not in DOC]
 

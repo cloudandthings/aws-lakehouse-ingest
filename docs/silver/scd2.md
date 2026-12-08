@@ -109,6 +109,38 @@ Only `scd2` has `_is_deleted`; `soft_delete` with another `write_mode` fails wit
   landing time and versions by source time; clock skew between vendor and AWS can misorder the
   two within seconds.
 
+## Tombstones from a keys snapshot
+
+A source that hard-deletes rows and records nothing about it gets its tombstones from a **keys
+pipeline** ([design.md S13](design.md#s13-hard-deletes-from-a-keys-snapshot-through-a-keys-pipeline)):
+a `full` landing of only its target's key columns, run through a
+[keys form](configuration.md#the-keys-form-deletes_of) silver config (`deletes_of`). The run:
+
+- reads the keys pipeline's own bronze `full` folder for the date (complete loads listed in a
+  manifest), with the target's key cleaning, so a key written differently at the source
+  (`" a1 "` against `A1` under `trim` and `case: upper`) compares equal;
+- ignores a key that is null once cleaned, and counts it in the summary as `null_keys`; nothing
+  is quarantined;
+- compares the snapshot with the **target** as it was when the snapshot landed, exactly as a
+  `full` run does ([Deletes](#deletes)): a key live in the target then and absent from the
+  snapshot gets a tombstone, a copy of its version then, dated by the snapshot's landing time and
+  carrying the snapshot's last load id. The two pipelines' load ids come from one clock, so the
+  comparison holds across them;
+- writes **tombstones only**. A key the target never held is ignored. A tombstoned key that is
+  back in the snapshot is **not revived**: the snapshot has no values to give it, so the key
+  comes back only through the target's own ingestion, with its real values;
+- applies the target's `snapshot_guard`: an empty or truncated snapshot fails with
+  `SnapshotGuardError` and writes nothing. Re-running an old date changes nothing;
+- runs only with `--mode full` (any other mode is a `ConfigError`), writes no table of its own,
+  creates no quarantine table and leaves the target's `_current` view alone. A target that does
+  not exist yet has nothing to tombstone.
+
+**Edge case: a recreated key whose source keeps its old cursor value stays deleted.** The
+target's incremental run reads rows past its cursor, so a row deleted and then recreated with
+the cursor value it had before is never landed again, and the keys snapshot never revives it.
+It comes back only when its cursor moves (any update at the source) or through a `full` run of
+the target.
+
 Bronze rules a silver job must follow (completeness, manifests, deduplication, backend
 changes) are in [bronze-contract.md](../bronze-contract.md). Why silver parses into typed
 Iceberg v2 columns rather than VARIANT is in
