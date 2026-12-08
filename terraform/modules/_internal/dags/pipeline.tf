@@ -147,11 +147,7 @@ locals {
     # A skipped ingest (a past run_date, O5) still runs silver against that date's bronze.
     trigger_rule = "none_failed"
     # Airflow 3 Asset, for downstream (gold) DAGs.
-    outlets = [{
-      __type__ = "airflow.sdk.Asset"
-      name     = "silver.${var.source_id}__${local.p.name}"
-      uri      = "iceberg://glue_catalog/silver/${var.source_id}__${local.p.name}"
-    }]
+    outlets      = [merge({ __type__ = "airflow.sdk.Asset" }, local.pipeline_asset)]
     dependencies = local.pipeline_ingest_tasks
     },
     # Sizing per run (S9), from the config's `glue` (defaults as silver.config). A custom job
@@ -165,7 +161,7 @@ locals {
     },
     {
       # One writer per silver table (S13, O8): the pipeline's own one-slot pool.
-      pool = "silver__${var.source_id}__${local.p.name}"
+      pool = local.pipeline_silver_pool
   })
 
   # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.
@@ -238,7 +234,7 @@ locals {
       tags            = local.pipeline_tags
       tasks = [merge(local.pipeline_trigger_base, {
         task_id        = "trigger"
-        trigger_dag_id = "${var.source_id}__${local.p.name}"
+        trigger_dag_id = local.pipeline_dag_id
         # Only keys the main DAG has params for: Airflow adds any other conf key as a new param,
         # silently. loop exists when something loops; page_size (validated) with the snapshot.
         conf = merge(
@@ -259,8 +255,22 @@ locals {
     var.airflow.tags,
   ))
 
-  pipeline_dags = merge(local.pipeline_extra_dags, {
-    "${var.source_id}__${local.p.name}" = {
+  pipeline_dag_id      = "${var.source_id}__${local.p.name}"
+  pipeline_silver_pool = "silver__${local.pipeline_dag_id}"
+  pipeline_asset = {
+    name = "silver.${local.pipeline_dag_id}"
+    uri  = "iceberg://glue_catalog/silver/${local.pipeline_dag_id}"
+  }
+
+  # The pipeline's spec (O19): everything its main DAG is built from. The generated YAML's main
+  # DAG is its dag settings plus its tasks, and a custom DAG rebuilds the same tasks from it
+  # (lake_airflow.pipeline_tasks), so the two cannot disagree. Tasks are dag-factory's task
+  # entries (operator, dependencies, __type__ objects), which pipeline_tasks reads the same way.
+  pipeline_spec = {
+    dag_id    = local.pipeline_dag_id
+    source_id = var.source_id
+    name      = local.p.name
+    dag = {
       start_date      = var.airflow.start_date
       catchup         = false
       max_active_runs = 1
@@ -269,16 +279,25 @@ locals {
       description     = "${var.source_id}.${local.p.name}: ${try("${local.p.schedule.mode} on ${local.p.schedule.cron}", "manual runs only")}; manual runs (backfill, ad hoc full reload, silver for a past run_date) through the params."
       tags            = local.pipeline_tags
       params          = local.pipeline_params
-      tasks = concat(
-        [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, run_after = local.run_after, force_ingest = "{{ params.force_ingest }}" } })],
-        local.pipeline_routed ? [local.pipeline_route] : [],
-        [local.pipeline_ingest],
-        local.pipeline_loop ? [local.pipeline_ingest_loop] : [],
-        local.pipeline_snapshot ? [local.pipeline_ingest_snapshot] : [],
-        local.pipeline_windows ? [local.pipeline_ingest_windows] : [],
-        local.pipeline_silver == null ? [] : [local.pipeline_silver],
-      )
     }
+    pools = {
+      ingest = local.p.pool
+      silver = local.pipeline_silver == null ? null : local.pipeline_silver_pool
+    }
+    asset = local.pipeline_silver == null ? null : local.pipeline_asset
+    tasks = concat(
+      [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, run_after = local.run_after, force_ingest = "{{ params.force_ingest }}" } })],
+      local.pipeline_routed ? [local.pipeline_route] : [],
+      [local.pipeline_ingest],
+      local.pipeline_loop ? [local.pipeline_ingest_loop] : [],
+      local.pipeline_snapshot ? [local.pipeline_ingest_snapshot] : [],
+      local.pipeline_windows ? [local.pipeline_ingest_windows] : [],
+      local.pipeline_silver == null ? [] : [local.pipeline_silver],
+    )
+  }
+
+  pipeline_dags = merge(local.pipeline_extra_dags, {
+    (local.pipeline_dag_id) = merge(local.pipeline_spec.dag, { tasks = local.pipeline_spec.tasks })
   })
 
   pipeline_dag_key = "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}__${local.p.name}.yaml"
