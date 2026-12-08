@@ -99,3 +99,61 @@ def test_api_rows_landed_by_the_writer_are_read_by_silver(silver):
 
     assert summary["rows"] == 4
     assert silver.ids("events") == ["EV-1", "EV-2", "EV-3", "EV-4"]
+
+
+def db_rows(*ids: int) -> pa.Table:
+    """db bronze rows: source column names and types, plus `_extracted_at`; naive timestamps stay naive."""
+    extracted = datetime(2026, 11, 20, 9, tzinfo=UTC)
+    return pa.table(
+        {
+            "TransactionId": pa.array(ids, pa.int64()),
+            "UpdatedAt": pa.array([datetime(2026, 11, 20, 8, 0, i) for i in ids], pa.timestamp("us")),
+            "_extracted_at": pa.array([extracted] * len(ids), pa.timestamp("us", tz="UTC")),
+        }
+    )
+
+
+DB_SILVER = {
+    "table": "transactions",
+    "kind": "db",
+    "columns": [{"name": "id", "source": "TransactionId"}, {"name": "updated_at", "source": "UpdatedAt"}],
+    "key": ["id"],
+    "cursor": "updated_at",
+    "write_mode": "scd1",
+}
+
+
+def failing(*tables: pa.Table):
+    """The rows of a load whose source fails after its first file: the load never completes."""
+    yield from tables
+    raise ConnectionError("source went away")
+
+
+def land_db(silver: Silver, data, mode: str = "incremental") -> landing.Landed:
+    return landing.land(silver.root, silver.source_id, "transactions", data, kind="db", mode=mode, partition_date=DAY)
+
+
+@SPARK
+def test_db_incremental_rows_are_read_and_a_failed_load_is_skipped(silver, bucket):
+    land_db(silver, db_rows(1, 2))
+    with pytest.raises(ConnectionError):
+        land_db(silver, failing(db_rows(3)))  # its file lands, its _dlt_loads entry never does
+    assert len(list((bucket / silver.source_id / "transactions").rglob("*.parquet"))) == 2
+
+    assert silver.run(DB_SILVER)["rows"] == 2
+    assert silver.ids("transactions") == [1, 2]
+
+
+@SPARK
+def test_db_full_load_is_read_through_its_manifest_and_skipped_without_one(silver, bucket):
+    landed = land_db(silver, [db_rows(1, 2), db_rows(3)], mode="full")
+    assert landed.manifest is not None
+    manifests = bucket / silver.source_id / "_manifests"
+    stash = bucket / "stash"
+    manifests.rename(stash)  # completed by _dlt_loads, but no manifest lists it: an incomplete snapshot
+
+    assert silver.run(DB_SILVER, mode="full")["rows"] == 0
+
+    stash.rename(manifests)
+    assert silver.run(DB_SILVER, mode="full")["rows"] == 3
+    assert silver.ids("transactions") == [1, 2, 3]

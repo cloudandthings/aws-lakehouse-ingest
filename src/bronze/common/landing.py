@@ -86,6 +86,9 @@ def land(
 ) -> Landed:
     """Land one load of `table` for the event's `{partition_date, mode}`: one Parquet file per Arrow table.
 
+    `data` may be a generator: each table is written as it comes, and if it raises, the load stays incomplete
+    (no `_dlt_loads` entry, no manifest) and the error propagates.
+
     `bronze_root`, `source_id`, `table` (the pipeline's `name`), `mode` and `partition_date` are the event's;
     `kind` is the data source's (`api` or `db`). The rows must already be the kind's bronze rows
     (docs/bronze-contract.md): the writer checks the layout and the markers, not the columns.
@@ -98,7 +101,7 @@ def land(
         if not value or "/" in value:
             raise LandingError(f"{what} must be a non-empty name without '/', got {value!r}")
     day = partition_date if isinstance(partition_date, date) else parse_partition_date(partition_date, LandingError)
-    tables = [data] if isinstance(data, pa.Table | pa.RecordBatch) else list(data)
+    tables = [data] if isinstance(data, pa.Table | pa.RecordBatch) else data  # streamed: one file at a time
 
     load_id = new_load_id()
     dataset = f"{bronze_root.rstrip('/')}/{source_id}"
