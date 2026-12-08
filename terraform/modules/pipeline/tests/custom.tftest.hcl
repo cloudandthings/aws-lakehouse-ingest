@@ -469,6 +469,174 @@ run "custom_extra_loop_needs_the_data_sources_drain_loop" {
   expect_failures = [var.extra_schedules]
 }
 
+# --- package: the pipeline deploys the function from a zip ----------------------------------------
+
+run "package_deploys_ingest_function" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      custom = {
+        timeout_s = 120
+        package = {
+          zip_path   = "build/ingest.zip"
+          zip_sha256 = "abc123base64sha="
+          handler    = "app.handler"
+          runtime    = "python3.13"
+          role_arn   = "arn:aws:iam::123456789012:role/vendor-orders-ingest"
+        }
+        config = { tenant = "acme" }
+      }
+    }
+    schedule = { cron = "0 * * * *", mode = "incremental" }
+  }
+
+  assert {
+    condition = (
+      module.custom_function[0].function_name == "ingest-vendor-orders_raw"
+      && module.custom_function[0].role_arn == "arn:aws:iam::123456789012:role/vendor-orders-ingest"
+    )
+    error_message = "A package plans one function ingest-<source_id>-<name> on the given role."
+  }
+
+  assert {
+    condition     = length(module.custom_function) == 1 && length(module.custom_function[0].function_arn) > 0
+    error_message = "One function."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].function_name == module.custom_function[0].function_arn
+    error_message = "The DAG invokes the deployed function exactly as it invokes a function_arn."
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].botocore_config.read_timeout == 180
+    error_message = "The DAG waits timeout_s plus a minute."
+  }
+
+  # The policy the IAM repo grants the role: bronze write on the table prefix, the completeness
+  # markers' folders.
+  assert {
+    condition = (
+      contains(flatten([for s in jsondecode(output.custom_ingest_role_policy_json).Statement : s.Resource]), "arn:aws:s3:::example-bronze-bucket/bronze/vendor/orders_raw/*")
+      && contains(flatten([for s in jsondecode(output.custom_ingest_role_policy_json).Statement : s.Resource]), "arn:aws:s3:::example-bronze-bucket/bronze/vendor/_dlt_loads/*")
+      && contains(flatten([for s in jsondecode(output.custom_ingest_role_policy_json).Statement : s.Resource]), "arn:aws:s3:::example-bronze-bucket/bronze/vendor/_manifests/orders_raw/*")
+    )
+    error_message = "The role's policy covers the table prefix, _dlt_loads and _manifests."
+  }
+}
+
+run "package_with_optional_settings" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      custom = {
+        timeout_s = 900
+        package = {
+          zip_path     = "build/ingest.zip"
+          zip_sha256   = "abc123base64sha="
+          handler      = "app.handler"
+          runtime      = "python3.13"
+          role_arn     = "arn:aws:iam::123456789012:role/vendor-orders-ingest"
+          memory_mb    = 2048
+          architecture = "x86_64"
+          environment  = { REGION = "eu" }
+          vpc          = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition = (
+      module.custom_function[0].architecture == "x86_64"
+      && module.custom_function[0].vpc_config.subnet_ids == ["subnet-1"]
+    )
+    error_message = "architecture and vpc reach (memory_mb is a computed attribute under the mock) the function."
+  }
+}
+
+run "function_arn_deploys_nothing" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition     = length(module.custom_function) == 0 && output.custom_ingest_role_policy_json == null
+    error_message = "A function_arn pipeline deploys no function and outputs no role policy."
+  }
+}
+
+run "package_rejects_unknown_attributes" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      custom = {
+        timeout_s = 120
+        package   = { zip_path = "a.zip", zip_sha256 = "x", handler = "a.h", runtime = "python3.13", role_arn = "arn:aws:iam::123456789012:role/r", layers = [] }
+      }
+    }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "package_and_function_arn_together_rejected" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      custom = {
+        timeout_s    = 120
+        function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:mine"
+        package      = { zip_path = "a.zip", zip_sha256 = "x", handler = "a.h", runtime = "python3.13", role_arn = "arn:aws:iam::123456789012:role/r" }
+      }
+    }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "package_timeout_above_900_rejected" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      custom = {
+        timeout_s = 901
+        package   = { zip_path = "a.zip", zip_sha256 = "x", handler = "a.h", runtime = "python3.13", role_arn = "arn:aws:iam::123456789012:role/r" }
+      }
+    }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "package_needs_its_required_attributes" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = {
+      custom = {
+        timeout_s = 120
+        package   = { zip_path = "a.zip", handler = "a.h", runtime = "python3.13", role_arn = "arn:aws:iam::123456789012:role/r" }
+      }
+    }
+  }
+
+  expect_failures = [var.bronze]
+}
+
 # --- The DAG file tests/orchestration/test_airflow.py loads into a DagBag ----------------------
 
 run "dag_file_custom" {

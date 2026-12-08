@@ -72,8 +72,8 @@ variable "timeout_s" {
   type        = number
 
   validation {
-    condition     = var.timeout_s >= 60 && var.timeout_s <= 900
-    error_message = "timeout_s must be between 60 and 900."
+    condition     = var.timeout_s >= (var.zip_path == null ? 60 : 1) && var.timeout_s <= 900
+    error_message = "timeout_s must be between 60 and 900 (1 and 900 for a zip function: a custom function sets its own)."
   }
 }
 
@@ -82,7 +82,7 @@ variable "safety_margin_s" {
   type        = number
 
   validation {
-    condition     = var.timeout_s > var.safety_margin_s + 60
+    condition     = var.zip_path != null || var.timeout_s > var.safety_margin_s + 60
     error_message = "timeout_s must exceed safety_margin_s + 60, or split loading has no budget (the minimum budget is 60 s)."
   }
 }

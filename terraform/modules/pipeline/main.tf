@@ -105,7 +105,7 @@ module "dags" {
     bronze             = local.custom_ingest == null ? "standard" : "custom"
     config             = local.custom_ingest == null ? jsonencode(local.bronze_config) : jsonencode(try(local.custom_ingest.config, {}))
     # Without a function, bronze.standard's validation fails the plan: these are never used null.
-    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_ingest.function_arn
+    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_function_arn
     drain_loop_arn  = try(var.data_source.drain_loop.arn, null)
     parallel_config = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
     snapshot_arn    = local.snapshot_arn

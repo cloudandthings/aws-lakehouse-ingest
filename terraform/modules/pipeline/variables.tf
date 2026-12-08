@@ -33,7 +33,7 @@ variable "name" {
 }
 
 variable "bronze" {
-  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom ({ function_arn, timeout_s, config }: your own Lambda function, docs/bronze-contract.md \"Custom ingestion\": the DAG invokes it with the standard event plus table and bronze_root, config passed through verbatim with secret references unresolved, and waits timeout_s plus a minute; no page_size or windows). Typed any so an unknown attribute fails rather than being dropped."
+  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom ({ function_arn | package, timeout_s, config }: your own Lambda function, docs/bronze-contract.md \"Custom ingestion\", given as function_arn (deployed elsewhere) or as package ({ zip_path, zip_sha256, handler, runtime, role_arn, memory_mb (default 512), architecture (default arm64), environment, vpc }: the pipeline deploys ingest-<source_id>-<name> from the zip on your role_arn, attaches nothing to it and outputs its policy as custom_ingest_role_policy_json); the DAG invokes it with the standard event plus table and bronze_root, config passed through verbatim with secret references unresolved, and waits timeout_s plus a minute; no page_size or windows). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
 
   validation {
@@ -49,14 +49,49 @@ variable "bronze" {
   validation {
     condition = try(var.bronze.custom, null) == null || (
       can(keys(var.bronze.custom))
-      && length(setsubtract(try(keys(var.bronze.custom), []), ["function_arn", "timeout_s", "config"])) == 0
+      && length(setsubtract(try(keys(var.bronze.custom), []), ["function_arn", "package", "timeout_s", "config"])) == 0
     )
-    error_message = "bronze.custom's attributes are function_arn, timeout_s and config."
+    error_message = "bronze.custom's attributes are function_arn, package, timeout_s and config."
   }
 
   validation {
-    condition     = try(var.bronze.custom, null) == null || can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]{1,64}(:[A-Za-z0-9_$-]+)?$", var.bronze.custom.function_arn))
-    error_message = "bronze.custom needs function_arn: the ARN of your Lambda function (arn:aws:lambda:<region>:<account>:function:<name>[:<alias or version>])."
+    condition     = try(var.bronze.custom, null) == null || try(length([for k in ["function_arn", "package"] : k if try(var.bronze.custom[k], null) != null]) == 1, false)
+    error_message = "bronze.custom sets exactly one target: function_arn (your deployed Lambda function) or package (a zip the pipeline deploys)."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.function_arn, null) == null || can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]{1,64}(:[A-Za-z0-9_$-]+)?$", var.bronze.custom.function_arn))
+    error_message = "bronze.custom.function_arn is the ARN of your Lambda function (arn:aws:lambda:<region>:<account>:function:<name>[:<alias or version>])."
+  }
+
+  validation {
+    condition = try(var.bronze.custom.package, null) == null || (
+      can(keys(var.bronze.custom.package))
+      && length(setsubtract(try(keys(var.bronze.custom.package), []), ["zip_path", "zip_sha256", "handler", "runtime", "role_arn", "memory_mb", "architecture", "environment", "vpc"])) == 0
+    )
+    error_message = "bronze.custom.package's attributes are zip_path, zip_sha256, handler, runtime, role_arn, memory_mb, architecture, environment and vpc."
+  }
+
+  validation {
+    condition = try(var.bronze.custom.package, null) == null || alltrue([
+      for k in ["zip_path", "zip_sha256", "handler", "runtime", "role_arn"] : try(tostring(var.bronze.custom.package[k]) != "", false)
+    ])
+    error_message = "bronze.custom.package needs zip_path, zip_sha256 (filebase64sha256 of the zip), handler, runtime and role_arn."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.package, null) == null || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.bronze.custom.package.role_arn))
+    error_message = "bronze.custom.package.role_arn is the ARN of an existing Lambda execution role: nothing is attached to it, the custom_ingest_role_policy_json output is what it needs."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.package, null) == null || contains(["arm64", "x86_64"], try(coalesce(var.bronze.custom.package.architecture, "arm64"), "arm64"))
+    error_message = "bronze.custom.package.architecture is arm64 (default) or x86_64."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.package, null) == null || try(var.bronze.custom.package.vpc, null) == null || try(length(setsubtract(keys(var.bronze.custom.package.vpc), ["subnet_ids", "security_group_ids"])) == 0 && var.bronze.custom.package.vpc.subnet_ids != null && var.bronze.custom.package.vpc.security_group_ids != null, false)
+    error_message = "bronze.custom.package.vpc is { subnet_ids, security_group_ids }."
   }
 
   validation {
