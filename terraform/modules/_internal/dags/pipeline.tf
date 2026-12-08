@@ -299,6 +299,4 @@ locals {
   pipeline_dags = merge(local.pipeline_extra_dags, {
     (local.pipeline_dag_id) = merge(local.pipeline_spec.dag, { tasks = local.pipeline_spec.tasks })
   })
-
-  pipeline_dag_key = "${trimsuffix(var.dag_prefix, "/")}/${var.source_id}__${local.p.name}.yaml"
 }

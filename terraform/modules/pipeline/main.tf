@@ -54,6 +54,9 @@ locals {
     { tags = distinct(concat(try(var.data_source.airflow.tags, []), var.airflow.tags)) },
   )
   tags = merge(var.data_source.tags, var.tags)
+
+  # A custom DAG (O19): the operator's file in place of the generated YAML.
+  custom_dag = try(var.dag.custom, null)
 }
 
 locals {
@@ -128,6 +131,7 @@ module "dags" {
     } : null
   }
 
+  custom_dag       = local.custom_dag
   lambda_timeout_s = local.custom_ingest == null ? try(var.data_source.function.timeout_s, 900) : local.custom_ingest.timeout_s
   dag_bucket       = local.dag_bucket
   dag_prefix       = local.dag_prefix

@@ -283,6 +283,27 @@ variable "extra_schedules" {
   }
 }
 
+variable "dag" {
+  description = "The pipeline's main DAG, or null (the generated dag-factory YAML): { custom = \"<path to a .py file>\" } uploads your own DAG file as <dag_prefix>/<source_id>__<name>.py instead, with the spec <source_id>__<name>.json beside it (docs/orchestration/airflow.md \"A custom DAG\"). Its DAG id must be <source_id>__<name> (tf:configs checks it); lake_airflow.pipeline_tasks(dag, spec_path) rebuilds the standard tasks in it. No extra_schedules beside it: their trigger DAGs live in the YAML it replaces. Typed any so an unknown attribute fails rather than being dropped."
+  type        = any
+  default     = null
+
+  validation {
+    condition     = var.dag == null || try(length(setsubtract(keys(var.dag), ["custom"])) == 0, false)
+    error_message = "dag's only attribute is custom: the path of your DAG's .py file."
+  }
+
+  validation {
+    condition     = var.dag == null || try(endswith(tostring(var.dag.custom), ".py") && fileexists(var.dag.custom), false)
+    error_message = "dag.custom must be the path of an existing .py file (your DAG; path.module-relative paths are safest)."
+  }
+
+  validation {
+    condition     = var.dag == null || length(var.extra_schedules) == 0
+    error_message = "dag.custom replaces the generated YAML, which is where extra_schedules' trigger DAGs live: drop extra_schedules (the custom DAG's file holds one DAG, <source_id>__<name>)."
+  }
+}
+
 # --- Overrides of the data source's delivery and Airflow defaults ------------------------
 
 variable "dag_bucket" {

@@ -489,4 +489,121 @@ run "dag_file_custom" {
     condition     = yamldecode(output.dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/vendor__orders_custom.yaml"))
     error_message = "The looping custom-ingestion orders_custom pipeline renders the DAG file the DagBag test loads."
   }
+
+  assert {
+    condition     = jsondecode(output.dag_spec) == jsondecode(file("../../../tests/fixtures/dags/vendor__orders_custom.json"))
+    error_message = "Its spec is the one the DagBag test rebuilds the standard tasks from (lake_airflow.pipeline_tasks) and compares with the YAML's main DAG."
+  }
+}
+
+# --- A custom DAG (docs/orchestration/design.md O19): the operator's Python file in place of the YAML --
+
+run "custom_dag_replaces_the_generated_yaml" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag_bucket  = "airflow-dags"
+    schedule    = { cron = "0 * * * *", mode = "incremental" }
+    dag         = { custom = "../../../tests/fixtures/dags/custom_dag.py" }
+  }
+
+  assert {
+    condition     = output.dag_yaml == null
+    error_message = "A custom DAG replaces the generated YAML: none is rendered or written."
+  }
+
+  assert {
+    condition = (
+      output.dag_key == "dags/vendor__orders_raw.py"
+      && output.dag_s3_uri == "s3://airflow-dags/dags/vendor__orders_raw.py"
+      && output.dag_custom == file("../../../tests/fixtures/dags/custom_dag.py")
+    )
+    error_message = "The custom file is uploaded as <dag_prefix>/<source_id>__<name>.py, whatever its local name."
+  }
+
+  assert {
+    condition     = output.dag_spec_key == "dags/vendor__orders_raw.json" && output.dag_spec_s3_uri == "s3://airflow-dags/dags/vendor__orders_raw.json"
+    error_message = "The spec is written beside it as <source_id>__<name>.json."
+  }
+
+  assert {
+    condition = (
+      jsondecode(output.dag_spec).dag_id == "vendor__orders_raw"
+      && [for t in jsondecode(output.dag_spec).tasks : t.task_id] == ["ingest_needed", "ingest", "silver__orders_raw"]
+      && jsondecode(output.dag_spec).tasks[1].function_name == "arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"
+      && jsondecode(output.dag_spec).pools == { ingest = "ingest__vendor", silver = "silver__vendor__orders_raw" }
+      && jsondecode(output.dag_spec).asset == { name = "silver.vendor__orders_raw", uri = "iceberg://glue_catalog/silver/vendor__orders_raw" }
+      && jsondecode(output.dag_spec).dag.schedule == "0 * * * *"
+    )
+    error_message = "The spec holds the standard DAG's settings, tasks, pools and asset."
+  }
+
+  assert {
+    condition     = output.dag_ids == tolist(["vendor__orders_raw"]) && output.silver_pool.name == "silver__vendor__orders_raw" && output.airflow_policy_json != null
+    error_message = "Everything else stays standard: the DAG id, the silver pool and the Airflow policy."
+  }
+}
+
+run "without_a_custom_dag_no_spec_is_written" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag_bucket  = "airflow-dags"
+  }
+
+  assert {
+    condition = (
+      output.dag_key == "dags/vendor__orders_raw.yaml" && output.dag_s3_uri == "s3://airflow-dags/dags/vendor__orders_raw.yaml"
+      && output.dag_spec_key == null && output.dag_spec_s3_uri == null && output.dag_custom == null
+      && jsondecode(output.dag_spec).dag_id == "vendor__orders_raw"
+    )
+    error_message = "The generated YAML is written alone; the spec is only an output."
+  }
+}
+
+run "custom_dag_rejects_unknown_attributes" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag         = { custom = "../../../tests/fixtures/dags/custom_dag.py", yaml = true }
+  }
+
+  expect_failures = [var.dag]
+}
+
+run "custom_dag_is_a_python_file" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag         = { custom = "../../../tests/fixtures/dags/vendor__orders_raw.yaml" }
+  }
+
+  expect_failures = [var.dag]
+}
+
+run "custom_dag_file_exists" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag         = { custom = "no_such_dag.py" }
+  }
+
+  expect_failures = [var.dag]
+}
+
+run "custom_dag_has_no_extra_schedules" {
+  command = plan
+
+  variables {
+    data_source     = run.data_source
+    dag             = { custom = "../../../tests/fixtures/dags/custom_dag.py" }
+    extra_schedules = { weekly_full = { cron = "0 3 * * 0", mode = "full" } }
+  }
+
+  expect_failures = [var.dag]
 }
