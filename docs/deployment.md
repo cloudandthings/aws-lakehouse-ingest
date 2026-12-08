@@ -126,7 +126,7 @@ real table has **not** been measured yet.
   role's policy ([terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline)). The data source's
   Airflow pool `ingest__<source_id>` bounds how many ingestions run against it at once.
   Ingestion runs unless `run_date` is earlier than the run's own date (`run_after`); an earlier `run_date` re-runs silver only.
-  Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
+  `lake_platform` uploads the `deploy/airflow/` scaffolding to `dag_bucket` ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** each pipeline's DAG ingests its table. Every data source has a drain-loop
   state machine; a pipeline whose schedule has `loop = true` (split loading) starts it, and it
   loops while a run's `cut_short` is true (until a run is drained). It fixes the run date once (the event's
@@ -283,9 +283,9 @@ enforces bucket-owner object ownership.
 
 - **Roles this repo consumes** (the Lambda function role, the Step Functions role, the Glue
   role and the maintenance role): the IAM repo owns the role **and** its policies. This
-  repo takes the ARN and attaches nothing to it; the tables below list the grants each role
-  needs, and the module output `grants` lists the S3 prefixes, secrets and KMS keys derived
-  from a source's config.
+  repo takes the ARN and attaches nothing to it; the module outputs below hold the policy
+  each role needs, and the output `grants` lists the S3 prefixes, secrets and KMS keys
+  derived from a source's config.
 - **The Airflow role**: it lives outside this repo, and this repo outputs the policy JSON
   (`airflow_policy_json`, `platform_airflow_policy_json`, see below) for the IAM repo to
   attach.
@@ -297,48 +297,27 @@ source's bronze prefix.
 
 ### Permissions an existing role must have
 
-The module attaches nothing to a role it did not create. An existing Glue role
-(`existing_glue_role_arn`) must trust `glue.amazonaws.com` and allow:
+The module attaches nothing to a role it did not create. Each role's policy is a module
+output, the same document a created role gets, output whether or not the role is created,
+with the role's trust principal beside it:
 
-| Action | Resource |
-|---|---|
-| `s3:ListBucket` | The lake bucket, prefixes `bronze/*`, `silver/*`, `artifacts/*` |
-| `s3:GetObject` | `<bucket>/bronze/*`, `<bucket>/artifacts/*` |
-| `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject` | `<bucket>/silver/*` |
-| `glue:GetDatabase`, `glue:GetTable`, `glue:GetTables`, `glue:CreateTable`, `glue:UpdateTable`, `glue:DeleteTable` | The catalog, `database/silver`, `table/silver/*` |
-| `logs:CreateLogGroup`, `logs:CreateLogStream`, `logs:PutLogEvents` | `log-group:/aws-glue/*` |
-| `cloudwatch:PutMetricData` | `*`, namespace `Glue` |
-| `kms:Decrypt`, `kms:GenerateDataKey` | The key, when the bucket uses a KMS key |
+| Role | Policy output | Trust principal |
+|---|---|---|
+| Glue role (silver job, and maintenance unless separated), `lake_platform` | `glue_role_policy_json` | `glue_role_trust_principal` (`glue.amazonaws.com`) |
+| Maintenance role (when separate), `lake_platform` | `maintenance_role_policy_json` (no `bronze/*` access) | `maintenance_role_trust_principal` |
+| Function role, `data_source` | `function_role_policy_json`, plus `function_role_managed_policy_arns` (the AWS VPC access policy, db only) | `function_role_trust_principal` (`lambda.amazonaws.com`) |
+| State machine role, `data_source` | `state_machine_role_policy_json` | `state_machine_role_trust_principal` (`states.amazonaws.com`) |
+| Package function role (`bronze.custom.package.role_arn`), `pipeline` | `custom_ingest_role_policy_json` | `lambda.amazonaws.com` |
+| Drain loop's grant on a custom function, `pipeline` | `custom_ingest_drain_loop_policy_json`: add it to the state machine role (a created one has it already); null unless a schedule loops | |
 
-An existing maintenance role (`existing_maintenance_role_arn`) needs the same without the
-`bronze/*` access. These are the policies the module gives the roles it creates; like the
-Lambda S3 action set, they are a first guess until the first real run
-([open-items.md](open-items.md) item 1).
-
-The source modules take an existing **function role** (`existing_function_role_arn`, with
-`create_function_role` left `false`) and an existing **state machine role**
-(`existing_state_machine_role_arn`, with `create_state_machine_role` left `false`) the same way.
-The module output `grants` lists the S3 prefixes, secrets and KMS keys derived from the config.
-
-An existing function role must trust `lambda.amazonaws.com` and allow:
-
-| Action | Resource |
-|---|---|
-| `logs:CreateLogStream`, `logs:PutLogEvents` | `log-group:/aws/lambda/<function_name>:*` |
-| `s3:ListBucket` (condition `s3:prefix` = the prefix and `<prefix>/*`) | Each bucket in `grants.s3_data_urls` |
-| `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | `<bucket>/<prefix>/*` for each of `grants.s3_data_urls` (api: dataset and quarantine; db: dataset, incl. `_manifests`) |
-| `secretsmanager:GetSecretValue` | Each of `grants.secret_ids` |
-| `kms:Decrypt`, `kms:GenerateDataKey` | Each of `grants.kms_key_arns` (the lake's `kms_key_arn` and the data source's `kms_key_arns`) |
-| `AWSLambdaVPCAccessExecutionRole` (managed policy) | db only: the function runs in a VPC |
-
-An existing state machine role (one per source, for the drain loop and the db snapshot and
-backfill state machines) must trust `states.amazonaws.com` and allow `lambda:InvokeFunction`
-on the function's ARN and `<arn>:*`.
+The IAM repo attaches these to the roles it owns and passes the roles' ARNs back as
+`existing_*_role_arn`. The module output `grants` lists the S3 prefixes, secrets and KMS
+keys the function role's document is derived from. Like the Lambda S3 action set, the
+documents are a first guess until the first real run ([open-items.md](open-items.md) item 1).
 
 A db source's main and parallel functions share one function role, and all its state
-machines one state machine role (created or brought in): the function role's log
-permissions and the state machine role's `lambda:InvokeFunction` must then also cover the
-parallel function, `<function_name>-parallel`.
+machines one state machine role (created or brought in); the documents cover the parallel
+function, `<function_name>-parallel`, too.
 
 The **Airflow role** lives outside this repo
 ([terraform/README.md](../terraform/README.md#the-airflow-role)). Each `data_source` module

@@ -13,9 +13,19 @@ been loaded into a local `DagBag` only, not run on a real Airflow yet (spike SP2
 
 ## Deploying the scaffolding
 
-Copy the three files in `deploy/airflow/` once into the DAGs folder your Airflow syncs, the same
-folder (or a parent of the folder) the pipeline modules write `<dag_prefix>/<source_id>__<name>.yaml`
-to (`dag_bucket`, `dag_prefix` default `dags`):
+`lake_platform` uploads the three files in `deploy/airflow/` to `dag_bucket`/`dag_prefix` (default
+`dags`) when given `dag_bucket`, beside the `<dag_prefix>/<source_id>__<name>.yaml` files the pipeline
+modules write, so the scaffolding ships with each release (`airflow_scaffolding_dir` points elsewhere).
+Give the same `dag_bucket` and `dag_prefix` to `lake_platform` and every pipeline module.
+
+**A subfolder of a shared DAG folder works.** `dag_prefix` may be a subfolder, even a nested one, of
+the DAG folder your Airflow syncs (for example `teams/lake/dags`). Airflow puts only the top DAG folder
+on `sys.path`, so the default callables (`lake_airflow.ingest_needed`) would not import from there:
+`lake_dags.py` adds its own folder to `sys.path` when it loads, and the callables resolve from the same
+copy that ships with the YAML. The alternative, a dotted `airflow.*_callable` value that includes the
+subfolder, was not taken: it would need every pipeline module to know the layout. The platform's real
+layout is unknown; this is a default you may refactor (for example to a package installed on the
+workers, with `airflow.ingest_needed_callable` and `airflow.ingest_route_callable` set to its path).
 
 | File | What it does |
 |---|---|

@@ -152,6 +152,19 @@ run "client_builds_the_shared_drain_loop" {
   }
 }
 
+run "role_policy_outputs_name_their_trust_principals" {
+  command = plan
+
+  assert {
+    condition = (
+      output.function_role_trust_principal == "lambda.amazonaws.com"
+      && output.state_machine_role_trust_principal == "states.amazonaws.com"
+      && length(output.function_role_managed_policy_arns) == 0
+    )
+    error_message = "The IAM repo gets each role's trust principal beside its policy; an api function is outside a VPC, so no managed policy."
+  }
+}
+
 run "no_client_builds_nothing" {
   command = plan
 
@@ -170,6 +183,15 @@ run "no_client_builds_nothing" {
   assert {
     condition     = length(module.bronze_api) == 0
     error_message = "No bronze component is built without a client."
+  }
+
+  assert {
+    condition = (
+      output.function_role_policy_json == null && output.state_machine_role_policy_json == null
+      && output.function_role_trust_principal == null && output.state_machine_role_trust_principal == null
+      && length(output.function_role_managed_policy_arns) == 0
+    )
+    error_message = "Without a client there are no roles to output policies for."
   }
 
   assert {

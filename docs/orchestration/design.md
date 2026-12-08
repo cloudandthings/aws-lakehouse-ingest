@@ -232,11 +232,23 @@ per pipeline.
   S3 sync picks it up) and also outputs the rendered YAML.
 - The repo scaffolds `deploy/airflow/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
   (owner, retries; Terraform names the pools) and the `ingest_needed` and `ingest_route`
-  callables (`lake_airflow.py`); you deploy those once.
+  callables (`lake_airflow.py`); `lake_platform` uploads those to `dag_bucket`/`dag_prefix` with each
+  release. The loader puts its own folder on `sys.path`, so the prefix may be a subfolder of a shared
+  DAG folder (the platform's real layout is unknown; this is a default to refactor).
 - Terraform outputs an **IAM policy document** for the Airflow role, which lives outside
   this repo: `lambda:InvokeFunction` on the pipeline Lambdas, `states:StartExecution` /
   `DescribeExecution` on its state machines, `glue:StartJobRun` / `GetJobRun` /
   `GetJobRuns` / `GetJob` / `BatchStopJobRun` on its jobs.
+- **Policy outputs for every role the repo consumes** (client-fit): `data_source` outputs
+  `function_role_policy_json` and `state_machine_role_policy_json`, `lake_platform` outputs
+  `glue_role_policy_json` and `maintenance_role_policy_json`, each with its trust principal. A
+  created role has exactly that document attached (one data block feeds both), so a test of the
+  output covers the created-role path. The documents read no managed resource: the log group
+  and function ARNs in them are built from the function name (`function_arn_static`), because a
+  data source that reads a resource pending creation is deferred to apply, which would make
+  the output unknown at plan (and every pipeline test, which takes the whole `data_source`
+  object, fail with "unknown value"). Alternative: reading the resources' own `arn`, rejected
+  for that reason.
 
 ### O11. `lake_platform`: every component optional
 

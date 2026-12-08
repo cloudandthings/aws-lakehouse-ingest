@@ -123,12 +123,12 @@ just `terraform apply`.
 
 - Create the secrets the connections reference.
 - Allow each db data source's security groups in its database's ingress.
-- A brought-in function role: allow it what the data source's `grants` output lists, the lake's KMS
-  key included (created roles get it through `lake = module.platform`;
+- A brought-in role: attach the data source's `function_role_policy_json` (and `function_role_managed_policy_arns`) and `state_machine_role_policy_json`, and the lake's `glue_role_policy_json` and `maintenance_role_policy_json`, each trusting the principal output beside it; a looping custom pipeline adds its `custom_ingest_drain_loop_policy_json` to the state machine role. The lake's KMS
+  key is included (created roles get it through `lake = module.platform`;
   [deployment.md](deployment.md#permissions-an-existing-role-must-have)).
 - A custom ingestion `package` runs on a role you bring (`bronze.custom.package.role_arn`): grant it the pipeline's `custom_ingest_role_policy_json` output (the example's `custom_ingest_role_policies`).
 - In Airflow:
-  - Deploy `deploy/airflow/` once ([orchestration/airflow.md](orchestration/airflow.md)).
+  - Pass `dag_bucket` to `lake_platform` so it uploads `deploy/airflow/` with each release ([orchestration/airflow.md](orchestration/airflow.md)).
   - Create each output `pools` entry (the slots it gives).
   - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`, and `lake_platform`'s `platform_airflow_policy_json` for the shared silver and maintenance jobs) to the Airflow role.
 - Run a new database pipeline once with `{"mode": "validate"}`.

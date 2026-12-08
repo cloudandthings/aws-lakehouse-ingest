@@ -816,3 +816,30 @@ def test_the_pool_files_import_into_airflow(name, monkeypatch):
     assert failed == []
     assert list(created) == [name] == [p["name"] for p in pools]
     assert isinstance(created[name]["slots"], int) and created[name]["description"]
+
+
+# --- The scaffolding in a subfolder of a shared DAG folder (docs/orchestration/airflow.md) ----
+
+
+@pytest.mark.airflow
+@pytest.mark.parametrize("path", sorted((ROOT / "tests" / "fixtures" / "dags").glob("*.yaml")), ids=lambda p: p.stem)
+def test_every_example_dag_loads_from_a_nested_subfolder(with_airflow, tmp_path, monkeypatch, path):
+    """The DAG folder is shared (the platform's own DAGs sit in it), so the scaffolding and the YAML sit
+    in a subfolder two levels down: the callables must still import, from that copy of lake_airflow."""
+    import yaml
+
+    # What the DAG processor has: neither this checkout's deploy/airflow on the path nor lake_airflow cached.
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if Path(p).resolve() != ROOT / "deploy" / "airflow"])
+    monkeypatch.delitem(sys.modules, "lake_airflow", raising=False)
+    root = tmp_path / "shared_dags"
+    nested = root / "teams" / "lake"
+    text = path.read_text()
+
+    dags, errors = with_airflow.load_dags({path.stem: text}, nested, dags_root=root)
+
+    assert errors == []
+    assert set(dags) == {d for d in yaml.safe_load(text) if d not in with_airflow.NOT_DAGS}
+    for dag in dags.values():
+        needed = [t for t in dag.tasks if t.task_id == "ingest_needed"]
+        for task in needed:
+            assert Path(task.python_callable.__code__.co_filename) == nested / "lake_airflow.py"
