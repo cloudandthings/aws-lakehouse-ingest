@@ -734,7 +734,7 @@ hand-run sequence (`docker:build`, `aws ecr get-login-password | docker login`, 
 terraform/README.md. Nothing checked that the tag had been pushed before an apply, and the
 function was bound to a tag rather than to an image.
 
-*Revised 2026-12-08 (client-fit review, proposed):* each environment is its own account with
+*Revised 2026-12-08 (client-fit review, built: `release:build` and `docs/deployment.md#delivery-tasks`):* each environment is its own account with
 its own ECR and no cross-account pulls, so each environment's deploy **builds and pushes its own
 images** from the same commit, into its own registry, and pins them by digest. The images are
 equivalent (same `uv.lock`, hash-checked installs, base images pinned by digest) but not
@@ -841,7 +841,7 @@ dag-factory 1.1.0, local `DagBag` only.
 
 ### O20. One Terraform root, one file per data source, environments as var files
 
-*Proposed 2026-12-08; the root and `schedules_enabled` are built (the delivery tasks below are not).* `terraform/` itself is the root module: `versions.tf`,
+*Decided 2026-12-08, built: the root, `schedules_enabled` and the delivery tasks (`.mise/tasks/release/build`, `.mise/tasks/deploy/*`).* `terraform/` itself is the root module: `versions.tf`,
 `providers.tf`, `backend.tf` (a partial `s3` backend), `variables.tf`, `platform.tf` (the
 `lake_platform` block) and one `<data source>.tf` per data source, holding its `data_source` and
 `pipeline` blocks (O14, O16). It ships with the platform and no data sources; `modules/` and

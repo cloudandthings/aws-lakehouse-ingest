@@ -356,6 +356,8 @@ build the db image on Apple silicon), AWS credentials for the target account, an
 A function cannot be created before its image is in ECR, and ECR is created by the platform,
 so the first apply is two-phase: the platform alone, then the image, then everything else.
 
+`mise run deploy:bootstrap --env dev` runs all of this (`--dry-run` prints it); the steps are:
+
 ```sh
 cd terraform
 $EDITOR env/dev.tfvars env/dev.s3.tfbackend         # the placeholders; region is required (data residency)
@@ -406,8 +408,8 @@ A change to the bronze code or its dependencies is a new image: commit, push it,
 its tag. A change to HCL only is `terraform apply` with the same tag.
 
 ```sh
-mise run docker:push --api-repo "$(terraform output -raw api_repository_url)"
-terraform apply -var image_tag=<tag>
+mise run release:build --env dev     # pushes both images to dev's ECR, prints the tag
+mise run deploy:apply --env dev      # (deploy:plan first); the tag defaults to the commit
 ```
 
 `docker:push` builds through `docker:build` (so it regenerates `deploy/docker/*.lock` first), logs

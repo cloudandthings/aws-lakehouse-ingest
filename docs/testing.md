@@ -14,6 +14,7 @@ backends.
 | db integration in docker-compose: Postgres, MySQL and SQL Server by default (Oracle with `--image`/`--inside`, Db2 with `--inside` or on x86_64 Linux; `--engines` picks) | `mise run test:integration [--engines a,b] [--keep] [-- pytest args]` |
 | The same suite through the Lambda emulator in the db image | `mise run test:integration --image` |
 | pytest inside the db image (Oracle ConnectorX spikes, Db2 off x86_64) | `mise run test:integration --inside` |
+| Delivery tasks (`release:build`, `deploy:plan|apply|bootstrap`): their `--dry-run` output, no AWS or Docker | `tests/repo/test_delivery_tasks.py`, part of `mise run test` |
 | Image smoke tests | `mise run docker:smoke` (both; `--api` / `--db` for one) |
 | Split benchmark | `mise run bench` |
 | Terraform (modules, `modules/_internal/*` and examples): format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |

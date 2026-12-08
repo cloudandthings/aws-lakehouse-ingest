@@ -95,6 +95,29 @@ pushed before. The examples look the tag up with `data "aws_ecr_image"` and run 
 [terraform/README.md](../terraform/README.md#deploying), and the decision in
 [orchestration/design.md](orchestration/design.md) O18.
 
+### Delivery tasks
+
+The client's CI/CD pipeline calls these, so it holds no Terraform or ECR knowledge itself. Each environment is
+`terraform/env/<env>.tfvars` plus `terraform/env/<env>.s3.tfbackend`, and every task takes
+`--env <env>`, `--tag` (default the commit, as `docker:push`) and `--dry-run`, which prints the
+commands it would run (`+ ...`) without running them.
+
+| Task | What it does |
+|---|---|
+| `release:build --env` | `lock:check`, `silver:package`, `terraform init` against the environment's backend, then `docker:push` of both images to the repositories in **that environment's own state** (`terraform output -raw api_repository_url` / `db_repository_url`); prints the digests |
+| `deploy:plan --env` | `silver:package`, `terraform init -backend-config=env/<env>.s3.tfbackend`, `terraform plan -var-file=env/<env>.tfvars -var=image_tag=<tag>` |
+| `deploy:apply --env` | the same, `terraform apply` (`--auto-approve` for a pipeline) |
+| `deploy:bootstrap --env` | the one-off first apply: `terraform apply -target=module.platform` (ECR and the platform; no image exists yet), `release:build`, then `deploy:apply` |
+
+Each environment builds and pushes its own images, from the commit it deploys, into its own
+registry; there is no cross-account pull or copy ([orchestration/design.md](orchestration/design.md)
+O18, O20). The images are equivalent, not byte-identical: the same `uv.lock`, installs with
+`--require-hashes`, and base images pinned by digest in both Dockerfiles (the multi-arch index
+digest of `public.ecr.aws/lambda/python:3.13`; to bump it, run
+`docker buildx imagetools inspect public.ecr.aws/lambda/python:3.13`, replace the digest, and
+run `mise run docker:smoke`). The Glue zip is deterministic, so it is identical everywhere.
+`tests/repo/test_delivery_tasks.py` checks the dry-run output of each task.
+
 The credentials need `ecr:GetAuthorizationToken` and, on the repository,
 `ecr:DescribeImages`, `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`,
 `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` and

@@ -115,9 +115,11 @@ the platform:
    the db image). It prints the tag.
 3. `terraform apply -var image_tag=<tag>`.
 
-The full commands are in [terraform/README.md](../terraform/README.md#deploying).
-Later, a code change is `docker:push` then `terraform apply` with the new tag; an HCL change is
-just `terraform apply`.
+`mise run deploy:bootstrap --env <env>` runs these three steps. Later, a code change is
+`mise run release:build --env <env>` then `mise run deploy:apply --env <env>`; an HCL change is
+`deploy:plan` and `deploy:apply`. The tasks are in
+[deployment.md](deployment.md#delivery-tasks), the full commands in
+[terraform/README.md](../terraform/README.md#deploying).
 
 ### After apply: outside Terraform
 
