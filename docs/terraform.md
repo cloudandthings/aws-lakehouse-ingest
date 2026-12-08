@@ -51,6 +51,13 @@ run already active queues the next):
 The main DAG's params (`mode`, window, `run_date`, `force_ingest`, `loop`, `page_size`, `windows`)
 serve backfills, ad-hoc full reloads and re-runs as manual runs of the same DAG.
 
+To add tasks of your own (a sensor, an approval gate), give the pipeline a **custom DAG**:
+`dag = { custom = "${path.module}/dags/<source_id>__<name>.py" }`. Terraform uploads your Python
+file instead of the generated YAML, with the pipeline's spec beside it, and
+`lake_airflow.pipeline_tasks` rebuilds the steps above from the spec so you only add yours
+([orchestration/airflow.md](orchestration/airflow.md#a-custom-dag); the api example's `products`
+does it).
+
 Airflow is the only scheduler: nothing else runs a source on a schedule
 ([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)).
 
@@ -107,6 +114,7 @@ just `terraform apply`.
 |---|---|
 | Add a table | Add a `pipeline` block for it (bronze, silver, schedule); apply |
 | Change when something runs | Edit the pipeline's `schedule` or `extra_schedules`; apply |
+| Add a task to a pipeline's DAG | Give the pipeline `dag = { custom = ... }`, a Python file around the standard tasks ([orchestration/airflow.md](orchestration/airflow.md#a-custom-dag)); `mise run tf:configs`; apply |
 | Change silver columns | Edit the pipeline's `silver`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
 | Add a data source | Add a `<source_id>.tf` file with its `data_source` block and its pipelines; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
 | Reset a table's cursor | Use a new pipeline `name` ([deployment.md](deployment.md#operations)); never delete bronze objects |
@@ -120,7 +128,7 @@ None of these need AWS credentials:
 mise run tf            # everything below
 mise run tf:test       # plans every module and example against a mocked AWS provider, with assertions
 mise run tf:configs    # renders each example, validates configs with the real config.py,
-                       # and loads the DAG YAML into a local Airflow DagBag
+                       # and loads the DAG YAML and custom DAGs into a local Airflow DagBag
 mise run tf:lint       # tflint
 ```
 

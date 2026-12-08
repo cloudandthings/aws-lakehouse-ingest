@@ -17,7 +17,7 @@ backends.
 | Image smoke tests | `mise run docker:smoke` (both; `--api` / `--db` for one) |
 | Split benchmark | `mise run bench` |
 | Terraform (modules, `modules/_internal/*` and examples): format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |
-| The examples' rendered configs through `config.py`, their DAG YAML into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
+| The examples' rendered configs through `config.py`, their DAG YAML and custom DAGs into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
 | Airflow scaffolding: the `airflow`-marked `DagBag` tests (installs the airflow group). The plain-Python tests in the same file (`ingest_needed`, `ingest_route`, `scripts/tf_configs.py`) run in `test` and `test:unit` | `mise run test:airflow` |
 
 

@@ -158,11 +158,14 @@ machines (null without a connection).
 | `silver` | Null (bronze only), or exactly one of `config` (the silver config document, run by the lake's shared silver job; `source_id`, `table` and `kind` are filled in; each rendered config must stay under 100000 bytes of base64, Glue's argument limit is 260 KB; needs the platform's `create_silver_job = true`) or `custom` (`{ script, arguments, role_arn, max_retries, config }`: the pipeline's own Glue job `silver-<source_id>-<name>` running your script, silver design S1; the script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`) |
 | `schedule` | Null (manual runs only), or `{ cron, timezone, mode, loop, page_size }`. `mode` is `incremental` (needs `incremental` / `cursor` in `bronze.standard`) or `full`; a backfill is a manual run. `loop = true` (incremental only; api: `sorted_ascending`): ingest through the data source's drain loop, else one Lambda invocation. db `page_size` (mode `full`, standard ingestion): a paged snapshot. Any other attribute is an error |
 | `extra_schedules` | `{ <key> = { cron, timezone, mode, loop, page_size } }`: more schedules for the table. Each renders a trigger DAG `<source_id>__<name>__<key>` that starts the main DAG with conf `{ mode, loop, page_size }` (`loop` when anything loops, `page_size` when set); the main DAG's `max_active_runs = 1` queues the triggered run behind an active one |
+| `dag` | Null (the generated YAML), or `{ custom = "<path to a .py file>" }`: your own DAG file, uploaded as `<dag_prefix>/<source_id>__<name>.py` instead, with the pipeline's spec beside it as `<source_id>__<name>.json` for `lake_airflow.pipeline_tasks` ([docs/orchestration/airflow.md](../docs/orchestration/airflow.md#a-custom-dag)). Its DAG id must be `<source_id>__<name>`. Not with `extra_schedules` |
 | `dag_bucket`, `dag_prefix`, `airflow`, `tags` | Overrides of the data source's defaults (`tags` and `airflow.tags` merge) |
 
 Outputs: `bronze_config` (the rendered bronze config of a standard pipeline, db also
 `parallel_bronze_config` under `<source_id>__<name>_parallel`), `silver_config`, `silver_table`,
-`silver_job` (a custom job), `schedule`, `extra_schedules`, `dag_ids`, `dag_yaml`, `dag_key`, `dag_bucket`,
+`silver_job` (a custom job), `schedule`, `extra_schedules`, `dag_ids`, `dag_yaml` (null with `dag.custom`),
+`dag_key`, `dag_s3_uri`, `dag_spec` (the spec, JSON), `dag_spec_key`, `dag_spec_s3_uri`, `dag_custom` (the
+custom DAG file's content), `dag_bucket`,
 `dag_prefix`, `airflow`, `tags` and `airflow_policy_json` (the pipeline's own: its custom function or Glue
 job; null when it has neither). Validate the rendered documents before apply: `bronze_config`,
 `parallel_bronze_config`, `silver_config` and `dag_yaml` are outputs.
