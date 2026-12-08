@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from silver.config import ConfigError, SilverConfig
@@ -239,3 +241,55 @@ def test_glue_timeout_beyond_one_minute_to_48_hours_is_rejected(timeout_min):
     """The silver task waits the run's whole timeout (docs/orchestration/design.md O17); Glue's maximum is 2880."""
     with pytest.raises(ConfigError, match=r"glue\.timeout_min.*2880"):
         SilverConfig.from_dict(BASE | {"glue": {"timeout_min": timeout_min}})
+
+
+# The keys form (docs/silver/design.md S13): a keys pipeline's silver tombstones another table's missing keys
+KEYS = {
+    "source_id": "core_banking",
+    "table": "accounts_keys",  # the keys pipeline's own bronze table
+    "kind": "db",
+    "deletes_of": "accounts",  # the target: silver.core_banking__accounts
+    "columns": [{"name": "account_no", "source": "AccountNo", "trim": True, "case": "upper"}],
+    "key": ["account_no"],
+    "snapshot_guard": 0.8,
+}
+
+
+def test_the_keys_form_names_its_target_and_carries_only_its_key_columns():
+    cfg = SilverConfig.from_dict(KEYS)
+    assert (cfg.deletes_of, cfg.deletes_from, cfg.write_mode) == ("accounts", "keys", "scd2")
+    assert cfg.silver_table == "core_banking__accounts"  # the target's table, not one of its own
+    assert cfg.bronze_partition("s3://lake/bronze", "full", date(2026, 1, 5)) == (
+        "s3://lake/bronze/core_banking/accounts_keys/year=2026/month=01/day=05/mode=full"
+    )
+    assert (cfg.columns[0].case, cfg.snapshot_guard) == ("upper", 0.8)
+
+
+@pytest.mark.parametrize(
+    ("override", "message"),
+    [
+        ({"columns": [*KEYS["columns"], {"name": "name", "source": "Name"}]}, r"only key columns.*\['name'\]"),
+        ({"derived": [{"name": "upper_no", "expr": "upper(account_no)"}]}, r"deletes_of.*\['derived'\]"),
+        ({"filter": "account_no <> 'X'"}, r"deletes_of.*\['filter'\]"),
+        ({"soft_delete": "account_no = 'X'"}, r"deletes_of.*\['soft_delete'\]"),
+        ({"partition_by": ["bucket(4, account_no)"]}, r"deletes_of.*\['partition_by'\]"),
+        ({"cursor": "account_no"}, r"deletes_of.*\['cursor'\]"),
+        ({"hash_exclude": ["account_no"]}, r"deletes_of.*\['hash_exclude'\]"),
+        ({"history_partition": "months"}, r"deletes_of.*\['history_partition'\]"),
+        ({"quarantine_retention_days": 7}, r"deletes_of.*\['quarantine_retention_days'\]"),
+        ({"write_mode": "scd1"}, "write_mode scd2"),
+        ({"kind": "api", "columns": [{"name": "account_no", "path": "$.no", "type": "string"}]}, "kind db"),
+        ({"deletes_from": "feed"}, "deletes_from must be one of"),  # the deletes feed is a later variant
+        ({"deletes_of": "accounts_keys"}, "its own table"),
+        ({"deletes_of": "Accounts"}, "deletes_of must match"),
+    ],
+    ids=lambda v: next(iter(v)) if isinstance(v, dict) else "",
+)
+def test_the_keys_form_rejects_what_a_keys_snapshot_cannot_feed(override, message):
+    with pytest.raises(ConfigError, match=message):
+        SilverConfig.from_dict(KEYS | override)
+
+
+def test_deletes_from_needs_deletes_of():
+    with pytest.raises(ConfigError, match="deletes_of"):
+        SilverConfig.from_dict(BASE | {"deletes_from": "keys"})

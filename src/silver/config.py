@@ -23,6 +23,13 @@ CASES = ("lower", "upper")  # column cleaning `case` (S12)
 EPOCHS = ("epoch_s", "epoch_ms")  # column cleaning `format` values that are not Spark datetime patterns (S12)
 FORMAT_TYPES = ("date", "timestamp")  # the only `type`s `format` may parse into
 MODES = ("incremental", "full", "backfill")
+# What a `deletes_of` config's bronze holds (S13): `keys`, a keys snapshot. A deletes feed would be another value.
+DELETES_FROM = ("keys",)
+# Keys a `deletes_of` config cannot set: it writes tombstones of the target's versions and creates no table
+NOT_WITH_DELETES_OF = (
+    "cursor", "hash_exclude", "soft_delete", "filter", "derived", "partition_by", "history_partition",
+    "quarantine_retention_days",
+)  # fmt: skip
 # source_id and table: `<source_id>__<table>` must split unambiguously and be a Glue name (no "__" inside)
 _NAME = re.compile(r"^(?!.*__)[a-z][a-z0-9_]*$")
 # silver column names: lower case (Glue and Athena fold case); a leading "_" is reserved for metadata columns
@@ -125,6 +132,9 @@ class SilverConfig:
     glue: GlueSizing = field(default_factory=GlueSizing)
     quarantine_retention_days: int | None = None
     string_cleaning: StringCleaning = field(default_factory=StringCleaning)  # table level (S12)
+    # The keys form (S13): the table, in this source, whose keys missing from this config's bronze are tombstoned
+    deletes_of: str | None = None
+    deletes_from: str | None = None  # what this config's bronze holds; `keys` (the default) with `deletes_of`
     # Not a config key: each untyped or `string` db column with `string_cleaning` merged in, by name, for
     # `db_column`. Set by `from_dict` (build configs with it; `dataclasses.replace` resets it to empty).
     db_if_string: dict[str, DbColumn] = field(default_factory=dict, init=False, repr=False, compare=False)
@@ -136,8 +146,8 @@ class SilverConfig:
 
     @property
     def silver_table(self) -> str:
-        """`<source_id>__<table>`: the table's name in the `silver` database."""
-        return f"{self.source_id}__{self.table}"
+        """`<source_id>__<table>`: the table's name in the `silver` database; the target's with `deletes_of`."""
+        return f"{self.source_id}__{self.deletes_of or self.table}"
 
     def bronze_dataset(self, bronze_root: str) -> str:
         """`<bronze_root>/<source_id>`: a pipeline's bronze `dataset_name` is its `source_id`."""
@@ -188,6 +198,12 @@ class SilverConfig:
             and _is_string_type(c.get("type")) is not False
             and isinstance(c.get("name"), str)
         }
+        if data.get("deletes_of") is not None:
+            forbidden = [k for k in NOT_WITH_DELETES_OF if k in data]
+            if forbidden:
+                raise ConfigError(f"deletes_of: a keys snapshot only tombstones the target's keys; remove {forbidden}")
+        elif "deletes_from" in data:
+            raise ConfigError("deletes_from needs deletes_of (the table whose deletes it holds)")
         cfg = _build(
             cls,
             data,
@@ -201,6 +217,8 @@ class SilverConfig:
             string_cleaning=string_cleaning,
         )
         object.__setattr__(cfg, "db_if_string", db_if_string)  # frozen: the declared field, set once here
+        if cfg.deletes_of is not None and cfg.deletes_from is None:
+            object.__setattr__(cfg, "deletes_from", DELETES_FROM[0])  # frozen: the default, set once here
         cfg._validate()
         for c in db_if_string.values():
             _cleaning(c, f"columns[{c.name}]")
@@ -273,6 +291,24 @@ class SilverConfig:
         days = self.quarantine_retention_days
         if days is not None and (not _integer(days) or days < 1):
             raise ConfigError(f"quarantine_retention_days must be an integer >= 1, got {days!r}")
+        if self.deletes_of is not None:
+            self._validate_deletes_of()
+
+    def _validate_deletes_of(self) -> None:
+        """The keys form (S13): the target's key columns only, on db bronze, tombstones in an scd2 table."""
+        if not isinstance(self.deletes_of, str) or not _NAME.match(self.deletes_of):
+            raise ConfigError(f"deletes_of must match {_NAME.pattern} (lower case, no '__'): {self.deletes_of!r}")
+        if self.deletes_of == self.table:
+            raise ConfigError(f"deletes_of names its own table {self.table!r}: it must name the target's")
+        if self.deletes_from not in DELETES_FROM:
+            raise ConfigError(f"deletes_from must be one of {DELETES_FROM}, got {self.deletes_from!r}")
+        if self.kind != "db":
+            raise ConfigError("deletes_of needs kind db: a keys snapshot is a db `full` landing")
+        if self.write_mode != "scd2":
+            raise ConfigError(f"deletes_of writes tombstones, which only write_mode scd2 has: got {self.write_mode!r}")
+        others = [c.name for c in self.columns if c.name not in self.key]
+        if others:
+            raise ConfigError(f"deletes_of: columns holds only key columns (a keys snapshot has no others): {others}")
 
 
 def _string_cleaning(value: Any) -> StringCleaning:

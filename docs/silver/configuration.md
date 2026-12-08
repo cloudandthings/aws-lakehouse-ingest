@@ -97,6 +97,39 @@ are rejected.
 | `snapshot_guard` | Minimum fraction of live keys a `full` snapshot must hold (default 0.5; `scd2`) |
 | `glue` | Sizing: `worker_type`, `workers`, `timeout_min` (default `G.1X`, 2, 60). The job does not read it: Terraform passes it to each run as `run_job_kwargs` (`WorkerType`, `NumberOfWorkers`, `Timeout`) |
 | `quarantine_retention_days` | Optional; recorded on the quarantine table and applied by the [maintenance job](maintenance.md) |
+| `deletes_of` | The [keys form](#the-keys-form-deletes_of): the table, in the same `source_id`, whose keys missing from this config's bronze get tombstones. The run writes to `silver.<source_id>__<deletes_of>` and creates no table of its own |
+| `deletes_from` | With `deletes_of`: what the bronze holds. Only `keys` (the default), a keys snapshot |
+
+### The keys form (`deletes_of`)
+
+A keys pipeline's silver config ([silver/design.md S13](design.md#s13-hard-deletes-from-a-keys-snapshot-through-a-keys-pipeline)):
+it tombstones the keys of another `scd2` table, its target, that are missing from a keys
+snapshot (a `full` landing of only the target's key columns). In a deployment Terraform derives
+it from the target's config; nothing in it is written by hand.
+
+```json
+{
+  "source_id": "core_banking",
+  "table": "accounts_keys",
+  "kind": "db",
+  "deletes_of": "accounts",
+  "columns": [{"name": "account_no", "source": "AccountNo", "trim": true, "case": "upper"}],
+  "key": ["account_no"],
+  "snapshot_guard": 0.5
+}
+```
+
+- `table` is the keys pipeline's own bronze table (the folder it reads); `deletes_of` names the
+  target, whose table `silver.<source_id>__<deletes_of>` it writes to. It differs from `table`.
+- `kind` is `db`, and `write_mode`, if set, is `scd2`.
+- `columns` holds the target's key columns only, with their `source` and cleaning, so keys
+  compare equal with the target's; `key` names them all. `string_cleaning` is allowed, as on the
+  target. `snapshot_guard` is the target's.
+- `cursor`, `hash_exclude`, `soft_delete`, `filter`, `derived`, `partition_by`,
+  `history_partition` and `quarantine_retention_days` are rejected.
+- `--mode` must be `full`; any other mode fails with `ConfigError`.
+
+What the run does is in [scd2.md](scd2.md#tombstones-from-a-keys-snapshot).
 
 **Name rules.** `source_id` and `table` match `^[a-z][a-z0-9_]*$` with no `__`. Column and
 `derived` names are lower case, start with a letter and are unique.
