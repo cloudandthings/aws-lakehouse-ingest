@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+#MISE description="Build the Lambda images and push them to their ECR repositories (each image whose repository is given); prints the image_tag for terraform apply"
+#USAGE flag "--api-repo <url>" help="Push the bronze_api image to this ECR repository: the api example's api_repository_url output" env="API_IMAGE_REPOSITORY"
+#USAGE flag "--db-repo <url>" help="Push the bronze_db image (linux/amd64 only) to this ECR repository: the db example's db_repository_url output" env="DB_IMAGE_REPOSITORY"
+#USAGE flag "-t --tag <tag>" help="Image tag, the same in every repository (default <commit date>-<short sha> of HEAD; required when the work tree has uncommitted changes)" env="IMAGE_TAG"
+#USAGE flag "-p --platform <platform>" help="Must match the function's architecture (default linux/arm64 for api; db is linux/amd64 only, so with --db-repo only linux/amd64)" {
+#USAGE   choices "linux/arm64" "linux/amd64"
+#USAGE }
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+
+# docs/orchestration/design.md O18: images are built and pushed here, outside Terraform, and
+# Terraform pins each function to the digest the tag resolves to (data "aws_ecr_image").
+
+# The repositories given pick the images: each example has one image and outputs one URL.
+images=()
+[[ -n "${usage_api_repo:-}" ]] && images+=(api)
+[[ -n "${usage_db_repo:-}" ]] && images+=(db)
+if ((${#images[@]} == 0)); then
+  echo "docker:push: pass --api-repo, --db-repo or both (or set API_IMAGE_REPOSITORY / DB_IMAGE_REPOSITORY)" >&2
+  exit 2
+fi
+
+# Check every input up front, so nothing is pushed when a later image would be refused.
+for image in "${images[@]}"; do
+  repo_var="usage_${image}_repo"
+  if [[ ! "${!repo_var%%/*}" =~ ^[0-9]{12}\.dkr\.ecr(-fips)?\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$ ]] \
+    || [[ "${!repo_var#*/}" == "${!repo_var}" || -z "${!repo_var#*/}" ]]; then
+    echo "docker:push: --$image-repo must be an ECR repository URL, <account>.dkr.ecr.<region>.amazonaws.com/<name>; got '${!repo_var}'" >&2
+    exit 2
+  fi
+done
+if [[ -n "${usage_db_repo:-}" && "${usage_platform:-linux/amd64}" != "linux/amd64" ]]; then
+  echo "docker:push: the db image is linux/amd64 only; push it separately from a $usage_platform api build" >&2
+  exit 2
+fi
+
+# The tag names a commit: refuse to put one on a build of uncommitted changes.
+if [[ -n "${usage_tag:-}" ]]; then
+  tag="$usage_tag"
+elif [[ -n "$(git status --porcelain)" ]]; then
+  echo "docker:push: the work tree has uncommitted changes; commit them, or pass --tag to name this build yourself" >&2
+  exit 2
+else
+  tag="$(TZ=UTC0 git log -1 --format=%cd --date=format-local:%Y-%m-%d)-$(git rev-parse --short HEAD)"
+fi
+
+pushed=()
+for image in "${images[@]}"; do
+  repo_var="usage_${image}_repo"
+  repo="${!repo_var}"
+  registry="${repo%%/*}"
+  name="${repo#*/}"
+  [[ "$registry" =~ ^([0-9]{12})\.dkr\.ecr(-fips)?\.([a-z0-9-]+)\.amazonaws\.com(\.cn)?$ ]]
+  account="${BASH_REMATCH[1]}"
+  region="${BASH_REMATCH[3]}"
+
+  ecr=(aws ecr --region "$region" --output text)
+  digest_of() {
+    "${ecr[@]}" describe-images --registry-id "$account" --repository-name "$name" \
+      --image-ids imageTag="$1" --query 'imageDetails[0].imageDigest' 2>/dev/null
+  }
+
+  # Repositories are immutable-tagged: a pushed tag can never be overwritten. A commit that is
+  # already pushed is done (a CI re-run, or a second environment sharing the registry).
+  if digest="$(digest_of "$tag")" && [[ "$digest" == sha256:* ]]; then
+    echo "docker:push: $repo:$tag is already pushed ($digest); nothing to do"
+  else
+    build=(mise run docker:build "--$image" --tag "$repo:$tag")
+    [[ -n "${usage_platform:-}" ]] && build+=(--platform "$usage_platform")
+    "${build[@]}"
+
+    "${ecr[@]}" get-login-password | docker login --username AWS --password-stdin "$registry"
+    docker push "$repo:$tag"
+    digest="$(digest_of "$tag")"
+  fi
+  pushed+=("Image  $repo:$tag" "Digest $digest")
+done
+
+echo
+printf '%s\n' "${pushed[@]}"
+cat <<EOF
+
+Deploy it:  terraform apply -var image_tag=$tag
+(or set image_tag = "$tag" in terraform.tfvars)
+EOF

@@ -10,6 +10,7 @@ locals {
     var.create_db_repository ? {} : { db = var.existing_db_repository_name },
   )
 
+  repository_name = merge(local.repositories, local.existing_repositories)
   repository_url = merge(
     { for k, r in aws_ecr_repository.this : k => r.repository_url },
     { for k, r in data.aws_ecr_repository.existing : k => r.repository_url },

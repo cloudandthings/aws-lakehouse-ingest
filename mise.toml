@@ -13,6 +13,7 @@ uv = "0.13"
 terraform = "1.17"     # terraform/ examples: tf:fmt, tf:validate
 tflint = { version = "0.66", lazy = true }        # tf:lint
 java = { version = "temurin-21", lazy = true }
+aws-cli = { version = "2.43", lazy = true }   # docker:push (ECR login, digest lookup)
 
 [env]
 # Make uv use mise's interpreter instead of one it downloads itself

@@ -3,6 +3,11 @@ output "api_repository_url" {
   value       = local.repository_url["api"]
 }
 
+output "api_repository_name" {
+  description = "ECR repository name for the bronze_api image: look its pushed tag up with data \"aws_ecr_image\" to pin functions to a digest."
+  value       = local.repository_name["api"]
+}
+
 output "api_repository_arn" {
   description = "ECR repository ARN for the bronze_api image."
   value       = local.repository_arn["api"]
@@ -11,6 +16,11 @@ output "api_repository_arn" {
 output "db_repository_url" {
   description = "ECR repository URL for the bronze_db image."
   value       = local.repository_url["db"]
+}
+
+output "db_repository_name" {
+  description = "ECR repository name for the bronze_db image: look its pushed tag up with data \"aws_ecr_image\" to pin functions to a digest."
+  value       = local.repository_name["db"]
 }
 
 output "db_repository_arn" {

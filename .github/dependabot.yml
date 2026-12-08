@@ -1,5 +1,5 @@
 # GitHub Actions only. Python deps stay manual: dlt is pinned exactly (CLAUDE.md) and every
-# bump must regenerate deploy/docker/*.lock (mise run docker:lock [--db]), which Dependabot can't.
+# bump must regenerate deploy/docker/*.lock (mise run docker:lock), which Dependabot can't.
 version: 2
 updates:
   - package-ecosystem: github-actions

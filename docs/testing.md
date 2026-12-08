@@ -14,7 +14,7 @@ backends.
 | db integration in docker-compose: Postgres, MySQL and SQL Server by default (Oracle with `--image`/`--inside`, Db2 with `--inside` or on x86_64 Linux; `--engines` picks) | `mise run test:integration [--engines a,b] [--keep] [-- pytest args]` |
 | The same suite through the Lambda emulator in the db image | `mise run test:integration --image` |
 | pytest inside the db image (Oracle ConnectorX spikes, Db2 off x86_64) | `mise run test:integration --inside` |
-| Image smoke tests | `mise run docker:smoke`, `mise run docker:smoke --db` |
+| Image smoke tests | `mise run docker:smoke` (both; `--api` / `--db` for one) |
 | Split benchmark | `mise run bench` |
 | Terraform (modules, `modules/_internal/*` and examples): format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |
 | The examples' rendered configs through `config.py`, their DAG YAML into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
@@ -36,7 +36,7 @@ same command:
 | Spark (silver) tests | `mise run test:spark` |
 | Airflow scaffolding tests | `mise run test:airflow` |
 | Terraform | `mise run tf` |
-| bronze_api image | `mise run docker:build` on an arm64 runner (no smoke test: `scripts/smoke_image.py` serves the fake API on 127.0.0.1, which a container on a Linux host can't reach; run `mise run docker:smoke` locally) |
+| bronze_api image | `mise run docker:build --api` on an arm64 runner (no smoke test: `scripts/smoke_image.py` serves the fake API on 127.0.0.1, which a container on a Linux host can't reach; run `mise run docker:smoke --api` locally) |
 | bronze_db image | `mise run docker:smoke --db` |
 
 `UV_LOCKED=1` makes every `uv run`/`uv sync` fail on a stale `uv.lock`. The integration suite
@@ -112,7 +112,7 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
 | Integration (`-m integration`) | The same scenarios against docker-compose: Postgres 17, MySQL 8.4, SQL Server 2022, Oracle Free 23.26, Db2 Community 12.1.5 (x86 only). Type matrices per engine, including the deny-listed and high-scale decimal columns. Server-version floors. Spike measurements ([db/design.md](db/design.md#spikes)). | Dev machine with Docker; not in CI |
 | Image | The integration scenarios invoked through the Lambda Runtime Interface Emulator inside the built `bronze-db` image (`mise run test:integration --image`; `docker:smoke --db` runs a SQLite smoke test), proving drivers, Instant Client and ODBC registration. | Dev machine with Docker; CI runs only `docker:smoke --db` |
 
-Kerberos is not tested ([db/design.md](db/design.md#decisions) D11). The db layers run through `test:integration`, plus `--db` flags on `docker:lock`, `docker:build` and `docker:smoke`.
+Kerberos is not tested ([db/design.md](db/design.md#decisions) D11). The db layers run through `test:integration`, plus `--db` flags on `docker:lock`, `docker:build` and `docker:smoke` (which do both images without `--api` or `--db`).
 
 ## db integration harness
 

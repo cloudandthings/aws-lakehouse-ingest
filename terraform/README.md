@@ -94,7 +94,7 @@ module "shopfront" {
 
   source_id = "shopfront"                            # ^[a-z][a-z0-9_]*$, no "__"
   lake      = module.platform                        # lake_platform outputs
-  function  = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
+  function  = { image_uri = local.bronze_api_image_uri } # <repository>@<digest>, see "Deploying an example"
   client = {                                         # the client of the bronze config (docs/api/configuration.md)
     base_url  = var.shopfront_base_url               # what differs per environment is a variable
     paginator = { type = "json_link", next_url_path = "links.next" }
@@ -332,7 +332,19 @@ every window lands under that one date. Like snapshots it runs on the parallel f
 
 ## Deploying an example
 
-A function cannot be created before its image exists in ECR, so the first apply is two-phase:
+Images are built and pushed outside Terraform by `mise run docker:push`, and each example pins
+its functions to the **digest** the pushed tag points at (`data "aws_ecr_image"` in
+`platform.tf`; [docs/orchestration/design.md](../docs/orchestration/design.md) O18). A plan
+fails at that lookup, before anything changes, when `image_tag` was never pushed.
+
+You need Docker (with arm64 emulation to build the api image on x86, or amd64 emulation to
+build the db image on Apple silicon), AWS credentials for the target account, and
+`mise install` (`docker:push` installs the pinned AWS CLI on first use).
+
+### First run
+
+A function cannot be created before its image is in ECR, and ECR is created by the platform,
+so the first apply is two-phase: the platform alone, then the image, then everything else.
 
 ```sh
 cd terraform/examples/api
@@ -340,22 +352,25 @@ cp terraform.tfvars.example terraform.tfvars        # edit; region is required (
 # fill in the S3 backend's bucket and region in versions.tf (init fails on the placeholders)
 mise run silver:package                             # build/silver: glue_artifacts_dir
 terraform init
-terraform apply -target=module.platform             # ECR, lake bucket, Glue database, role and jobs
 
-repo=$(terraform output -raw api_repository_url)
-tag=$(git rev-parse --short HEAD)
-mise run docker:build -t "$repo:$tag"               # -p linux/amd64 for x86_64 functions
-aws ecr get-login-password | docker login --username AWS --password-stdin "${repo%%/*}"
-docker push "$repo:$tag"
+# 1. The platform alone: ECR repositories, lake bucket, Glue database, role and jobs.
+#    -target skips the image lookup, which would fail: there is no image yet.
+terraform apply -target=module.platform
 
-terraform apply -var image_tag="$tag"               # everything else
+# 2. Build and push the image (from a clean work tree: the tag names the commit).
+#    -p linux/amd64 for x86_64 functions (variable architecture).
+mise run docker:push --api-repo "$(terraform output -raw api_repository_url)"
+
+# 3. Everything else, with the tag step 2 printed (or put it in terraform.tfvars as image_tag).
+terraform apply -var image_tag=<tag>
 ```
 
-The db example is the same with `db_repository_url` and `mise run docker:build --db`; allow
-both of its `function_security_group_ids` in the database's ingress.
-Repositories are immutable-tagged, so every build needs a new tag.
+`terraform output images` then shows the `<repository>@sha256:...` the functions run.
 
-After the apply, outside Terraform:
+The db example is the same with `db_repository_url` and `mise run docker:push --db-repo <db_repository_url>` (the db image
+is linux/amd64 only); allow both of its `function_security_group_ids` in the database's ingress.
+
+After the first apply, outside Terraform:
 
 - **Secrets:** create the secrets the config references (api: `ingest/shopfront` with
   `api_token`; db: `ingest/inventory` with `host`, `username`, `password`).
@@ -365,10 +380,36 @@ After the apply, outside Terraform:
 - **Database check** (db): before the first scheduled run, invoke the function with
   `{"mode": "validate"}` ([docs/db/preflight.md](../docs/db/preflight.md)).
 
-From then on, changing a pipeline is editing its module block and `terraform apply`: it updates
+### Later deploys
+
+Changing a pipeline is editing its module block and `terraform apply`: it updates
 the silver config and the DAG YAML (which carries the bronze config), and the next run uses them. Never
 rename a pipeline or change a data source's `source_id` or the lake's bronze root: that restarts
 it from `initial_value`.
+
+A change to the bronze code or its dependencies is a new image: commit, push it, then apply with
+its tag. A change to HCL only is `terraform apply` with the same tag.
+
+```sh
+mise run docker:push --api-repo "$(terraform output -raw api_repository_url)"
+terraform apply -var image_tag=<tag>
+```
+
+`docker:push` builds through `docker:build` (so it regenerates `deploy/docker/*.lock` first), logs
+in to ECR, pushes `<repository>:<tag>` and prints the tag and digest:
+
+- The default tag is `<commit date>-<short sha>` of `HEAD`, e.g. `2026-11-26-7b89afe`. With
+  uncommitted changes it refuses to pick one; pass `--tag` to name such a build yourself.
+- Repositories are immutable-tagged, so a tag is pushed once. A tag that is already there is
+  left alone and only its digest is printed, so re-running for the same commit is harmless.
+  To rebuild a commit (a different `--platform`, say), give it a new `--tag`.
+- The repositories given pick the images: `--api-repo` (or `API_IMAGE_REPOSITORY`) pushes the
+  api image, `--db-repo` (or `DB_IMAGE_REPOSITORY`) the db image, and both push both under the
+  same tag. They are the only required input, so CI can run the same task. It needs credentials
+  that can push to the repositories.
+
+The functions only change when the digest does: re-applying with a tag that points at the same
+image changes nothing, and a tag can never be moved to point elsewhere.
 
 ## Checks
 

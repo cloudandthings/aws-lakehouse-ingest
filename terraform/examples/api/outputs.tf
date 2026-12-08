@@ -49,8 +49,13 @@ output "dags" {
 }
 
 output "api_repository_url" {
-  description = "Push the bronze_api image here (terraform/README.md)."
+  description = "Push the bronze_api image here: mise run docker:push --api-repo <this> (terraform/README.md)."
   value       = module.platform.api_repository_url
+}
+
+output "images" {
+  description = "The image each kind of function runs: repository URL @ the digest image_tag points at."
+  value       = { bronze_api = local.bronze_api_image_uri }
 }
 
 output "functions" {

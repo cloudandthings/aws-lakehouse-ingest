@@ -58,8 +58,9 @@ module "inventory" {
   create_function_role      = true
   create_state_machine_role = true
 
-  # The bronze_db image is linux/amd64 only. memory_mb defaults to 1024 for db.
-  function = { image_uri = "${module.platform.db_repository_url}:${var.image_tag}" }
+  # The pushed bronze_db image, pinned by digest (platform.tf); it is linux/amd64 only.
+  # memory_mb defaults to 1024 for db.
+  function = { image_uri = local.bronze_db_image_uri }
 
   # One ingestion against the database at a time, whichever table: the size of the Airflow
   # pool every pipeline's ingest task runs in (and the shared function's reserved concurrency).

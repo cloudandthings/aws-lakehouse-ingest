@@ -16,7 +16,7 @@ Documentation: README.md is the only documentation in the repo root besides this
 
 ## Commands
 
-Tooling (Python 3.13, uv, Temurin 21 for Spark, Terraform and tflint for `tf:*`) is pinned in `mise.toml`. Tasks are bash scripts in `.mise/tasks/`; the path is the task name (`.mise/tasks/docker/build` → `docker:build`, `test/_default` → `test`). Add new tasks there as executable bash files with `#MISE description=...` headers (and `#USAGE` for flags). Don't add inline `[tasks]` to `mise.toml`.
+Tooling (Python 3.13, uv, Temurin 21 for Spark, Terraform and tflint for `tf:*`, the AWS CLI for `docker:push`) is pinned in `mise.toml`. Tasks are bash scripts in `.mise/tasks/`; the path is the task name (`.mise/tasks/docker/build` → `docker:build`, `test/_default` → `test`). Add new tasks there as executable bash files with `#MISE description=...` headers (and `#USAGE` for flags). Don't add inline `[tasks]` to `mise.toml`.
 
 ```sh
 mise install                               # tools
@@ -30,9 +30,10 @@ mise run check                             # lint + test
 mise run lock:check                        # fail on stale uv.lock or deploy/docker/*.lock (CI runs it)
 mise run silver:package                    # build/silver/silver_glue.zip (silver + bronze.common), silver_job.py, maintenance_job.py
 mise run silver:args cfg.json --mode full --partition-date 2026-01-02   # print Glue job arguments
-mise run docker:lock                       # regenerate deploy/docker/requirements-api.lock from uv.lock (--db: requirements-db.lock)
-mise run docker:build                      # lock + image (-t tag, -p linux/arm64|linux/amd64; --db: bronze_db image, amd64 only)
-mise run docker:smoke                      # build + invoke via Lambda Runtime Interface Emulator (--db: bronze_db image)
+mise run docker:lock                       # regenerate deploy/docker/requirements-{api,db}.lock from uv.lock (--api / --db: just one)
+mise run docker:build                      # lock + both images (--api / --db: one, then -t tag, -p linux/arm64|linux/amd64; db is amd64 only)
+mise run docker:smoke                      # build + invoke both images via Lambda Runtime Interface Emulator (--api / --db: one)
+mise run docker:push --api-repo <url>      # build + push to ECR, print the tag for `terraform apply -var image_tag=` (--db-repo <url> for the db image, both for both; -t, -p)
 mise run test:integration                  # bronze_db against docker-compose engines (-m integration; plain `test` skips them)
 mise run test:integration --image          # same suite through the emulator in the db image (adds Oracle)
 mise run test:integration --inside         # pytest inside the image on the compose network (Oracle ConnectorX spikes, Db2 off x86_64)
