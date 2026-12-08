@@ -151,7 +151,7 @@ jobs:
   image-api:
     # Build only, no smoke test: scripts/smoke_image.py serves the fake API on 127.0.0.1,
     # which a container on a Linux host cannot reach through host-gateway (it works on
-    # Docker Desktop). Run `mise run docker:smoke` locally. Native arm64 runner, the
+    # Docker Desktop). Run `mise run docker:smoke --api` locally. Native arm64 runner, the
     # image's Lambda architecture.
     needs: changes
     if: needs.changes.outputs.all == 'true'
@@ -161,7 +161,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d # v5.2.9
-      - run: mise run docker:build
+      - run: mise run docker:build --api
 
   image-db:
     needs: changes

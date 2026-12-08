@@ -10,8 +10,8 @@
 #
 # The database flavour of the same is ../db. Concepts: docs/terraform.md.
 #
-# A function needs its image in ECR before it can be created, so the first apply is two-phase
-# (terraform/README.md).
+# A function needs its image in ECR before it can be created, so the first apply is two-phase:
+# the platform alone, then `mise run docker:push`, then everything (terraform/README.md).
 
 # STEP 1 — the lake platform: created ONCE per environment, shared by every source.
 #
@@ -43,6 +43,20 @@ module "platform" {
   # Every component can be created (default) or brought in, e.g. an existing bucket:
   #   create_bucket        = false
   #   existing_bucket_name = "my-existing-lake"
+}
+
+# The image every api data source's function runs, pinned by digest (docs/orchestration/design.md
+# O18). `mise run docker:push --api-repo` builds and pushes it and prints its tag, which you pass
+# as image_tag (terraform/README.md "Deploying an example"). The lookup turns the tag into the
+# digest it points at: a plan fails here, before anything changes, when the tag was never pushed,
+# and a function changes only when its image does.
+data "aws_ecr_image" "bronze_api" {
+  repository_name = module.platform.api_repository_name
+  image_tag       = var.image_tag
+}
+
+locals {
+  bronze_api_image_uri = "${module.platform.api_repository_url}@${data.aws_ecr_image.bronze_api.image_digest}"
 }
 
 # Alarms (Lambda errors, failed state machines, broken API pages) go here.

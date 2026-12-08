@@ -45,9 +45,9 @@ writable) and turn dlt telemetry off.
 `deploy/docker/Dockerfile.api` builds the api image (arm64 or x86_64):
 
 ```sh
-mise run docker:lock             # deploy/docker/requirements-api.lock from uv.lock
-mise run docker:build            # lock + image (-t tag, -p linux/arm64|linux/amd64)
-mise run docker:smoke            # invoked through the Lambda emulator
+mise run docker:lock --api       # deploy/docker/requirements-api.lock from uv.lock
+mise run docker:build --api      # lock + image (-t tag, -p linux/arm64|linux/amd64)
+mise run docker:smoke --api      # invoked through the Lambda emulator
 ```
 
 One **x86_64** image holds every driver (`deploy/docker/Dockerfile.db`, about 1.2-1.5 GB):
@@ -65,8 +65,40 @@ mise run docker:smoke --db       # drivers, Instant Client, SQLite on both backe
 
 What goes into the db image, and why, is in [db/design.md](db/design.md#packaging).
 
+Without `--api` or `--db`, each `docker:*` task does both images (`--all`): `docker:lock` exports
+both lock files, and `docker:build` and `docker:smoke` run the api image, then the db one, at
+their default tags (`--tag` needs `--api` or `--db`; `--platform` with `--all` can only be
+`linux/amd64`).
+
 CI builds the api image on an arm64 runner and builds and smoke-tests the db image; the api
-smoke test runs locally only ([testing.md](testing.md#ci)).
+smoke test runs locally only ([testing.md](testing.md#ci)). CI pushes nothing.
+
+`docker:build` turns off provenance and SBOM attestations (`--provenance=false --sbom=false`):
+with them, Docker's containerd image store pushes an image index carrying attestation
+manifests rather than a single image manifest, which is what Lambda takes.
+
+### Pushing to ECR
+
+```sh
+mise run docker:push --api-repo <api_repository_url>   # -p linux/amd64 for x86_64 functions
+mise run docker:push --db-repo <db_repository_url>
+mise run docker:push --api-repo <url> --db-repo <url>  # both, under one tag
+```
+
+`docker:push` pushes the image of each repository given. It builds each with `docker:build`, logs in to the repository's registry with
+the AWS CLI (pinned in `mise.toml`, installed on first use), pushes it and prints the tag and
+digest. The tag defaults to `<commit date>-<short sha>` of `HEAD`, and the task refuses to pick
+one for a work tree with uncommitted changes (`--tag` names such a build). A tag already in the
+repository is not rebuilt: the repositories are immutable-tagged, so it can only be the image
+pushed before. The examples look the tag up with `data "aws_ecr_image"` and run the function on
+`<repository>@<digest>`; the first-run order and later deploys are in
+[terraform/README.md](../terraform/README.md#deploying-an-example), and the decision in
+[orchestration/design.md](orchestration/design.md) O18.
+
+The credentials need `ecr:GetAuthorizationToken` and, on the repository,
+`ecr:DescribeImages`, `ecr:BatchCheckLayerAvailability`, `ecr:InitiateLayerUpload`,
+`ecr:UploadLayerPart`, `ecr:CompleteLayerUpload`, `ecr:PutImage` and
+`ecr:BatchGetImage`.
 
 ## Memory sizing
 

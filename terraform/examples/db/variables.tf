@@ -16,7 +16,7 @@ variable "name_prefix" {
 }
 
 variable "image_tag" {
-  description = "Tag of the bronze_db image (linux/amd64) pushed to the platform's ECR repository."
+  description = "Tag of the bronze_db image (linux/amd64) in the platform's ECR repository: what `mise run docker:push --db-repo` prints. The functions run the digest it points at."
   type        = string
 }
 

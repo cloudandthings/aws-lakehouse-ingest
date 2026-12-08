@@ -62,6 +62,11 @@ run "create_all" {
   }
 
   assert {
+    condition     = output.api_repository_name == "test-bronze-api" && output.db_repository_name == "test-bronze-db"
+    error_message = "The created repositories' names are output, for the examples' image digest lookup."
+  }
+
+  assert {
     condition     = aws_glue_catalog_database.silver[0].name == "silver" && output.database_name == "silver"
     error_message = "The created Glue database is `silver`: silver.job writes there."
   }
@@ -288,6 +293,11 @@ run "bring_all" {
   assert {
     condition     = length(aws_ecr_repository.this) == 0 && output.api_repository_url != null && output.db_repository_url != null
     error_message = "Existing repositories are looked up, not created; their URLs are output."
+  }
+
+  assert {
+    condition     = output.api_repository_name == "shared-bronze-api" && output.db_repository_name == "shared-bronze-db"
+    error_message = "An existing repository's name is output as given."
   }
 
   assert {

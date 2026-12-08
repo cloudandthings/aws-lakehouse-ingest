@@ -1,13 +1,25 @@
 #!/usr/bin/env bash
-#MISE description="Export the pinned, hashed requirements a Lambda image installs"
-#USAGE flag "--db" help="Export deploy/docker/requirements-db.lock (bronze_db image) instead of deploy/docker/requirements-api.lock"
+#MISE description="Export the pinned, hashed requirements the Lambda images install (both by default, or --api / --db)"
+#USAGE flag "--all" help="Export both lock files (the default)"
+#USAGE flag "--api" help="Export only deploy/docker/requirements-api.lock (bronze_api image)"
+#USAGE flag "--db" help="Export only deploy/docker/requirements-db.lock (bronze_db image)"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 
-# No sources/outputs caching: the output depends on --db, and uv export takes under a second.
-if [[ "${usage_db:-false}" == "true" ]]; then
+selected=0
+for f in "${usage_all:-false}" "${usage_api:-false}" "${usage_db:-false}"; do
+  [[ "$f" == "true" ]] && selected=$((selected + 1))
+done
+if ((selected > 1)); then
+  echo "docker:lock: pass at most one of --all, --api, --db" >&2
+  exit 2
+fi
+
+# No sources/outputs caching: the output depends on the flags, and uv export takes under a second.
+if [[ "${usage_db:-false}" != "true" ]]; then
+  uv export --no-dev --no-emit-project --extra aws --format requirements-txt -o deploy/docker/requirements-api.lock
+fi
+if [[ "${usage_api:-false}" != "true" ]]; then
   # The db image also carries the API's aws extra (Secrets Manager refs)
   uv export --no-dev --no-emit-project --extra aws --extra db --format requirements-txt -o deploy/docker/requirements-db.lock
-else
-  uv export --no-dev --no-emit-project --extra aws --format requirements-txt -o deploy/docker/requirements-api.lock
 fi

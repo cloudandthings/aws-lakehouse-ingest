@@ -1,17 +1,38 @@
 #!/usr/bin/env bash
-#MISE description="Build an image, then invoke it through the Lambda Runtime Interface Emulator"
-#USAGE flag "--db" help="Smoke-test the bronze_db image (drivers, Instant Client, SQLite run on both backends)"
-#USAGE flag "-t --tag <tag>" help="Image tag (default bronze-api:test, or bronze-db:test with --db)" env="IMAGE_TAG"
+#MISE description="Build the images, then invoke them through the Lambda Runtime Interface Emulator (both by default, or --api / --db)"
+#USAGE flag "--all" help="Smoke-test both images (the default): bronze_api, then bronze_db"
+#USAGE flag "--api" help="Smoke-test only the bronze_api image (fake REST API on the host)"
+#USAGE flag "--db" help="Smoke-test only the bronze_db image (drivers, Instant Client, SQLite run on both backends)"
+#USAGE flag "-t --tag <tag>" help="Image tag, with --api or --db only (default bronze-api:test / bronze-db:test)" env="IMAGE_TAG"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 
-# docker:build runs inline rather than via `depends`: it must get the same --db and --tag.
+selected=0
+for f in "${usage_all:-false}" "${usage_api:-false}" "${usage_db:-false}"; do
+  [[ "$f" == "true" ]] && selected=$((selected + 1))
+done
+if ((selected > 1)); then
+  echo "docker:smoke: pass at most one of --all, --api, --db" >&2
+  exit 2
+fi
+
+if [[ "${usage_api:-false}" != "true" && "${usage_db:-false}" != "true" ]]; then
+  if [[ -n "${usage_tag:-}" ]]; then
+    echo "docker:smoke --all: --tag names one image; pass --api or --db with it" >&2
+    exit 2
+  fi
+  mise run docker:smoke --api
+  mise run docker:smoke --db
+  exit 0
+fi
+
+# docker:build runs inline rather than via `depends`: it must get the same --api / --db and --tag.
 if [[ "${usage_db:-false}" == "true" ]]; then
   tag="${usage_tag:-bronze-db:test}"
   mise run docker:build --db --tag "$tag"
   uv run python scripts/smoke_db_image.py "$tag"
 else
   tag="${usage_tag:-bronze-api:test}"
-  mise run docker:build --tag "$tag"
+  mise run docker:build --api --tag "$tag"
   uv run python scripts/smoke_image.py "$tag"
 fi

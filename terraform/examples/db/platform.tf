@@ -11,8 +11,8 @@
 # docs/terraform.md. Before the first scheduled run, invoke the function with
 # {"mode": "validate"} to check the database side (docs/db/preflight.md).
 #
-# A function needs its image in ECR before it can be created, so the first apply is two-phase
-# (terraform/README.md).
+# A function needs its image in ECR before it can be created, so the first apply is two-phase:
+# the platform alone, then `mise run docker:push`, then everything (terraform/README.md).
 
 # STEP 1 — the lake platform: created ONCE per environment, shared by every source.
 #
@@ -38,6 +38,20 @@ module "platform" {
   name_prefix        = var.name_prefix
   glue_artifacts_dir = var.glue_artifacts_dir # `mise run silver:package` output, uploaded to artifacts/glue/
   dag_bucket         = var.dag_bucket
+}
+
+# The image every db data source's function runs, pinned by digest (docs/orchestration/design.md
+# O18). `mise run docker:push --db-repo` builds and pushes it and prints its tag, which you pass
+# as image_tag (terraform/README.md "Deploying an example"). The lookup turns the tag into the
+# digest it points at: a plan fails here, before anything changes, when the tag was never pushed,
+# and a function changes only when its image does.
+data "aws_ecr_image" "bronze_db" {
+  repository_name = module.platform.db_repository_name
+  image_tag       = var.image_tag
+}
+
+locals {
+  bronze_db_image_uri = "${module.platform.db_repository_url}@${data.aws_ecr_image.bronze_db.image_digest}"
 }
 
 # Alarms (Lambda errors, failed state machines, failed snapshots and backfills) go here.

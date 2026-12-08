@@ -1,6 +1,6 @@
 region             = "af-south-1" # required, no default: where the lake data lives (data residency, e.g. POPIA)
 name_prefix        = "acme-data"
-image_tag          = "2026-11-26-7b89afe"
+image_tag          = "2026-11-26-7b89afe" # what `mise run docker:push` printed
 vpc_id             = "vpc-0123456789abcdef0"
 subnet_ids         = ["subnet-0123456789abcdef0", "subnet-0fedcba9876543210"]
 db_cidr_blocks     = ["10.20.30.40/32"]

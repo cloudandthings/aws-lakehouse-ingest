@@ -71,16 +71,21 @@ The examples make two choices explicit, so a copied example cannot fall back to 
 
 ## Deploying
 
+Images are built and pushed outside Terraform, by `mise run docker:push`; Terraform only looks
+the pushed tag up and pins each function to its digest
+([orchestration/design.md](orchestration/design.md) O18).
+
 The first apply has two phases, because a Lambda needs its image in ECR and ECR is created by
 the platform:
 
 1. `terraform apply -target=module.platform`
-2. Build and push the images (`mise run docker:build`, `--db` for the db image).
-3. `terraform apply` with the image tags.
+2. `mise run docker:push --api-repo <api_repository_url>` (`--db-repo <db_repository_url>` for
+   the db image). It prints the tag.
+3. `terraform apply -var image_tag=<tag>`.
 
 The full commands are in [terraform/README.md](../terraform/README.md#deploying-an-example).
-Images are immutable-tagged, so every build needs a new tag. Later changes are just
-`terraform apply`.
+Later, a code change is `docker:push` then `terraform apply` with the new tag; an HCL change is
+just `terraform apply`.
 
 ### After apply: outside Terraform
 

@@ -16,7 +16,7 @@ variable "name_prefix" {
 }
 
 variable "image_tag" {
-  description = "Tag of the bronze_api image pushed to the platform's ECR repository."
+  description = "Tag of the bronze_api image in the platform's ECR repository: what `mise run docker:push --api-repo` prints. The functions run the digest it points at."
   type        = string
 }
 

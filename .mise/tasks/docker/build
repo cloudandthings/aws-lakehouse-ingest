@@ -1,14 +1,42 @@
 #!/usr/bin/env bash
-#MISE description="Build a Lambda container image (bronze_api, or bronze_db with --db)"
-#USAGE flag "--db" help="Build the bronze_db image (deploy/docker/Dockerfile.db, linux/amd64 only)"
-#USAGE flag "-t --tag <tag>" help="Image tag (default bronze-api:test, or bronze-db:test with --db)" env="IMAGE_TAG"
-#USAGE flag "-p --platform <platform>" help="Must match the function's architecture (default linux/arm64; --db is linux/amd64 only)" {
+#MISE description="Build the Lambda container images (both by default, or --api / --db)"
+#USAGE flag "--all" help="Build both images (the default): bronze_api, then bronze_db"
+#USAGE flag "--api" help="Build only the bronze_api image (deploy/docker/Dockerfile.api)"
+#USAGE flag "--db" help="Build only the bronze_db image (deploy/docker/Dockerfile.db, linux/amd64 only)"
+#USAGE flag "-t --tag <tag>" help="Image tag, with --api or --db only (default bronze-api:test / bronze-db:test)" env="IMAGE_TAG"
+#USAGE flag "-p --platform <platform>" help="Must match the function's architecture (default linux/arm64 for api; db is linux/amd64 only, so --all takes only linux/amd64)" {
 #USAGE   choices "linux/arm64" "linux/amd64"
 #USAGE }
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 
-# The lock step runs inline rather than via `depends`: it must get the same --db flag.
+selected=0
+for f in "${usage_all:-false}" "${usage_api:-false}" "${usage_db:-false}"; do
+  [[ "$f" == "true" ]] && selected=$((selected + 1))
+done
+if ((selected > 1)); then
+  echo "docker:build: pass at most one of --all, --api, --db" >&2
+  exit 2
+fi
+
+if [[ "${usage_api:-false}" != "true" && "${usage_db:-false}" != "true" ]]; then
+  # --all: check every flag up front, so the db build cannot fail after the api one finished.
+  if [[ -n "${usage_tag:-}" ]]; then
+    echo "docker:build --all: --tag names one image; pass --api or --db with it" >&2
+    exit 2
+  fi
+  if [[ "${usage_platform:-linux/amd64}" != "linux/amd64" ]]; then
+    echo "docker:build --all: the db image is linux/amd64 only; pass --api to build for $usage_platform" >&2
+    exit 2
+  fi
+  platform=()
+  [[ -n "${usage_platform:-}" ]] && platform=(--platform "$usage_platform")
+  mise run docker:build --api ${platform[@]+"${platform[@]}"}
+  mise run docker:build --db ${platform[@]+"${platform[@]}"}
+  exit 0
+fi
+
+# The lock step runs inline rather than via `depends`: it must get the same --api / --db flag.
 if [[ "${usage_db:-false}" == "true" ]]; then
   platform="${usage_platform:-linux/amd64}"
   if [[ "$platform" != "linux/amd64" ]]; then
@@ -20,9 +48,11 @@ if [[ "${usage_db:-false}" == "true" ]]; then
   tag="${usage_tag:-bronze-db:test}"
 else
   platform="${usage_platform:-linux/arm64}"
-  mise run docker:lock
+  mise run docker:lock --api
   dockerfile=deploy/docker/Dockerfile.api
   tag="${usage_tag:-bronze-api:test}"
 fi
 
-docker build -f "$dockerfile" --platform "$platform" -t "$tag" .
+# No provenance or SBOM attestations: with them, a containerd image store pushes an image index
+# with attestation manifests instead of a single image manifest, and Lambda wants the latter.
+docker build -f "$dockerfile" --platform "$platform" --provenance=false --sbom=false -t "$tag" .

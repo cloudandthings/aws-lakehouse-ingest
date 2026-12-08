@@ -56,11 +56,11 @@ module "shopfront" {
   create_state_machine_role = true
 
   # The shared function's settings have defaults (terraform/README.md); image_uri is the only
-  # one you must give. memory_mb is raised here for an API whose largest page needs more than
+  # one you must give: the pushed image, pinned by digest (platform.tf). memory_mb is raised here for an API whose largest page needs more than
   # the api default of 1536 (docs/deployment.md "Memory sizing"). architecture must match the
   # platform the image was built for.
   function = {
-    image_uri    = "${module.platform.api_repository_url}:${var.image_tag}"
+    image_uri    = local.bronze_api_image_uri
     memory_mb    = 2048
     architecture = var.architecture
   }

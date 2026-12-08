@@ -685,6 +685,58 @@ runs of one table race their Iceberg commits.
 - **`max_concurrent_runs = 1` on the shared silver job**. Rejected: it serialises every table's
   silver, not one table's.
 
+### O18. Images are pushed outside Terraform and pinned by digest
+
+**Status:** decided 2026-12-08, built: `mise run docker:push` (`.mise/tasks/docker/push`), the
+`lake_platform` outputs `api_repository_name` / `db_repository_name`, and the examples'
+`data "aws_ecr_image"` lookups (`terraform/examples/*/platform.tf`). Not yet run against a real
+registry.
+
+**The problem.** A function's `image_uri` was `<repository>:<image_tag>`, and the push was a
+hand-run sequence (`docker:build`, `aws ecr get-login-password | docker login`, `docker push`) in
+terraform/README.md. Nothing checked that the tag had been pushed before an apply, and the
+function was bound to a tag rather than to an image.
+
+**The decision.**
+
+- **Build and push stay outside Terraform**, in one mise task: `docker:push --api-repo <url>`
+  and/or `--db-repo <url>` (the repositories given pick the images; `--tag`, `--platform`). It builds
+  through `docker:build` (so the lock files are
+  regenerated first), logs in, pushes, and prints the tag and digest. The default tag is the
+  commit (`<commit date>-<short sha>`); a dirty work tree needs an explicit `--tag`. A tag
+  already in the repository is not rebuilt (immutable tags: it can only be the earlier push), so
+  a re-run for the same commit is a no-op. Being a mise task, CI can run it unchanged
+  (`--api-repo` / `--db-repo` or their environment variables, and push credentials).
+- **Terraform pins the digest.** The examples look `image_tag` up with
+  `data "aws_ecr_image"` and set `image_uri = "<repository>@<digest>"`. A plan fails at the
+  lookup, before anything changes, when the tag was never pushed; a function updates only when
+  the image does. The `data_source` module is unchanged: it still takes any `image_uri`.
+- **The first apply stays two-phase** (`-target=module.platform`, push, apply): ECR is a
+  platform component, and the lookup is outside the target, so it is not read in phase one.
+- **`docker:build` drops provenance and SBOM attestations**, so a containerd image store pushes a
+  single image manifest, not an image index (*researched*, not yet confirmed against Lambda).
+
+*Considered:*
+
+- **Build and push from Terraform** with the community Docker provider (`docker_image` with a
+  `build` block, `docker_registry_image`) or a `terraform_data` + `local-exec`. One apply, no
+  `-target`. Rejected:
+  - Every plan and apply then needs a Docker daemon (and emulation for the other
+    architecture), which rules out remote runners such as Terraform Cloud.
+  - The db image (1.2-1.5 GB, amd64 only) would rebuild inside an apply, under emulation on Apple
+    silicon, and a failed build leaves the apply half done.
+  - The lock export (`docker:lock`) runs outside the provider; the build context hash that
+    decides a rebuild would have to be maintained by hand.
+  - The build arguments that name internal mirrors would land in state.
+  - Each environment's apply would build its own image instead of promoting one digest.
+  - The repo already builds outside and uploads from Terraform for silver (`silver:package`, then
+    `glue_artifacts_dir`).
+- **Tag only, no digest lookup** (the previous state). Rejected: no plan-time check that the
+  image exists, and the function is bound to a name instead of to an image.
+- **Split ECR into a bootstrap stack** to drop `-target`. Deferred: it changes the platform's
+  shape for one first-run step, and `create_*_repository = false` with
+  `existing_*_repository_name` already lets a separate stack own the repositories.
+
 ## Build order
 
 1. Python 3.13 across the repo

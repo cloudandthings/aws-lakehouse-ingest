@@ -13,6 +13,9 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
+  mock_data "aws_ecr_image" {
+    defaults = { image_digest = "sha256:0000000000000000000000000000000000000000000000000000000000000000" }
+  }
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
@@ -22,6 +25,13 @@ mock_provider "aws" {
   mock_resource "aws_sfn_state_machine" {
     defaults = { arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:bronze-api-shopfront-loop" }
   }
+}
+
+# Repository URLs are computed; give the mock the URL the platform would create.
+override_resource {
+  target          = module.platform.aws_ecr_repository.this["api"]
+  override_during = plan
+  values          = { repository_url = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/test-bronze-api" }
 }
 
 # Bucket names are computed; give the mock the name the platform would create.
@@ -43,6 +53,11 @@ variables {
 
 run "plan" {
   command = plan
+
+  assert {
+    condition     = output.images.bronze_api == "123456789012.dkr.ecr.eu-west-1.amazonaws.com/test-bronze-api@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+    error_message = "Functions run the image pinned by the digest image_tag points at, not by the tag."
+  }
 
   assert {
     condition     = jsondecode(output.configs.shopfront__orders).bucket_url == "s3://test-lake/bronze" && jsondecode(output.configs.shopfront__orders).dataset_name == "shopfront"

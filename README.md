@@ -208,8 +208,8 @@ docs/               all other documentation; start at docs/README.md
 
 ## Quick start
 
-Tools (Python 3.13, [uv](https://docs.astral.sh/uv/), Java 21 for Spark, Terraform and
-tflint) and tasks are managed with [mise](https://mise.jdx.dev/). `mise tasks` lists
+Tools (Python 3.13, [uv](https://docs.astral.sh/uv/), Java 21 for Spark, Terraform,
+tflint and the AWS CLI for `docker:push`) and tasks are managed with [mise](https://mise.jdx.dev/). `mise tasks` lists
 them; each is a bash script under `.mise/tasks/`.
 
 ```sh
@@ -223,8 +223,10 @@ mise run test:integration       # bronze_db against docker-compose engines (see 
 mise run silver:package         # build/silver/silver_glue.zip + job scripts for Glue
 mise run silver:args <config.json> --mode full --partition-date 2026-01-02   # print the Glue job arguments
 
-mise run docker:smoke           # api image, invoked through the Lambda emulator (-p linux/amd64 for x86_64)
-mise run docker:smoke --db      # db image (x86_64 only): drivers, Instant Client, SQLite on both backends
+mise run docker:smoke           # both images, invoked through the Lambda emulator
+mise run docker:smoke --api     # api image only
+mise run docker:smoke --db      # db image only (x86_64): drivers, Instant Client, SQLite on both backends
+mise run docker:push --api-repo <ecr-url>   # build and push an image to ECR for a deploy (terraform/README.md)
 mise run tf                     # Terraform fmt/validate/test/lint + rendered configs and DAGs (needs network)
 ```
 
