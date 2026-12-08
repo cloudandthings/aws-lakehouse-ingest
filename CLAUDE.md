@@ -30,6 +30,7 @@ mise run check                             # lint + test
 mise run lock:check                        # fail on stale uv.lock or deploy/docker/*.lock (CI runs it)
 mise run silver:package                    # build/silver/silver_glue.zip (silver + bronze.common), silver_job.py, maintenance_job.py
 mise run silver:args cfg.json --mode full --partition-date 2026-01-02   # print Glue job arguments
+mise run bronze:check <bronze_root> <source_id> <table> <date> <mode> --kind api|db   # what silver would read (--json)
 mise run docker:lock                       # regenerate deploy/docker/requirements-{api,db}.lock from uv.lock (--api / --db: just one)
 mise run docker:build                      # lock + both images (--api / --db: one, then -t tag, -p linux/arm64|linux/amd64; db is amd64 only)
 mise run docker:smoke                      # build + invoke both images via Lambda Runtime Interface Emulator (--api / --db: one)
@@ -71,7 +72,7 @@ Request flow: `handler.handler` → `config.SourceConfig` / `RunRequest` → `pi
 
 ## bronze.common
 
-`src/bronze/common/` holds what bronze_api and bronze_db share and that touches **no dlt internals** (docs/db/design.md D1): `config.strict_builder` (unknown-key-rejecting dataclass builder, raising the package's own `ConfigError`), `config.partition_date`, `layout` (`LAYOUT`, the bronze path template both Lambdas give dlt, and `partition_folder`, which silver_glue reads), `secrets` (`REF_KEYS`, `lookup`, the Secrets Manager cache, `clear_cache`), `handler` (`load_config`, `lambda_budget` with `SAFETY_MARGIN_S`/`MIN_BUDGET_S`, `find_in_chain`), and `metrics` (`emit`, the CloudWatch Embedded Metric Format line both packages' metrics go through). Both packages' `handler`/`config`/`secrets` are thin over it, and both Dockerfiles copy it into the image. Keep dlt-facing code out of it: a dlt behaviour one package relies on must never bind the other.
+`src/bronze/common/` holds what bronze_api and bronze_db share and that touches **no dlt internals** (docs/db/design.md D1): `config.strict_builder` (unknown-key-rejecting dataclass builder, raising the package's own `ConfigError`), `config.partition_date`, `layout` (`LAYOUT`, the bronze path template both Lambdas give dlt, and `partition_folder`, which silver_glue reads), `secrets` (`REF_KEYS`, `lookup`, the Secrets Manager cache, `clear_cache`), `handler` (`load_config`, `lambda_budget` with `SAFETY_MARGIN_S`/`MIN_BUDGET_S`, `find_in_chain`), `metrics` (`emit`, the CloudWatch Embedded Metric Format line both packages' metrics go through), `completeness` (stdlib only: the data-file name pattern, the `_dlt_loads`/`_manifests` folders, `needs_manifest`; silver's readers use it), `landing` (the landing writer for custom ingestion, pyarrow and fsspec only, and the manifest format `bronze.db.manifest` imports) and `check` (the reader behind `mise run bronze:check`). `tests/repo/test_bronze_contract.py` fails if any of it imports dlt. Both packages' `handler`/`config`/`secrets` are thin over it, and both Dockerfiles copy it into the image. Keep dlt-facing code out of it: a dlt behaviour one package relies on must never bind the other.
 
 ## Invariants and dlt gotchas (don't break these)
 
