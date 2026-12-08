@@ -86,7 +86,24 @@ locals {
     dependencies        = ["ingest_route"]
   })
 
-  pipeline_ingest = merge(local.aws_conn, {
+  # Custom ingestion on the operator's own state machine: started with the event as its input,
+  # deferred in the ingest pool and waited for up to its timeout_min. A succeeded execution is a
+  # finished ingestion; draining and retries are the state machine's (no loop beside it).
+  pipeline_custom_sfn = try(local.p.state_machine_arn, null) != null
+
+  pipeline_ingest_custom_sfn = !local.pipeline_custom_sfn ? null : merge(local.aws_conn, {
+    task_id             = "ingest"
+    operator            = local.sfn_operator
+    state_machine_arn   = local.p.state_machine_arn
+    state_machine_input = local.pipeline_event
+    deferrable          = true
+    waiter_delay        = local.waiter_delay_s
+    waiter_max_attempts = ceil(local.p.timeout_min * 60 / local.waiter_delay_s)
+    pool                = local.p.pool
+    dependencies        = [local.pipeline_after]
+  })
+
+  pipeline_ingest_lambda = merge(local.aws_conn, {
     task_id         = "ingest"
     operator        = local.lambda_operator
     function_name   = local.p.function_arn
@@ -97,6 +114,12 @@ locals {
     pool         = local.p.pool
     dependencies = [local.pipeline_after]
   })
+
+  # One of the two (different attribute sets, so picked from a list).
+  pipeline_ingest = concat(
+    local.pipeline_custom_sfn ? [local.pipeline_ingest_custom_sfn] : [],
+    local.pipeline_custom_sfn ? [] : [local.pipeline_ingest_lambda],
+  )[0]
 
   pipeline_ingest_loop = merge(local.pipeline_sfn_base, {
     task_id           = "ingest_loop"
@@ -163,9 +186,9 @@ locals {
         Timeout         = local.p.silver.timeout_min
       }
     },
-    var.airflow.silver_pool == null ? {} : {
-      # No pool by default (O16): max_active_runs = 1 already serialises one pipeline's silver.
-      pool = var.airflow.silver_pool
+    {
+      # One writer per silver table (S13, O8): the pipeline's own one-slot pool.
+      pool = "silver__${var.source_id}__${local.p.name}"
   })
 
   # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.

@@ -63,6 +63,15 @@ output "silver_table" {
   value       = local.silver_config == null && local.custom_silver == null ? null : "silver.${local.source_id}__${var.name}"
 }
 
+output "silver_pool" {
+  description = "The Airflow pool the pipeline's silver task runs in (null without silver): name silver__<source_id>__<name>, slots 1 (one writer per silver table, docs/silver/design.md S13), description. Create it in Airflow with these settings."
+  value = local.silver_config == null && local.custom_silver == null ? null : {
+    name        = "silver__${local.source_id}__${var.name}"
+    slots       = 1
+    description = "Silver writes of ${local.source_id}__${var.name}: one at a time."
+  }
+}
+
 output "silver_job" {
   description = "The pipeline's custom silver Glue job (null unless silver.custom): name, arn, role_arn, script_location, default_arguments, max_retries, max_concurrent_runs, glue_version, worker_type, number_of_workers, timeout (minutes) and connections."
   value = one([for j in module.custom_silver_job : {

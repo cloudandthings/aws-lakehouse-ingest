@@ -181,7 +181,7 @@ caller's own trigger outside these modules.
 
 **Superseded by [O16](#o16-one-pipeline-per-table-grouped-by-data-source)**: one main DAG per
 pipeline with the manual params, trigger DAGs for extra schedules, the ingest pool per data
-source, and no silver pool by default. The task chain and Asset outlets below carry over.
+source, and a silver pool per pipeline (O16). The task chain and Asset outlets below carry over.
 
 Generated as **dag-factory 1.1.0 YAML** by the Terraform module `pipeline` (for either
 kind; the YAML comes from its `_internal/dags` component). For each source:
@@ -202,7 +202,7 @@ Every DAG:
    a windowed-backfill state machine has both (`ingest`, `ingest_windows`), and an
    `ingest_route` branch picks one.
 3. One static **`GlueJobOperator` per silver table**, in parallel (the shared job, or the
-   table's custom job), `trigger_rule: none_failed`, in a per-source **pool of size 1**,
+   table's custom job), `trigger_rule: none_failed`, in a **pool of size 1** (per pipeline from O16),
    sizing in `run_job_kwargs`. The table list is known when Terraform renders the DAG, so
    no `expand` and no XCom.
 4. Each Glue task emits an **Airflow 3 Asset** for its silver table, so downstream (gold)
@@ -525,9 +525,14 @@ references, never values, so it is safe to show in the Airflow UI.
   is the case). *Considered:* a main DAG per schedule (two DAGs could ingest one pipeline at once)
   and one DAG with a combined timetable (an Airflow DAG has one schedule; its runs cannot carry a
   different mode per cron).
-- **No silver pool by default.** Silver runs per pipeline are already serialised by
-  `max_active_runs = 1`, and the per-source silver pool of size 1 (O8) only made unrelated tables
-  wait for each other. An optional `airflow.silver_pool` sets one.
+- **A silver pool per pipeline.** The silver task runs in pool `silver__<source_id>__<name>` with
+  1 slot, so one silver table has one writer at a time, which silver S13 (hard deletes from a keys
+  snapshot) relies on: a keys pipeline's silver task will share its target's pool, so two
+  pipelines never write one table at once, which `max_active_runs = 1` per DAG cannot prevent.
+  The pipeline module outputs it (`silver_pool`: name, slots, description). It is per pipeline,
+  not per source (O8's `silver__<source_id>` pool made unrelated tables wait for each other).
+  `airflow.silver_pool` (an optional shared pool) is removed. *Considered:* no pool, leaning on
+  `max_active_runs = 1` (it serialises one DAG, not two DAGs writing one table).
 - **One DAG file per pipeline**, `<dag_prefix>/<source_id>__<name>.yaml`, holding the main DAG and
   its trigger DAGs (this replaces O10's `dags/<src>.yaml`). Destroying a pipeline deletes its
   file. *Considered:* one file per data source. Rejected: adding or removing a pipeline would
@@ -578,7 +583,7 @@ the variable it is about (O14):
 
 #### Custom ingestion: a supplied function, state machine or zip
 
-*Revised 2026-12-08 (client-fit review, proposed, not built):* custom ingestion became a
+*Revised 2026-12-08 (client-fit review; `state_machine_arn` built, `package` not yet):* custom ingestion became a
 first-class escape hatch for migrated code, not only for auth or pagination; the contract split
 into must and should; a state machine or a supplied zip may stand in for a function ARN; the
 drain loop stays tied to a connection. The original wording is in *Considered*.
@@ -708,7 +713,7 @@ runs of one table race their Iceberg commits.
 *Considered:*
 
 - **A long fixed wait** for every Glue task. Rejected: a lost run would hold its task (and a
-  `silver_pool` slot) for the full fixed wait; deriving the wait from the timeout bounds it by the
+  silver pool slot) for the full fixed wait; deriving the wait from the timeout bounds it by the
   run itself.
 - **`stop_job_run_on_kill` with no reattach**: a retry stops the old run and starts afresh.
   Rejected: it throws away a run that may be about to finish, and needs Airflow 3.3 when

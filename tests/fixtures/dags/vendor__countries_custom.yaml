@@ -88,6 +88,7 @@
     - "__type__": "airflow.sdk.Asset"
       "name": "silver.vendor__countries_raw"
       "uri": "iceberg://glue_catalog/silver/vendor__countries_raw"
+    "pool": "silver__vendor__countries_raw"
     "resume_glue_job_on_retry": true
     "script_args":
       "--bronze_root": "s3://example-bronze-bucket/bronze"

@@ -203,7 +203,7 @@ run "overrides_the_data_sources_defaults" {
   variables {
     data_source = run.data_source_with_defaults
     dag_prefix  = "dags/vendor"
-    airflow     = { silver_pool = "silver", ingest_timeout_min = 60, tags = ["table:orders"] }
+    airflow     = { ingest_timeout_min = 60, tags = ["table:orders"] }
     tags        = { env = "prod", owner = "y" }
   }
 
@@ -214,7 +214,7 @@ run "overrides_the_data_sources_defaults" {
 
   assert {
     condition = (
-      output.airflow.silver_pool == "silver" && output.airflow.ingest_timeout_min == 60
+      output.airflow.ingest_timeout_min == 60
       && output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake"
       && output.airflow.ingest_needed_callable == "lake_airflow.ingest_needed"
     )
@@ -683,8 +683,13 @@ run "silver_task" {
   }
 
   assert {
-    condition     = !contains(keys(yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2]), "pool")
-    error_message = "No silver pool by default: max_active_runs = 1 already serialises one pipeline's silver."
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].pool == "silver__vendor__orders_raw"
+    error_message = "The silver task runs in the pipeline's own pool silver__<source_id>__<name> (one writer per silver table, S13)."
+  }
+
+  assert {
+    condition     = output.silver_pool == { name = "silver__vendor__orders_raw", slots = 1, description = "Silver writes of vendor__orders_raw: one at a time." }
+    error_message = "The pipeline outputs its silver pool: name, 1 slot, description."
   }
 
   assert {
@@ -738,18 +743,13 @@ run "silver_timeout_has_an_upper_bound" {
   expect_failures = [var.silver]
 }
 
-run "silver_pool_and_delivery_overrides" {
+run "delivery_overrides" {
   command = plan
 
   variables {
     data_source = run.data_source_with_defaults
     dag_prefix  = "dags/vendor"
-    airflow     = { silver_pool = "silver", tags = ["table:orders"] }
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].pool == "silver"
-    error_message = "airflow.silver_pool puts the silver task in that pool."
+    airflow     = { tags = ["table:orders"] }
   }
 
   assert {
@@ -776,8 +776,8 @@ run "no_silver_table" {
   }
 
   assert {
-    condition     = output.silver_table == null
-    error_message = "silver = null: no silver table."
+    condition     = output.silver_table == null && output.silver_pool == null
+    error_message = "silver = null: no silver table and no silver pool."
   }
 }
 

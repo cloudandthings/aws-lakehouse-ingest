@@ -248,8 +248,13 @@ run. Worker type, count and timeout go into the run as `run_job_kwargs`, not arg
   (`scd1`, `append`), `quarantine.py`, `maintenance.py` (S11), `job.py` (thin Glue entry
   point), packaged as a zip by a mise task and uploaded by Terraform under `artifacts/`.
 - It may use `bronze.common` only (`config.strict_builder`, `config.partition_date`,
-  `layout.partition_folder`); `bronze.common` stays free of dlt, so the Glue zip does not
-  pull dlt in.
+  `layout.partition_folder`, and `completeness`: the data-file name pattern, the
+  `_dlt_loads` and `_manifests` folders and which loads need a manifest); `bronze.common`
+  stays free of dlt, so the Glue zip does not pull dlt in. The completeness rules live there
+  rather than in the readers so the landing writer and `bronze:check`
+  ([../bronze-contract.md](../bronze-contract.md#landing-writer-and-bronzecheck)) apply the
+  same ones without Spark. Only the listing differs: the readers filter with Spark, the
+  checker with fsspec, and `tests/silver/test_silver_landing.py` asserts they agree.
 - Tests: pyspark 4.1.1 with a **local Iceberg Hadoop catalog** (the
   `iceberg-spark-runtime` jar matching Iceberg 1.11.0) covering every write mode, late
   arrivals, tombstones, the snapshot guard, schema evolution and lazy quarantine.

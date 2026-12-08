@@ -48,7 +48,8 @@ variables {
   dag_bucket         = "airflow-dags"
   glue_artifacts_dir = "../../modules/lake_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
 
-  orders_export_function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:shopfront-orders-export"
+  inventory_sync_state_machine_arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:shopfront-inventory-sync"
+  orders_export_function_arn       = "arn:aws:lambda:eu-west-1:123456789012:function:shopfront-orders-export"
 }
 
 run "plan" {
@@ -77,7 +78,7 @@ run "plan" {
   }
 
   assert {
-    condition     = toset(keys(output.dags)) == toset(["shopfront__orders", "shopfront__products", "shopfront__customers", "shopfront__orders_export", "iceberg_maintenance"])
+    condition     = toset(keys(output.dags)) == toset(["shopfront__orders", "shopfront__products", "shopfront__customers", "shopfront__orders_export", "shopfront__inventory_sync", "iceberg_maintenance"])
     error_message = "One DAG file per table, plus the platform's maintenance DAG."
   }
 
@@ -107,12 +108,12 @@ run "plan" {
   }
 
   assert {
-    condition     = output.pools == { ingest__shopfront = 1 }
-    error_message = "One ingest pool for the data source, sized by max_concurrency."
+    condition     = output.pools == { ingest__shopfront = 1, silver__shopfront__orders = 1, silver__shopfront__products = 1, silver__shopfront__customers = 1, silver__shopfront__orders_export = 1 }
+    error_message = "One ingest pool for the data source, sized by max_concurrency, and one single-slot silver pool per pipeline."
   }
 
   assert {
-    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "shopfront__orders_export", "platform"])
+    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "shopfront__orders_export", "shopfront__inventory_sync", "platform"])
     error_message = "Policies: the data source's, the pipelines with a custom Glue job or custom ingestion, and the platform's (shared silver and maintenance jobs)."
   }
 
@@ -137,5 +138,19 @@ run "plan" {
   assert {
     condition     = !contains(keys(output.configs), "shopfront__orders_export")
     error_message = "A custom pipeline has no standard bronze config to validate."
+  }
+
+  assert {
+    condition = (
+      [for t in yamldecode(output.dags.shopfront__inventory_sync).shopfront__inventory_sync.tasks : t.state_machine_arn if t.task_id == "ingest"] == [var.inventory_sync_state_machine_arn]
+      && [for t in yamldecode(output.dags.shopfront__inventory_sync).shopfront__inventory_sync.tasks : t.deferrable if t.task_id == "ingest"] == [true]
+      && [for t in yamldecode(output.dags.shopfront__inventory_sync).shopfront__inventory_sync.tasks : t.waiter_max_attempts if t.task_id == "ingest"] == [180]
+    )
+    error_message = "inventory_sync starts the operator's state machine, deferred, waiting timeout_min = 180 minutes."
+  }
+
+  assert {
+    condition     = [for s in jsondecode(output.airflow_policies.shopfront__inventory_sync).Statement : s.Sid] == ["StartIngestion", "WatchIngestion"]
+    error_message = "The state-machine pipeline's policy lets Airflow start and watch its executions."
   }
 }

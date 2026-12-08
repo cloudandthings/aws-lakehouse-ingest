@@ -298,3 +298,34 @@ module "shopfront_orders_export" {
     mode = "incremental" # your function decides what each mode means
   }
 }
+
+# --- inventory_sync: custom ingestion on your own state machine ------------------------------
+# Ingestion you already run as a Step Functions state machine (a migrated job, a fan-out over
+# warehouses) is started as it is: the DAG starts an execution with the standard custom event
+# as its input, deferred, in the ingest pool, and waits up to timeout_min; a succeeded execution
+# is a finished ingestion. Draining, retries and anything else inside are the state machine's,
+# so loop = true is rejected here. Bronze only (no silver).
+module "shopfront_inventory_sync" {
+  source = "../../modules/pipeline"
+
+  data_source = module.shopfront
+  name        = "inventory_sync"
+
+  bronze = {
+    custom = {
+      # Yours, like its role and everything it calls. Terraform grants only Airflow
+      # (output airflow_policies) StartExecution on it and DescribeExecution on its executions.
+      state_machine_arn = var.inventory_sync_state_machine_arn
+      # How long the DAG waits for the execution, in minutes.
+      timeout_min = 180
+      config = {
+        warehouses = ["north", "south"]
+      }
+    }
+  }
+
+  schedule = {
+    cron = "0 3 * * *"
+    mode = "full"
+  }
+}

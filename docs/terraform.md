@@ -25,6 +25,7 @@ beside them. Terraform then:
 | DAGs | `<source_id>__<name>` (main), `<source_id>__<name>__<key>` per extra schedule |
 | DAG file | `dags/<source_id>__<name>.yaml` |
 | Airflow pool | `ingest__<source_id>` (`max_concurrency` slots: ingestions at once against the data source) |
+| Airflow silver pool | `silver__<source_id>__<name>` (1 slot: one silver writer per table; the pipeline's `silver_pool` output) |
 | dlt pipeline name | `<source_id>__<name>` (derived) |
 | Lambda | `bronze-api-<source_id>` / `bronze-db-<source_id>` (underscores become dashes) |
 
@@ -39,7 +40,7 @@ run already active queues the next):
 
 1. **`ingest_needed`** skips ingestion for a past `run_date`, so a re-run of an old date only
    re-runs silver.
-2. **`ingest`** invokes the Lambda with the run's mode, dates and the pipeline's bronze config. With
+2. **`ingest`** invokes the Lambda (a custom pipeline may instead name its own `state_machine_arn` with `timeout_min`: `ingest` starts it with the same event as its input, deferred, in the ingest pool, and a succeeded execution is a finished ingestion; `loop` is rejected beside it) with the run's mode, dates and the pipeline's bronze config. With
    `loop`, `ingest_loop` starts the drain-loop state machine and waits for it; a db pipeline may
    instead start the paged-snapshot (`ingest_snapshot`) or windowed-backfill (`ingest_windows`)
    state machine. `ingest_route` picks among them from the run's params. All take a slot in the

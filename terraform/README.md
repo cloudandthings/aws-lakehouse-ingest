@@ -137,7 +137,7 @@ functions, bronze datasets and silver tables.
 | `snapshot_state_machine`, `backfill_state_machine` | db only: `{ max_concurrency }` (4) builds the paged-snapshot or the windowed-backfill state machine on the parallel function; a pipeline's `page_size` or a manual backfill with `windows` starts it. `max_concurrency` bounds the pages or windows in flight, so the load on the database |
 | `max_concurrency` | Source protection: ingestions at once against the data source (default 1; null: unlimited). The size of the Airflow pool and the shared function's reserved concurrency |
 | `extra_secret_ids`, `kms_key_arns` | Secrets beyond the `{"secret_id"}` references found directly under `client.auth` / `client.headers` / `connection`; customer managed keys the function needs beyond the lake's `kms_key_arn` (granted already; one listed in both is granted once) |
-| `dag_bucket`, `dag_prefix`, `airflow` | Defaults for its pipelines (each may override): where DAG files are written (`dag_prefix` default `dags`), and `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable`, `ingest_route_callable`, `ingest_timeout_min` (720), `aws_conn_id`, `silver_pool` |
+| `dag_bucket`, `dag_prefix`, `airflow` | Defaults for its pipelines (each may override): where DAG files are written (`dag_prefix` default `dags`), and `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable`, `ingest_route_callable`, `ingest_timeout_min` (720), `aws_conn_id` |
 | `create_function_role`, `existing_function_role_arn`, `create_state_machine_role`, `existing_state_machine_role_arn`, `alarm_actions`, `tags` | [Roles and alarms below](#what-a-data-source-encodes) |
 
 The outputs the pipelines read are `function`, `drain_loop`, `snapshot_state_machine`,
@@ -154,7 +154,7 @@ machines (null without a connection).
 |---|---|
 | `data_source` | The `data_source` module (`data_source = module.<source_id>`): its source_id, kind, lake, shared function, pool and defaults |
 | `name` | The table: the bronze folder `<source_id>/<name>/`, the dlt pipeline name and DAG `<source_id>__<name>`, the silver table and Asset `silver.<source_id>__<name>`. `^[a-z][a-z0-9_]*$` with no `__`. Never configurable otherwise: an override would let two pipelines share dlt state |
-| `bronze` | Exactly one of `standard` (one entry of the bronze config's `resources` (api) or `tables` (db), without `name`; run by the data source's shared function) or `custom` (`{ function_arn, timeout_s, config }`: your own Lambda function, [docs/bronze-contract.md](../docs/bronze-contract.md#custom-ingestion); no `page_size` or `windows`) |
+| `bronze` | Exactly one of `standard` (one entry of the bronze config's `resources` (api) or `tables` (db), without `name`; run by the data source's shared function) or `custom` (exactly one of `{ function_arn, timeout_s, config }`, your own Lambda function, or `{ state_machine_arn, timeout_min, config }`, your own Step Functions state machine started with the event as its input and waited for, deferred, up to `timeout_min`; [docs/bronze-contract.md](../docs/bronze-contract.md#custom-ingestion); no `page_size` or `windows`, and no `loop` beside a state machine) |
 | `silver` | Null (bronze only), or exactly one of `config` (the silver config document, run by the lake's shared silver job; `source_id`, `table` and `kind` are filled in; each rendered config must stay under 100000 bytes of base64, Glue's argument limit is 260 KB; needs the platform's `create_silver_job = true`) or `custom` (`{ script, arguments, role_arn, max_retries, config, glue_version, worker_type, number_of_workers, timeout_min, connections, max_concurrency }`: the pipeline's own Glue job `silver-<source_id>-<name>` running your script, silver design S1; the Glue settings default to the lake's (`timeout_min` 60, `max_concurrency` 2) and the DAG waits for `timeout_min`; a `--extra-py-files` in `arguments` is appended after `silver_glue.zip`; the script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`) |
 | `schedule` | Null (manual runs only), or `{ cron, timezone, mode, loop, page_size }`. `mode` is `incremental` (needs `incremental` / `cursor` in `bronze.standard`) or `full`; a backfill is a manual run. `loop = true` (incremental only; api: `sorted_ascending`): ingest through the data source's drain loop, else one Lambda invocation. db `page_size` (mode `full`, standard ingestion): a paged snapshot. Any other attribute is an error |
 | `extra_schedules` | `{ <key> = { cron, timezone, mode, loop, page_size } }`: more schedules for the table. Each renders a trigger DAG `<source_id>__<name>__<key>` that starts the main DAG with conf `{ mode, loop, page_size }` (`loop` when anything loops, `page_size` when set); the main DAG's `max_active_runs = 1` queues the triggered run behind an active one |
@@ -223,7 +223,7 @@ for a past `run_date`) are runs of the main DAG with these params.
    (shipped with the Airflow scaffolding, [docs/orchestration/airflow.md](../docs/orchestration/airflow.md)). It skips only the ingest tasks (`ignore_downstream_trigger_rules: false`).
 2. `ingest_route` (only when the pipeline can loop, page or window): a `BranchPythonOperator` calling
    `ingest_route_callable`, which picks one of the next tasks from the run's params.
-3. `ingest`: `LambdaInvokeFunctionOperator` on the shared function (the pipeline's own for `bronze.custom`)
+3. `ingest`: `LambdaInvokeFunctionOperator` on the shared function (the pipeline's own for `bronze.custom.function_arn`; for `state_machine_arn`, `StepFunctionStartExecutionOperator` on it, deferred, waiting `timeout_min`, in the ingest pool)
    with `{"source_id", "mode", "window_start", "window_end", "partition_date", "config"}` (a read timeout a
    minute past the function timeout, no botocore retries). `ingest_loop`: a deferrable
    `StepFunctionStartExecutionOperator` on the drain loop with `{"event": {...}}`. db: `ingest_snapshot`
@@ -234,7 +234,7 @@ for a past `run_date`) are runs of the main DAG with these params.
    `--pipeline_config` (base64), `--mode`, `--partition_date`, `--bronze_root`, `--warehouse`;
    `run_job_kwargs`: `WorkerType`, `NumberOfWorkers`, `Timeout` from the config's `glue` (a custom job
    keeps its own sizing). It emits an Asset `silver.<source_id>__<name>` (URI
-   `iceberg://glue_catalog/silver/<source_id>__<name>`). No pool unless `airflow.silver_pool` is set.
+   `iceberg://glue_catalog/silver/<source_id>__<name>`). The task runs in the pipeline's pool `silver__<source_id>__<name>` (1 slot: one writer per silver table, S13); the `silver_pool` output carries it.
 
 A `run_date` earlier than the date of the run's own `run_after` skips ingestion and re-runs silver for
 that date's bronze (O5).
@@ -244,7 +244,7 @@ that date's bronze (O5).
 The Airflow role lives outside this repo. The data source's `airflow_policy_json` is the policy it needs
 for the shared function and state machines: `lambda:InvokeFunction` on the function, `states:StartExecution`
 on the drain loop and, for db, the snapshot and backfill state machines, and `states:DescribeExecution` on
-their executions. A pipeline's `airflow_policy_json` covers what is its own: a custom function, and a custom
+their executions. A pipeline's `airflow_policy_json` covers what is its own: a custom function (or `states:StartExecution` on a custom state machine and `states:DescribeExecution` on its executions), and a custom
 Glue job (`glue:StartJobRun`, `GetJobRun`, `GetJobRuns`, `GetJob`, `BatchStopJobRun`, what `GlueJobOperator`
 calls). The lake's shared silver job is the platform's to grant: `lake_platform`'s
 `platform_airflow_policy_json` (with the maintenance job). The parallel function is never in a policy:

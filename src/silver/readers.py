@@ -1,7 +1,8 @@
 """Bronze readers: exactly one `{table, partition_date, mode}` folder, complete loads only.
 
 The bronze dataset of a silver config is `<bronze_root>/<source_id>` (SilverConfig.bronze_dataset).
-Layout and completeness: docs/bronze-contract.md.
+Layout and completeness: docs/bronze-contract.md. The completeness rules (file name, marker folders, which
+loads need a manifest) are `bronze.common.completeness`, shared with the landing writer and `bronze:check`.
 """
 
 from __future__ import annotations
@@ -13,10 +14,11 @@ from pyspark.sql import Column, DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.types import DataType, StringType, TimestampNTZType, TimestampType
 
+from bronze.common.completeness import LOAD_ID_FROM_FILE, loads_folder, manifests_folder, needs_manifest
+
 from .clean import before_expr, cast, clean, expr_input
 from .config import ApiColumn, DbColumn, SilverConfig
 
-LOAD_ID_FROM_FILE = r"/([0-9]+\.[0-9]+)\.[^/]+\.parquet$"  # {load_id}.{file_id}.parquet
 # Metadata columns every reader adds; `_landed_at` orders re-landed copies and is not written by scd1/append
 BRONZE_LOAD_ID = "_bronze_load_id"
 LANDED_AT = "_landed_at"
@@ -76,7 +78,7 @@ def exists(spark: SparkSession, path: str) -> bool:
 
 def completed_load_ids(spark: SparkSession, root: str) -> DataFrame:
     """Load ids dlt marked complete (`_dlt_loads`, status 0). dlt writes the entry only when a load finishes."""
-    path = f"{root}/_dlt_loads"
+    path = loads_folder(root)
     if not exists(spark, path):
         return spark.createDataFrame([], "load_id string")
     return spark.read.json(path).where(F.col("status") == 0).select("load_id").distinct()
@@ -84,7 +86,7 @@ def completed_load_ids(spark: SparkSession, root: str) -> DataFrame:
 
 def manifest_load_ids(spark: SparkSession, root: str, table: str) -> DataFrame:
     """Load ids listed by any `_manifests/<table>/*.json`: the loads of complete `full` snapshots."""
-    path = f"{root}/_manifests/{table}"
+    path = manifests_folder(root, table)
     if not exists(spark, path):
         return spark.createDataFrame([], "load_id string")
     manifests = spark.read.option("multiLine", True).json(f"{path}/*.json")
@@ -105,7 +107,7 @@ def read_bronze(spark: SparkSession, bronze_root: str, cfg: SilverConfig, mode: 
         .withColumn(BRONZE_LOAD_ID, F.regexp_extract(F.col("_metadata.file_path"), LOAD_ID_FROM_FILE, 1))
     )
     root = cfg.bronze_dataset(bronze_root)
-    if cfg.kind == "db" and mode == "full":
+    if needs_manifest(cfg.kind, mode):
         done = manifest_load_ids(spark, root, cfg.table)
     else:
         done = completed_load_ids(spark, root)
