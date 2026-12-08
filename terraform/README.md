@@ -29,7 +29,8 @@ examples/              one environment each, commented step by step (docs/terraf
                        silver with cleaning, scd2 and scd1, a custom silver job
   db/                  kind db, inventory (Postgres): a data_source and one pipeline per table: stock_movements
                        (incremental loop + a weekly paged snapshot through extra_schedules), warehouses (nightly
-                       full), silver with cleaning, append and scd2, windowed backfill
+                       full) and warehouses_keys (a keys pipeline: weekly hard-delete detection for warehouses),
+                       silver with cleaning, append and scd2, windowed backfill
 ```
 
 Author a source with `data_source` and one `pipeline` per table; the `_internal/` components
@@ -152,18 +153,19 @@ machines (null without a connection).
 
 | Input | Meaning |
 |---|---|
-| `data_source` | The `data_source` module (`data_source = module.<source_id>`): its source_id, kind, lake, shared function, pool and defaults |
+| `data_source` | The `data_source` module (`data_source = module.<source_id>`): its source_id, kind, lake, shared function, pool and defaults. Not with `keys_of`, which takes its target's |
 | `name` | The table: the bronze folder `<source_id>/<name>/`, the dlt pipeline name and DAG `<source_id>__<name>`, the silver table and Asset `silver.<source_id>__<name>`. `^[a-z][a-z0-9_]*$` with no `__`. Never configurable otherwise: an override would let two pipelines share dlt state |
 | `bronze` | Exactly one of `standard` (one entry of the bronze config's `resources` (api) or `tables` (db), without `name`; run by the data source's shared function) or `custom` (exactly one of `{ function_arn, timeout_s, config }`, your own Lambda function, `{ package, timeout_s, config }`, the same function deployed by the pipeline from a zip (`package = { zip_path, zip_sha256, handler, runtime, role_arn, memory_mb?, architecture?, environment?, vpc? }`; the policy for `role_arn` is the `custom_ingest_role_policy_json` output), or `{ state_machine_arn, timeout_min, config }`, your own Step Functions state machine started with the event as its input and waited for, deferred, up to `timeout_min`; [docs/bronze-contract.md](../docs/bronze-contract.md#custom-ingestion); no `page_size` or `windows`, and no `loop` beside a state machine) |
 | `silver` | Null (bronze only), or exactly one of `config` (the silver config document, run by the lake's shared silver job; `source_id`, `table` and `kind` are filled in; each rendered config must stay under 100000 bytes of base64, Glue's argument limit is 260 KB; needs the platform's `create_silver_job = true`) or `custom` (`{ script, arguments, role_arn, max_retries, config, glue_version, worker_type, number_of_workers, timeout_min, connections, max_concurrency }`: the pipeline's own Glue job `silver-<source_id>-<name>` running your script, silver design S1; the Glue settings default to the lake's (`timeout_min` 60, `max_concurrency` 2) and the DAG waits for `timeout_min`; a `--extra-py-files` in `arguments` is appended after `silver_glue.zip`; the script is uploaded to `<artifacts_prefix>/glue/pipelines/<source_id>/`) |
 | `schedule` | Null (manual runs only), or `{ cron, timezone, mode, loop, page_size }`. `mode` is `incremental` (needs `incremental` / `cursor` in `bronze.standard`) or `full`; a backfill is a manual run. `loop = true` (incremental only; api: `sorted_ascending`): ingest through the data source's drain loop, else one Lambda invocation. db `page_size` (mode `full`, standard ingestion): a paged snapshot. Any other attribute is an error |
 | `extra_schedules` | `{ <key> = { cron, timezone, mode, loop, page_size } }`: more schedules for the table. Each renders a trigger DAG `<source_id>__<name>__<key>` that starts the main DAG with conf `{ mode, loop, page_size }` (`loop` when anything loops, `page_size` when set); the main DAG's `max_active_runs = 1` queues the triggered run behind an active one |
+| `keys_of` | Makes this a keys pipeline (hard deletes, silver design S13): `keys_of = module.<pipeline>`, the table whose deleted rows it finds. `data_source`, `bronze` and `silver` are derived from the target and rejected beside it. Its bronze is a `full` landing of only the target's key columns (its `table`, `schema`, `where`, `backend`, `primary_key`; no cursor) on the target's data source; its silver is the [keys form](../docs/silver/configuration.md#the-keys-form-deletes_of) over the target's key columns, tombstoning keys missing from the snapshot; its silver task runs in the target's silver pool. The target must be a standard db ingestion (no `query`, no integer cursor) with shared-job `scd2` silver. `schedule` and `extra_schedules` take mode `full` only, with no `page_size`, `windows` or `loop` |
 | `dag` | Null (the generated YAML), or `{ custom = "<path to a .py file>" }`: your own DAG file, uploaded as `<dag_prefix>/<source_id>__<name>.py` instead, with the pipeline's spec beside it as `<source_id>__<name>.json` for `lake_airflow.pipeline_tasks` ([docs/orchestration/airflow.md](../docs/orchestration/airflow.md#a-custom-dag)). Its DAG id must be `<source_id>__<name>`. Not with `extra_schedules` |
 | `dag_bucket`, `dag_prefix`, `airflow`, `tags` | Overrides of the data source's defaults (`tags` and `airflow.tags` merge) |
 
 Outputs: `bronze_config` (the rendered bronze config of a standard pipeline, db also
 `parallel_bronze_config` under `<source_id>__<name>_parallel`), `silver_config`, `silver_table`,
-`silver_job` (a custom job), `schedule`, `extra_schedules`, `dag_ids`, `dag_yaml` (null with `dag.custom`),
+`silver_job` (a custom job), `keys_target` (what a keys pipeline derives from this one), `schedule`, `extra_schedules`, `dag_ids`, `dag_yaml` (null with `dag.custom`),
 `dag_key`, `dag_s3_uri`, `dag_spec` (the spec, JSON), `dag_spec_key`, `dag_spec_s3_uri`, `dag_custom` (the
 custom DAG file's content), `dag_bucket`,
 `dag_prefix`, `airflow`, `tags` and `airflow_policy_json` (the pipeline's own: its custom function or Glue
@@ -185,7 +187,7 @@ What differs between environments is an ordinary Terraform variable used inside 
 (`base_url = var.shopfront_base_url`), set in each environment's `terraform.tfvars`. Secrets
 are never values: they are `{ secret_id, key }` references, resolved at run time.
 
-**Validation.** Every rule on `bronze`, `silver`, `schedule`, `extra_schedules` and the data
+**Validation.** Every rule on `bronze`, `silver`, `keys_of`, `schedule`, `extra_schedules` and the data
 source's inputs is a variable validation: a wrong input fails `plan` with that one error, naming the input,
 and nothing that reads it is evaluated (a `.tftest.hcl` names the variable in `expect_failures`). Terraform
 checks shape only: `config.py` judges the rendered `bronze_config` and `silver_config` outputs (`tf:configs`

@@ -141,6 +141,9 @@ locals {
   )
 
   # The shared job's sizing: the silver config's `glue` (decoded once; a custom job's config is its script's).
+  # The silver table the run writes: the pipeline's own, or its keys pipeline's target's.
+  pipeline_silver_table = coalesce(try(local.p.silver.table, null), local.p.name)
+
   pipeline_silver_glue = try(jsondecode(local.p.silver.config).glue, {})
 
   pipeline_silver = try(local.p.silver, null) == null ? null : merge(local.aws_conn, {
@@ -278,11 +281,12 @@ locals {
     var.airflow.tags,
   ))
 
-  pipeline_dag_id      = "${var.source_id}__${local.p.name}"
-  pipeline_silver_pool = "silver__${local.pipeline_dag_id}"
+  pipeline_dag_id = "${var.source_id}__${local.p.name}"
+  # The silver table the run writes, and its pool: a keys pipeline's are its target's (S13).
+  pipeline_silver_pool = coalesce(try(local.p.silver.pool, null), "silver__${var.source_id}__${local.pipeline_silver_table}")
   pipeline_asset = {
-    name = "silver.${local.pipeline_dag_id}"
-    uri  = "iceberg://glue_catalog/silver/${local.pipeline_dag_id}"
+    name = "silver.${var.source_id}__${local.pipeline_silver_table}"
+    uri  = "iceberg://glue_catalog/silver/${var.source_id}__${local.pipeline_silver_table}"
   }
 
   # The pipeline's spec (O19): everything its main DAG is built from. The generated YAML's main

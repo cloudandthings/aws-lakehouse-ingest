@@ -448,10 +448,18 @@ simply stops appearing. So deletes come from two places only.
   than `snapshot_guard` (default 0.5) times the current live keys, fails the run instead
   of tombstoning. An empty or truncated vendor response must not wipe a table.
 
-Hard deletes in sources that are only loaded incrementally stay invisible; the docs say
-so, and the remedy is a periodic `full` run or a soft-delete column.
+- **Keys pipeline.** A source that hard-deletes rows and records nothing gets a second pipeline
+  that names its target (`keys_of = module.<pipeline>`) and a weekly schedule. Its bronze is a
+  `full` landing of only the target's key columns, with the target's filter; its silver tombstones
+  every key live in the target and missing from that snapshot. Both are derived from the target, so
+  the filter and the key cleaning cannot drift, and the silver task shares the target's one-slot
+  pool so the two never write the table at once. It only tombstones: a recreated key comes back
+  through the target's own run. Terraform: [terraform.md](terraform.md#a-keys-pipeline-hard-deletes).
 
-More: [silver/scd2.md](silver/scd2.md#deletes), [silver/design.md S8](silver/design.md#s8-deletes).
+Hard deletes in sources that are only loaded incrementally stay invisible; the docs say
+so, and the remedies are a keys pipeline, a periodic `full` run or a soft-delete column.
+
+More: [silver/scd2.md](silver/scd2.md#deletes), [silver/design.md S8](silver/design.md#s8-deletes), [S13](silver/design.md#s13-hard-deletes-from-a-keys-snapshot-through-a-keys-pipeline).
 
 ### 3.7 Idempotent, re-runnable transforms
 
@@ -629,7 +637,7 @@ More: [deployment.md](deployment.md#alarms), [db/errors.md](db/errors.md).
 
 | Pattern | Why not here |
 |---|---|
-| Log-based CDC (Debezium, DMS) | Out of scope: extraction is query-based (dlt over SQLAlchemy or ConnectorX on Lambda). Hard deletes are covered by snapshots and `soft_delete` instead |
+| Log-based CDC (Debezium, DMS) | Out of scope: extraction is query-based (dlt over SQLAlchemy or ConnectorX on Lambda). Hard deletes are covered by snapshots, keys pipelines and `soft_delete` instead |
 | Streaming ingestion | Out of scope: everything runs in batches (ingestion schedules down to minutes, silver per run) |
 | Deduplicating in bronze (exactly-once) | With `lag`, dlt state would grow with the lag window; silver's idempotent merge removes repeats anyway |
 | Overwriting bronze partitions (`replace`) | Deletes other modes' partitions and loses the replayable history |

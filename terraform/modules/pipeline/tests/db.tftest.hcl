@@ -486,3 +486,378 @@ run "custom_ingestion_rejects_page_size_beside_the_snapshot_state_machine" {
 
   expect_failures = [var.schedule]
 }
+
+# --- A keys pipeline (keys_of, docs/silver/design.md S13) ----------------------------------------
+
+# The target: the transactions pipeline above, its outputs are what keys_of takes.
+run "keys_target" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition     = output.keys_target.silver_pool == "silver__core_banking__transactions" && output.keys_target.silver_table == "silver.core_banking__transactions" && output.keys_target.custom_silver == false
+    error_message = "A pipeline hands its keys pipeline its silver table and the one-slot pool of its silver writer."
+  }
+}
+
+run "a_keys_pipeline_derives_its_bronze_and_silver" {
+  command = plan
+
+  variables {
+    keys_of     = run.keys_target
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+    schedule    = { cron = "0 4 * * 0", mode = "full" }
+  }
+
+  assert {
+    condition = jsondecode(output.bronze_config).tables == [{
+      name        = "transactions_keys"
+      schema      = "dbo"
+      table       = "Transactions"
+      primary_key = ["TransactionId"]
+      where       = "BranchCode <> 'TEST'"
+      columns     = ["TransactionId"]
+    }]
+    error_message = "The keys pipeline's bronze is the target's table, schema, where and primary_key, restricted to the source columns behind the silver key, with no cursor and no chunking."
+  }
+
+  assert {
+    condition     = jsondecode(output.bronze_config).pipeline_name == "core_banking__transactions_keys" && jsondecode(output.bronze_config).dataset_name == "core_banking" && jsondecode(output.bronze_config).connection == jsondecode(file("../../../tests/fixtures/configs/db/core_banking.json")).connection
+    error_message = "It lands under its own dlt pipeline name, in the data source's bronze root, over the target's data source connection."
+  }
+
+  assert {
+    condition = jsondecode(output.silver_config) == {
+      source_id  = "core_banking"
+      table      = "transactions_keys"
+      kind       = "db"
+      deletes_of = "transactions"
+      columns    = [{ name = "transaction_id", source = "TransactionId" }]
+      key        = ["transaction_id"]
+    }
+    error_message = "The keys pipeline's silver is the keys form: the target's key columns with their source, the target's table as deletes_of."
+  }
+
+  assert {
+    condition     = output.silver_table == "silver.core_banking__transactions" && output.silver_pool == null
+    error_message = "It writes the target's table and owns no pool."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__transactions_keys.tasks : t.pool if t.task_id == "silver__transactions_keys"] == ["silver__core_banking__transactions"]
+    error_message = "The keys pipeline's silver task runs in its target's silver pool."
+  }
+
+  assert {
+    condition     = jsondecode(output.dag_spec).pools.silver == "silver__core_banking__transactions" && jsondecode(output.dag_spec).asset.name == "silver.core_banking__transactions"
+    error_message = "Its spec (a custom DAG's input) names the target's silver pool and Asset, as its silver task does."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).core_banking__transactions_keys.tasks : t.pool if t.task_id == "ingest"] == ["ingest__core_banking"]
+    error_message = "Its ingestion runs in the target's data source's ingest pool."
+  }
+
+  assert {
+    condition     = output.schedule.mode == "full" && yamldecode(output.dag_yaml).core_banking__transactions_keys.params.mode.enum == ["full"]
+    error_message = "A keys pipeline runs mode = full only."
+  }
+}
+
+run "a_keys_pipeline_takes_the_targets_snapshot_guard_and_string_cleaning" {
+  command = plan
+
+  variables {
+    keys_of = {
+      keys_target = merge(run.keys_target.keys_target, {
+        silver_config = merge(run.keys_target.keys_target.silver_config, {
+          snapshot_guard  = 0.8
+          string_cleaning = { trim = true }
+        })
+      })
+    }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  assert {
+    condition     = jsondecode(output.silver_config).snapshot_guard == 0.8 && jsondecode(output.silver_config).string_cleaning == { trim = true }
+    error_message = "The keys form carries the target's snapshot_guard and string_cleaning, so keys compare equal."
+  }
+}
+
+run "a_keys_pipeline_rejects_a_data_source" {
+  command = plan
+
+  variables {
+    keys_of     = run.keys_target
+    data_source = run.data_source
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.data_source]
+}
+
+run "a_keys_pipeline_rejects_bronze" {
+  command = plan
+
+  variables {
+    keys_of     = run.keys_target
+    data_source = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "a_keys_pipeline_rejects_silver" {
+  command = plan
+
+  variables {
+    keys_of     = run.keys_target
+    data_source = null
+    bronze      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.silver]
+}
+
+run "a_pipeline_needs_a_data_source_or_keys_of" {
+  command = plan
+
+  variables {
+    data_source = null
+  }
+
+  expect_failures = [var.data_source]
+}
+
+run "keys_of_rejects_something_that_is_not_a_pipeline" {
+  command = plan
+
+  variables {
+    keys_of     = { name = "transactions" }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "keys_of_rejects_an_api_target" {
+  command = plan
+
+  variables {
+    keys_of     = { keys_target = merge(run.keys_target.keys_target, { data_source = merge(run.data_source, { kind = "api" }) }) }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "keys_of_rejects_custom_ingestion" {
+  command = plan
+
+  variables {
+    keys_of     = { keys_target = merge(run.keys_target.keys_target, { bronze = null }) }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "keys_of_rejects_a_query_target" {
+  command = plan
+
+  variables {
+    keys_of     = { keys_target = merge(run.keys_target.keys_target, { bronze = { query = "SELECT 1 AS id", primary_key = ["id"] } }) }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "keys_of_rejects_a_target_without_silver" {
+  command = plan
+
+  variables {
+    keys_of     = { keys_target = merge(run.keys_target.keys_target, { silver_config = null, silver_table = null, silver_pool = null }) }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "keys_of_rejects_a_target_with_custom_silver" {
+  command = plan
+
+  variables {
+    keys_of     = { keys_target = merge(run.keys_target.keys_target, { silver_config = null, custom_silver = true }) }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "keys_of_rejects_a_target_that_is_not_scd2" {
+  command = plan
+
+  variables {
+    keys_of = {
+      keys_target = merge(run.keys_target.keys_target, {
+        silver_config = merge(run.keys_target.keys_target.silver_config, { write_mode = "append" })
+      })
+    }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "keys_of_rejects_an_integer_cursor" {
+  command = plan
+
+  variables {
+    keys_of = {
+      keys_target = merge(run.keys_target.keys_target, {
+        bronze = merge(run.keys_target.keys_target.bronze, {
+          cursor = { column = "Id", type = "integer", initial_value = 0 }
+        })
+      })
+    }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "keys_of_rejects_a_keys_pipeline_as_the_target" {
+  command = plan
+
+  variables {
+    keys_of = {
+      keys_target = merge(run.keys_target.keys_target, {
+        silver_config = merge(run.keys_target.keys_target.silver_config, { deletes_of = "transactions" })
+      })
+    }
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+  }
+
+  expect_failures = [var.keys_of]
+}
+
+run "a_keys_pipeline_rejects_an_incremental_schedule" {
+  command = plan
+
+  variables {
+    keys_of     = run.keys_target
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+    schedule    = { cron = "@hourly", mode = "incremental" }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "a_keys_pipeline_rejects_page_size" {
+  command = plan
+
+  variables {
+    keys_of     = run.keys_target
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+    schedule    = { cron = "@weekly", mode = "full", page_size = 1000 }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "a_keys_pipeline_rejects_a_looping_schedule" {
+  command = plan
+
+  variables {
+    keys_of     = run.keys_target
+    data_source = null
+    bronze      = null
+    silver      = null
+    name        = "transactions_keys"
+    schedule    = { cron = "@weekly", mode = "full", loop = true }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "a_keys_pipeline_rejects_an_extra_schedule_that_is_not_full" {
+  command = plan
+
+  variables {
+    keys_of         = run.keys_target
+    data_source     = null
+    bronze          = null
+    silver          = null
+    name            = "transactions_keys"
+    extra_schedules = { hourly = { cron = "@hourly", mode = "incremental" } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "a_keys_pipeline_accepts_a_full_extra_schedule" {
+  command = plan
+
+  variables {
+    keys_of         = run.keys_target
+    data_source     = null
+    bronze          = null
+    silver          = null
+    name            = "transactions_keys"
+    extra_schedules = { monthly = { cron = "@monthly", mode = "full" } }
+  }
+
+  assert {
+    condition     = output.extra_schedules.monthly.mode == "full"
+    error_message = "A full extra schedule is accepted."
+  }
+}

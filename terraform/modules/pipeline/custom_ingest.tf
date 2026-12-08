@@ -23,10 +23,10 @@ locals {
 # Only on a role the data source created: one brought in (existing_state_machine_role_arn) is
 # the operator's to grant, as for every role brought in.
 resource "aws_iam_role_policy" "custom_ingest_drain_loop" {
-  count = local.custom_ingest_loops && local.custom_function_arn != null && try(var.data_source.drain_loop.role_name, null) != null ? 1 : 0
+  count = local.custom_ingest_loops && local.custom_function_arn != null && try(local.ds.drain_loop.role_name, null) != null ? 1 : 0
 
   name = "invoke-${local.source_id}__${var.name}"
-  role = var.data_source.drain_loop.role_name
+  role = local.ds.drain_loop.role_name
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -60,7 +60,7 @@ module "custom_function" {
   ephemeral_storage_mb = 512
   safety_margin_s      = 0
   log_level            = "INFO"
-  log_retention_days   = try(var.data_source.function.log_retention_days, 30)
+  log_retention_days   = try(local.ds.function.log_retention_days, 30)
   reserved_concurrency = null
   extra_environment    = try(coalesce(local.custom_package.environment, {}), {})
   vpc_config           = try(local.custom_package.vpc, null)
@@ -70,15 +70,15 @@ module "custom_function" {
   secret_ids                 = []
   kms_key_arns               = []
 
-  alarm_actions = var.data_source.alarm_actions
+  alarm_actions = local.ds.alarm_actions
   tags          = local.tags
 }
 
 locals {
-  bronze_bucket = var.data_source.lake.bucket
+  bronze_bucket = local.ds.lake.bucket
   # "s3://<bucket>/<prefix>" -> "<prefix>/<source_id>"
   bronze_dataset_prefix = join("/", compact([
-    trim(replace(var.data_source.lake.bronze_root, "s3://${var.data_source.lake.bucket}", ""), "/"),
+    trim(replace(local.ds.lake.bronze_root, "s3://${local.ds.lake.bucket}", ""), "/"),
     local.source_id,
   ]))
 
