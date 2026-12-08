@@ -7,10 +7,26 @@ locals {
   # derives its bronze and silver from the target's; var.data_source is null then.
   keys_target = var.keys_of == null ? null : var.keys_of.keys_target
   # (Not try(): it turns a value with an unknown part, as a data source's function ARN is before apply, wholly unknown.)
-  ds = one(concat(
+  # The last entry is a placeholder that is never used: with neither a data_source nor a keys_of
+  # the variable validation fails the plan, but tools that evaluate the module's defaults (tflint)
+  # still need a data source to read.
+  ds = concat(
     local.keys_target == null ? [] : [local.keys_target.data_source],
     var.data_source == null ? [] : [var.data_source],
-  ))
+    [{
+      source_id          = "placeholder"
+      kind               = "api"
+      source_system_name = "placeholder"
+      lake               = { artifacts_root = "", bucket = "", bronze_root = "", silver_job_name = null, glue_role_arn = null }
+      client             = {}
+      pool               = { name = "placeholder" }
+      dag_bucket         = null
+      dag_prefix         = "dags"
+      airflow            = {}
+      alarm_actions      = []
+      tags               = {}
+    }],
+  )[0]
 
   source_id = local.ds.source_id
 
@@ -44,11 +60,9 @@ locals {
   }
 
   # What the pipeline ingests as a standard db or api entry, whichever way it came.
-  # (A list of at most one entry: the two shapes have different object types, which a conditional cannot join.)
-  bronze_standard = one(concat(
-    local.keys_bronze == null ? [] : [local.keys_bronze],
-    try(var.bronze.standard, null) == null ? [] : [var.bronze.standard],
-  ))
+  # The derived entry goes through JSON: a conditional cannot join two object types, even when one
+  # is null, but a decoded null has no type. A given entry keeps its unknown values.
+  bronze_standard = local.keys_bronze != null ? jsondecode(jsonencode(local.keys_bronze)) : try(var.bronze.standard, null)
 
   # The dlt pipeline name: always derived, never configurable (an override would let two
   # pipelines share state by mistake). Part of the state identity, with dataset_name and bucket_url.
@@ -79,11 +93,12 @@ locals {
 
 locals {
   # Silver reads <bronze_root>/<source_id>/<name> with the data source's reader (kind).
-  # (A list of at most one entry: the two shapes have different object types, which a conditional cannot join.)
-  silver_config = one(concat(
-    local.keys_silver == null ? [] : [merge(local.keys_silver, { source_id = local.source_id, table = var.name, kind = local.ds.kind })],
-    try(var.silver.config, null) == null ? [] : [merge(var.silver.config, { source_id = local.source_id, table = var.name, kind = local.ds.kind })],
-  ))
+  # The keys form goes through JSON, as bronze_standard's derived entry does.
+  silver_config = (
+    local.keys_silver != null
+    ? jsondecode(jsonencode(local.keys_silver == null ? null : merge(local.keys_silver, { source_id = local.source_id, table = var.name, kind = local.ds.kind })))
+    : try(var.silver.config, null) == null ? null : merge(var.silver.config, { source_id = local.source_id, table = var.name, kind = local.ds.kind })
+  )
   # The silver table the pipeline's silver run writes: its own, or its target's (a keys pipeline).
   silver_table_name = local.keys_target == null ? var.name : local.keys_target.name
   # The one-slot pool of the silver writer of that table (S13): a keys pipeline's task takes its target's.
