@@ -94,3 +94,17 @@ output "airflow_policy_json" {
   description = "IAM policy (JSON) for the Airflow role, which lives outside this repo, for what is the pipeline's own: with bronze.custom, lambda:InvokeFunction on its function (and, with a looping schedule, starting and watching the data source's drain loop); with silver.custom, the Glue job-run actions on its job. Null when it has neither (the data source's policy covers the rest)."
   value       = local.custom_silver == null && local.custom_ingest == null ? null : module.dags.airflow_policy_json
 }
+
+output "custom_ingest_role_policy_json" {
+  description = "IAM policy (JSON) for bronze.custom.package.role_arn, which lives outside this repo and has nothing attached by this repo: logs of the function, and listing and writing the pipeline's bronze table folder, its _dlt_loads entries and its _manifests. Add the grants your code needs besides (secrets, a KMS key). Null unless bronze.custom is a package."
+  value       = local.custom_ingest_role_policy == null ? null : jsonencode(local.custom_ingest_role_policy)
+}
+
+output "custom_ingest_function" {
+  description = "The function deployed from bronze.custom.package: name, arn, log_group_name (null unless a package)."
+  value = one([for f in module.custom_function : {
+    name           = f.function_name
+    arn            = f.function_arn
+    log_group_name = f.log_group_name
+  }])
+}

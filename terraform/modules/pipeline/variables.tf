@@ -33,7 +33,7 @@ variable "name" {
 }
 
 variable "bronze" {
-  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom (your own ingestion, docs/bronze-contract.md \"Custom ingestion\": exactly one of { function_arn, timeout_s, config }, a Lambda function the DAG invokes with the standard event plus table and bronze_root and waits timeout_s plus a minute for, or { state_machine_arn, timeout_min, config }, a Step Functions state machine the DAG starts with that event as its execution input and waits timeout_min for, deferred, a succeeded execution being a finished ingestion; config passed through verbatim with secret references unresolved; no page_size or windows, and no loop beside a state machine). Typed any so an unknown attribute fails rather than being dropped."
+  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom (your own ingestion, docs/bronze-contract.md \"Custom ingestion\": exactly one of { function_arn, timeout_s, config }, a Lambda function the DAG invokes with the standard event plus table and bronze_root and waits timeout_s plus a minute for, or { package, timeout_s, config }, the same function deployed by the pipeline as ingest-<source_id>-<name> from a zip: package = { zip_path, zip_sha256, handler, runtime, role_arn, memory_mb (default 512), architecture (default arm64), environment, vpc }, nothing attached to role_arn and its policy output as custom_ingest_role_policy_json, or { state_machine_arn, timeout_min, config }, a Step Functions state machine the DAG starts with that event as its execution input and waits timeout_min for, deferred, a succeeded execution being a finished ingestion; config passed through verbatim with secret references unresolved; no page_size or windows, and no loop beside a state machine). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
 
   validation {
@@ -49,16 +49,16 @@ variable "bronze" {
   validation {
     condition = try(var.bronze.custom, null) == null || (
       can(keys(var.bronze.custom))
-      && length(setsubtract(try(keys(var.bronze.custom), []), ["function_arn", "timeout_s", "state_machine_arn", "timeout_min", "config"])) == 0
+      && length(setsubtract(try(keys(var.bronze.custom), []), ["function_arn", "package", "timeout_s", "state_machine_arn", "timeout_min", "config"])) == 0
     )
-    error_message = "bronze.custom's attributes are function_arn and timeout_s (your Lambda function), or state_machine_arn and timeout_min (your state machine), and config."
+    error_message = "bronze.custom's attributes are function_arn or package, and timeout_s (your Lambda function), or state_machine_arn and timeout_min (your state machine), and config."
   }
 
   validation {
     condition = try(var.bronze.custom, null) == null || (
-      (try(var.bronze.custom.function_arn, null) != null) != (try(var.bronze.custom.state_machine_arn, null) != null)
+      length([for k in ["function_arn", "package", "state_machine_arn"] : k if try(var.bronze.custom[k], null) != null]) == 1
     )
-    error_message = "bronze.custom takes exactly one of function_arn (with timeout_s) or state_machine_arn (with timeout_min)."
+    error_message = "bronze.custom takes exactly one of function_arn (your deployed Lambda function), package (a zip the pipeline deploys) or state_machine_arn, with timeout_s (function_arn, package) or timeout_min (state_machine_arn)."
   }
 
   validation {
@@ -70,8 +70,43 @@ variable "bronze" {
   }
 
   validation {
-    condition     = try(var.bronze.custom.function_arn, null) == null || try(var.bronze.custom.timeout_s >= 1 && var.bronze.custom.timeout_s <= 900 && floor(var.bronze.custom.timeout_s) == var.bronze.custom.timeout_s, false)
-    error_message = "bronze.custom with function_arn needs timeout_s, your function's timeout in whole seconds (1 to 900): the DAG waits that long, plus a minute, for the invocation."
+    condition     = try(var.bronze.custom.state_machine_arn, null) != null || try(var.bronze.custom, null) == null || try(var.bronze.custom.timeout_min, null) == null
+    error_message = "bronze.custom with function_arn or package takes timeout_s, not timeout_min."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.state_machine_arn, null) != null || try(var.bronze.custom, null) == null || try(var.bronze.custom.timeout_s >= 1 && var.bronze.custom.timeout_s <= 900 && floor(var.bronze.custom.timeout_s) == var.bronze.custom.timeout_s, false)
+    error_message = "bronze.custom with function_arn or package needs timeout_s, your function's timeout in whole seconds (1 to 900): the DAG waits that long, plus a minute, for the invocation."
+  }
+
+  validation {
+    condition = try(var.bronze.custom.package, null) == null || (
+      can(keys(var.bronze.custom.package))
+      && length(setsubtract(try(keys(var.bronze.custom.package), []), ["zip_path", "zip_sha256", "handler", "runtime", "role_arn", "memory_mb", "architecture", "environment", "vpc"])) == 0
+    )
+    error_message = "bronze.custom.package's attributes are zip_path, zip_sha256, handler, runtime, role_arn, memory_mb, architecture, environment and vpc."
+  }
+
+  validation {
+    condition = try(var.bronze.custom.package, null) == null || alltrue([
+      for k in ["zip_path", "zip_sha256", "handler", "runtime", "role_arn"] : try(tostring(var.bronze.custom.package[k]) != "", false)
+    ])
+    error_message = "bronze.custom.package needs zip_path, zip_sha256 (filebase64sha256 of the zip), handler, runtime and role_arn."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.package, null) == null || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/.+$", var.bronze.custom.package.role_arn))
+    error_message = "bronze.custom.package.role_arn is the ARN of an existing Lambda execution role: nothing is attached to it, the custom_ingest_role_policy_json output is what it needs."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.package, null) == null || contains(["arm64", "x86_64"], try(coalesce(var.bronze.custom.package.architecture, "arm64"), "arm64"))
+    error_message = "bronze.custom.package.architecture is arm64 (default) or x86_64."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.package, null) == null || try(var.bronze.custom.package.vpc, null) == null || try(length(setsubtract(keys(var.bronze.custom.package.vpc), ["subnet_ids", "security_group_ids"])) == 0 && var.bronze.custom.package.vpc.subnet_ids != null && var.bronze.custom.package.vpc.security_group_ids != null, false)
+    error_message = "bronze.custom.package.vpc is { subnet_ids, security_group_ids }."
   }
 
   validation {

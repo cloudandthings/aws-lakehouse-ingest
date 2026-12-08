@@ -5,6 +5,7 @@ architecture       = "arm64"
 shopfront_base_url = "https://sandbox.shopfront.example/v1/"
 
 orders_export_function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:shopfront-orders-export"
+refunds_export_role_arn    = "arn:aws:iam::123456789012:role/shopfront-refunds-export"
 glue_artifacts_dir = "../../../build/silver"
 dag_bucket         = "acme-airflow-dags"
 alarm_email        = "data-alerts@example.com"
