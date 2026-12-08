@@ -141,6 +141,9 @@ locals {
   )
 
   # The shared job's sizing: the silver config's `glue` (decoded once; a custom job's config is its script's).
+  # The silver table the run writes: the pipeline's own, or its keys pipeline's target's.
+  pipeline_silver_table = coalesce(try(local.p.silver.table, null), local.p.name)
+
   pipeline_silver_glue = try(jsondecode(local.p.silver.config).glue, {})
 
   pipeline_silver = try(local.p.silver, null) == null ? null : merge(local.aws_conn, {
@@ -172,8 +175,8 @@ locals {
     # Airflow 3 Asset, for downstream (gold) DAGs.
     outlets = [{
       __type__ = "airflow.sdk.Asset"
-      name     = "silver.${var.source_id}__${local.p.name}"
-      uri      = "iceberg://glue_catalog/silver/${var.source_id}__${local.p.name}"
+      name     = "silver.${var.source_id}__${local.pipeline_silver_table}"
+      uri      = "iceberg://glue_catalog/silver/${var.source_id}__${local.pipeline_silver_table}"
     }]
     dependencies = local.pipeline_ingest_tasks
     },
@@ -188,7 +191,7 @@ locals {
     },
     {
       # One writer per silver table (S13, O8): the pipeline's own one-slot pool.
-      pool = "silver__${var.source_id}__${local.p.name}"
+      pool = coalesce(try(local.p.silver.pool, null), "silver__${var.source_id}__${local.pipeline_silver_table}")
   })
 
   # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.

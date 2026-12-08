@@ -59,14 +59,14 @@ output "dag_key" {
 }
 
 output "silver_table" {
-  description = "The silver table, silver.<source_id>__<name> (null without silver); its main DAG's silver task emits it as an Airflow Asset of the same name."
-  value       = local.silver_config == null && local.custom_silver == null ? null : "silver.${local.source_id}__${var.name}"
+  description = "The silver table, silver.<source_id>__<name> (null without silver; a keys pipeline's is its target's, the table it tombstones); its main DAG's silver task emits it as an Airflow Asset of the same name."
+  value       = local.silver_config == null && local.custom_silver == null ? null : "silver.${local.source_id}__${local.silver_table_name}"
 }
 
 output "silver_pool" {
-  description = "The Airflow pool the pipeline's silver task runs in (null without silver): name silver__<source_id>__<name>, slots 1 (one writer per silver table, docs/silver/design.md S13), description. Create it in Airflow with these settings."
-  value = local.silver_config == null && local.custom_silver == null ? null : {
-    name        = "silver__${local.source_id}__${var.name}"
+  description = "The Airflow pool the pipeline's silver task runs in (null without silver, and for a keys pipeline, whose task runs in its target's pool): name silver__<source_id>__<name>, slots 1 (one writer per silver table, docs/silver/design.md S13), description. Create it in Airflow with these settings."
+  value = local.keys_target != null || (local.silver_config == null && local.custom_silver == null) ? null : {
+    name        = local.silver_pool_name
     slots       = 1
     description = "Silver writes of ${local.source_id}__${var.name}: one at a time."
   }
@@ -88,4 +88,17 @@ output "silver_job" {
 output "airflow_policy_json" {
   description = "IAM policy (JSON) for the Airflow role, which lives outside this repo, for what is the pipeline's own: with bronze.custom, lambda:InvokeFunction on its function (and, with a looping schedule, starting and watching the data source's drain loop); with silver.custom, the Glue job-run actions on its job. Null when it has neither (the data source's policy covers the rest)."
   value       = local.custom_silver == null && local.custom_ingest == null ? null : module.dags.airflow_policy_json
+}
+
+output "keys_target" {
+  description = "What a keys pipeline (another pipeline's keys_of = module.<this>) derives from this one (docs/silver/design.md S13): name, data_source, bronze (the standard table entry, null for custom ingestion), silver_config (the rendered config, null without the shared silver job), custom_silver (true with silver.custom), silver_table and silver_pool."
+  value = {
+    name          = var.name
+    data_source   = local.ds
+    bronze        = local.bronze_standard
+    silver_config = local.silver_config
+    custom_silver = local.custom_silver != null
+    silver_table  = local.silver_config == null && local.custom_silver == null ? null : "silver.${local.source_id}__${local.silver_table_name}"
+    silver_pool   = local.silver_config == null && local.custom_silver == null ? null : local.silver_pool_name
+  }
 }

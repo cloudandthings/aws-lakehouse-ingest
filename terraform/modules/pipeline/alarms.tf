@@ -12,9 +12,9 @@ locals {
   }
 
   # dlt pipeline name => the function that emits under it.
-  emf_functions = var.data_source.kind != "db" || local.custom_ingest != null ? {} : merge(
-    { (local.dlt_pipeline_name) = var.data_source.function.name },
-    local.snapshot_arn == null && local.backfill_arn == null ? {} : { "${local.dlt_pipeline_name}_parallel" = var.data_source.parallel_function.name },
+  emf_functions = local.ds.kind != "db" || local.custom_ingest != null ? {} : merge(
+    { (local.dlt_pipeline_name) = local.ds.function.name },
+    local.snapshot_arn == null && local.backfill_arn == null ? {} : { "${local.dlt_pipeline_name}_parallel" = local.ds.parallel_function.name },
   )
 
   emf_table_alarms = {
@@ -40,7 +40,7 @@ resource "aws_cloudwatch_metric_alarm" "emf" {
   threshold           = 1
   comparison_operator = "GreaterThanOrEqualToThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = var.data_source.alarm_actions
-  ok_actions          = var.data_source.alarm_actions
+  alarm_actions       = local.ds.alarm_actions
+  ok_actions          = local.ds.alarm_actions
   tags                = local.tags
 }
