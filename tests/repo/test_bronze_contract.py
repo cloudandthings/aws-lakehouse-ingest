@@ -6,7 +6,10 @@ the documented contract is all it has, so a rule missing from the section is a r
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -67,3 +70,16 @@ def flat(text: str) -> str:
 )
 def test_the_section_states_the_rule(term):
     assert term.lower() in flat(custom_ingestion_section())
+
+
+def test_bronze_common_never_imports_dlt():
+    """docs/db/design.md D1: bronze.common (the landing writer included) runs without dlt, in custom zips and Glue."""
+    code = (
+        "import pkgutil, importlib, sys, bronze.common as c\n"
+        "for m in pkgutil.iter_modules(c.__path__): importlib.import_module(f'bronze.common.{m.name}')\n"
+        "print(sorted(n for n in sys.modules if n == 'dlt' or n.startswith('dlt.')))"
+    )
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    r = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.strip() == "[]"
