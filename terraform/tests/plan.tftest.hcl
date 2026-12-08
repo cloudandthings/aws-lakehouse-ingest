@@ -54,3 +54,17 @@ run "schedules_disabled_creates_dags_paused" {
     error_message = "schedules_enabled = false: the DAGs are created paused (is_paused_upon_creation)."
   }
 }
+
+run "outputs_the_platform_roles_for_the_iam_repo" {
+  command = plan
+
+  assert {
+    condition = (
+      output.glue_role_policy_json == module.platform.glue_role_policy_json
+      && output.maintenance_role_policy_json == module.platform.maintenance_role_policy_json
+      && output.glue_role_trust_principal == "glue.amazonaws.com"
+      && output.maintenance_role_trust_principal == "glue.amazonaws.com"
+    )
+    error_message = "The root outputs the Glue and maintenance roles' policies and trust principals (the IAM repo attaches them)."
+  }
+}

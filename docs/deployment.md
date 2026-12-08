@@ -104,7 +104,7 @@ commands it would run (`+ ...`) without running them.
 
 | Task | What it does |
 |---|---|
-| `release:build --env` | `lock:check`, `silver:package`, `terraform init` against the environment's backend, then `docker:push` of both images to the repositories in **that environment's own state** (`terraform output -raw api_repository_url` / `db_repository_url`); prints the digests |
+| `release:build --env` | `lock:check` (fails on a stale `uv.lock` or `deploy/docker/*.lock`: a release never regenerates them; run `docker:lock` and commit), `silver:package`, `terraform init` against the environment's backend, then `docker:push` of both images to the repositories in **that environment's own state** (`terraform output -raw api_repository_url` / `db_repository_url`); prints the digests |
 | `deploy:plan --env` | `silver:package`, `terraform init -backend-config=env/<env>.s3.tfbackend`, `terraform plan -var-file=env/<env>.tfvars -var=image_tag=<tag>` |
 | `deploy:apply --env` | the same, `terraform apply` (`--auto-approve` for a pipeline) |
 | `deploy:bootstrap --env` | the one-off first apply: `terraform apply -target=module.platform` (ECR and the platform; no image exists yet), `release:build`, then `deploy:apply` |
