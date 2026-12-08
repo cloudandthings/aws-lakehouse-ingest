@@ -73,7 +73,7 @@ output "silver_pool" {
 }
 
 output "silver_job" {
-  description = "The pipeline's custom silver Glue job (null unless silver.custom): name, arn, role_arn, script_location, default_arguments, max_retries and max_concurrent_runs."
+  description = "The pipeline's custom silver Glue job (null unless silver.custom): name, arn, role_arn, script_location, default_arguments, max_retries, max_concurrent_runs, glue_version, worker_type, number_of_workers, timeout (minutes) and connections."
   value = one([for j in module.custom_silver_job : {
     name                = j.name
     arn                 = j.arn
@@ -82,6 +82,11 @@ output "silver_job" {
     default_arguments   = j.default_arguments
     max_retries         = j.max_retries
     max_concurrent_runs = j.max_concurrent_runs
+    glue_version        = j.glue_version
+    worker_type         = j.worker_type
+    number_of_workers   = j.number_of_workers
+    timeout             = j.timeout
+    connections         = tolist(j.connections)
   }])
 }
 
@@ -101,4 +106,18 @@ output "keys_target" {
     silver_table  = local.silver_config == null && local.custom_silver == null ? null : "silver.${local.source_id}__${local.silver_table_name}"
     silver_pool   = local.silver_config == null && local.custom_silver == null ? null : local.silver_pool_name
   }
+}
+
+output "custom_ingest_role_policy_json" {
+  description = "IAM policy (JSON) for bronze.custom.package.role_arn, which lives outside this repo and has nothing attached by this repo: logs of the function, and listing and writing the pipeline's bronze table folder, its _dlt_loads entries and its _manifests. Add the grants your code needs besides (secrets, a KMS key). Null unless bronze.custom is a package."
+  value       = local.custom_ingest_role_policy == null ? null : jsonencode(local.custom_ingest_role_policy)
+}
+
+output "custom_ingest_function" {
+  description = "The function deployed from bronze.custom.package: name, arn, log_group_name (null unless a package)."
+  value = one([for f in module.custom_function : {
+    name           = f.function_name
+    arn            = f.function_arn
+    log_group_name = f.log_group_name
+  }])
 }

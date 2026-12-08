@@ -169,7 +169,7 @@ module "dags" {
     bronze             = local.custom_ingest == null ? "standard" : "custom"
     config             = local.custom_ingest == null ? jsonencode(local.bronze_config) : jsonencode(try(local.custom_ingest.config, {}))
     # Without a function, bronze.standard's validation fails the plan: these are never used null.
-    function_arn = local.custom_ingest == null ? try(local.ds.function.arn, null) : try(local.custom_ingest.function_arn, null)
+    function_arn = local.custom_ingest == null ? try(local.ds.function.arn, null) : local.custom_function_arn
     # A custom state machine replaces the function as the ingest target (O16).
     state_machine_arn = try(local.custom_ingest.state_machine_arn, null)
     timeout_min       = try(local.custom_ingest.timeout_min, null)

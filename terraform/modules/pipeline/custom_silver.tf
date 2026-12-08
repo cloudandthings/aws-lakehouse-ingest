@@ -15,9 +15,17 @@ locals {
   # The script's own configuration, as the shared job gets its silver config: base64 JSON.
   custom_silver_config = try(local.custom_silver.config, null) == null ? null : jsonencode(local.custom_silver.config)
 
-  # The job's timeout, which its DAG task waits for (plus a margin, O17): the shared job's
-  # default (silver_default_timeout_min, main.tf).
-  custom_silver_timeout_min = local.silver_default_timeout_min
+  # The job's timeout, which its DAG task waits for (plus a margin, O17): custom.timeout_min, else
+  # the shared job's default (silver_default_timeout_min, main.tf).
+  custom_silver_timeout_min = try(local.custom_silver.timeout_min, null) == null ? local.silver_default_timeout_min : local.custom_silver.timeout_min
+
+  # A custom --extra-py-files follows silver_glue.zip (the lake's), never replaces it.
+  custom_silver_arguments = merge(
+    try(local.custom_silver.arguments, {}),
+    contains(keys(try(local.custom_silver.arguments, {})), "--extra-py-files") ? {
+      "--extra-py-files" = "${local.ds.lake.common_arguments["--extra-py-files"]},${local.custom_silver.arguments["--extra-py-files"]}"
+    } : {},
+  )
 }
 
 resource "aws_s3_object" "custom_silver_script" {
@@ -42,14 +50,19 @@ module "custom_silver_job" {
   script_location = "s3://${local.ds.lake.bucket}/${local.custom_silver_key}"
   arguments = merge(
     { "--bronze_root" = local.ds.lake.bronze_root },
-    try(local.custom_silver.arguments, {}),
+    local.custom_silver_arguments,
     local.custom_silver_config == null ? {} : { "--pipeline_config" = base64encode(local.custom_silver_config) },
   )
-  timeout     = local.custom_silver_timeout_min
-  max_retries = try(local.custom_silver.max_retries, 0)
+  timeout = local.custom_silver_timeout_min
+
+  glue_version      = try(local.custom_silver.glue_version, null)
+  worker_type       = try(local.custom_silver.worker_type, null)
+  number_of_workers = try(local.custom_silver.number_of_workers, null)
+  connections       = try(local.custom_silver.connections, [])
+  max_retries       = try(local.custom_silver.max_retries, 0)
 
   # A run and a re-run (a retry or a backfill that overlaps the schedule).
-  max_concurrent_runs = 2
+  max_concurrent_runs = coalesce(try(local.custom_silver.max_concurrency, null), 2)
   tags                = local.tags
 
   depends_on = [aws_s3_object.custom_silver_script]
