@@ -367,7 +367,7 @@ input of one module. IAM roles follow one rule: no module creates a role unless 
 
 ### O16. One pipeline per table, grouped by data source
 
-**Status:** decided 2026-12-03, built: the `data_source` and `pipeline` modules, with the per-source module
+**Status:** decided 2026-12-03, revised 2026-12-08 (client-fit), built: the `data_source` and `pipeline` modules, with the per-source module
 (`legacy_pipeline`), schedule groups, the `<source_id>__manual` DAG, the shared silver map and custom job,
 the `silver__<source_id>` pool and `CONFIG_JSON` rendering removed. O1, O8, O10, O14 and O15 are kept as history,
 each with a pointer here for the part this decision replaces. Terms are the
@@ -584,7 +584,7 @@ the variable it is about (O14):
 
 #### Custom ingestion: a supplied function, state machine or zip
 
-*Revised 2026-12-08 (client-fit review; `state_machine_arn` built, `package` not yet):* custom ingestion became a
+*Revised 2026-12-08 (client-fit review; built: `function_arn`, `state_machine_arn`, `package`, the landing writer, `bronze:check`, `docs/custom.md` and `templates/custom/`):* custom ingestion became a
 first-class escape hatch for migrated code, not only for auth or pagination; the contract split
 into must and should; a state machine or a supplied zip may stand in for a function ARN; the
 drain loop stays tied to a connection. The original wording is in *Considered*.

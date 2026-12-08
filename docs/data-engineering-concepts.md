@@ -103,8 +103,10 @@ connection and the shared function; a **pipeline** is one table of it.
 - One **silver config** per pipeline: columns, key, cursor, write mode, filters, derived
   columns. One shared Glue job runs every silver config.
 - When config cannot express a table's bronze (an API the shared function cannot authenticate against
-  or paginate), the pipeline points at **its own Lambda function** (custom ingestion), which must land
-  exactly what the shared function would ([bronze-contract.md](bronze-contract.md#custom-ingestion)).
+  or paginate, migrated code, a run longer than 15 minutes), the pipeline points at **its own Lambda
+  function, zip package or state machine** (custom ingestion), which must follow the must rules of
+  the contract so silver reads what it lands ([bronze-contract.md](bronze-contract.md#custom-ingestion),
+  [custom.md](custom.md)).
 - When config cannot express a table's silver, the pipeline gets **its own Glue job**. That job
   receives the same arguments and imports the same library (the completeness-aware
   reader, the SCD2 merge, the quarantine writer), so it keeps the same guarantees.

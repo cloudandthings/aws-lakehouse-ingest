@@ -27,7 +27,7 @@ schedule. Identified by its data source's source id and its table name.
 _Avoid_: job, flow, schedule group
 
 **Custom ingestion**:
-A **pipeline**'s bronze landed by a Lambda function or Step Functions state machine its
+A **pipeline**'s bronze landed by a Lambda function, zip package or Step Functions state machine its
 operator supplies instead of the standard function for its **kind**. It lands bronze in
 its kind's format, which silver reads exactly as it reads the standard function's.
 _Avoid_: custom bronze, custom job, plugin

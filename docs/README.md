@@ -28,6 +28,7 @@ docs/
   terraform.md            how the Terraform fits together (start here for deployment)
   silver/                 config-driven silver on Glue: configuration.md, scd2.md, maintenance.md, design.md
   orchestration/          Airflow (airflow.md: scaffolding, params, re-runs), run dates, Step Functions, lake platform (design.md)
+  custom.md               the escape hatches: custom ingestion, custom silver, custom DAG, with templates
   testing.md              tests, test configs, the db integration harness
   open-items.md           what has not been validated yet, and the readiness review's open findings
   api/                    REST API sources (bronze_api)
@@ -50,6 +51,7 @@ docs/
 | Know what type a database column lands as | [db/types.md](db/types.md) |
 | Size a function's memory or timeout | [deployment.md](deployment.md#function-settings), [deployment.md](deployment.md#memory-sizing) |
 | Onboard a source end to end (bronze, silver, DAGs) | a `data_source` and a `pipeline` per table in [../terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline), render with `mise run tf:configs`, then [orchestration/airflow.md](orchestration/airflow.md) |
+| Replace the bronze function, the silver job or the DAG for one table (migrated code, long runs, a sensor) | [custom.md](custom.md), then [bronze-contract.md](bronze-contract.md#custom-ingestion) |
 | Understand the Terraform, or walk through an example | [terraform.md](terraform.md), then [../terraform/examples/api/](../terraform/examples/api/platform.tf) or [../terraform/examples/db/](../terraform/examples/db/platform.tf) |
 | Deploy with Terraform | [../terraform/README.md](../terraform/README.md), with [deployment.md](deployment.md) |
 | Deploy the Airflow scaffolding, re-run a date | [orchestration/airflow.md](orchestration/airflow.md) |

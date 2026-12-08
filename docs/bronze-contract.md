@@ -125,18 +125,24 @@ per backend and engine, is in [db/types.md](db/types.md).
 
 ## Custom ingestion
 
-Custom ingestion is only for **authentication or pagination** the standard function of
-its kind cannot handle, and a custom function must land **exactly what the standard
-function of its kind would land** for the same table: the same paths, files, rows,
-completeness markers and manifests. Nothing else may differ. Silver and the DAG cannot
-tell the difference and do not try: silver reads the table with its data source's
-`kind` reader, whoever wrote it. The rules below are the whole contract. The modules
-build nothing for the function and ship no base image; the
-[landing writer and `bronze:check`](#landing-writer-and-bronzecheck) land a load by these
-rules and show what silver would read of it.
+Custom ingestion is for anything the standard function of its kind cannot do: an
+authentication or pagination it does not handle, code migrated from an existing codebase, an
+ingestion longer than 15 minutes, or one already orchestrated by Step Functions. What it
+runs on is up to the author; what it lands is not. Silver and the DAG cannot tell a custom
+function from a standard one and do not try: silver reads the table with its data source's
+`kind` reader, whoever wrote it. The rules below are the whole contract, split into what
+silver **must** find ([Must](#must)) and what a reader of the table **should** find
+([Should](#should)). The modules build nothing for the function and ship no base image; the
+[landing writer and `bronze:check`](#landing-writer-and-bronzecheck) land a load by the
+must rules and show what silver would read of it. [custom.md](custom.md) is the step-by-step
+guide, with a template in `templates/custom/`.
 
-A pipeline declares it with `bronze = { custom = { function_arn | package, timeout_s, config } }` (or, for an existing state machine, `{ state_machine_arn, timeout_min, config }`: the DAG starts an execution with the same event as its input, deferred, and a succeeded execution is a finished ingestion; draining and retries are the state machine's, so `loop = true` is rejected)
-(see [terraform.md](terraform.md)). Below, `<name>` is the pipeline's `name` (the
+A pipeline declares it with `bronze = { custom = { ... } }`, with exactly one of three runtimes:
+`function_arn` (an existing Lambda function, with `timeout_s`), `package` (a zip the pipeline
+deploys as a function, with `timeout_s`) or `state_machine_arn` (an existing state machine, with
+`timeout_min`: the DAG starts an execution with the same event as its input, deferred, and a
+succeeded execution is a finished ingestion; draining and retries are the state machine's, so
+`loop = true` is rejected), plus `config` (see [terraform.md](terraform.md)). Below, `<name>` is the pipeline's `name` (the
 table), `<source_id>` the data source's.
 
 **Event in.** The pipeline's main DAG invokes the function synchronously (and, with
@@ -165,6 +171,10 @@ at its iteration cap). Any other keys are ignored (the standard functions also r
 `is_empty`, true when no rows landed; it decides nothing). A failure raises: the invocation
 fails, and so does the task.
 
+### Must
+
+What silver depends on. Break one and silver skips or misreads the load, silently.
+
 **Paths and file names.** Data files go to
 
 ```
@@ -183,15 +193,17 @@ line `{"load_id": "<load_id>", "status": 0, "inserted_at": "<ISO-8601 UTC>"}`, w
 **after** every data file of the load is in place. A failed load writes no entry, so
 its files are ignored.
 
-**Rows, by the data source's kind.**
+**Columns, by the data source's kind.** A column's type never changes within one `<name>`.
+(On a data source with no connection, `kind` only chooses this row format: `kind = "db"` lands
+typed Parquet whatever the source really is.)
 
-- api: exactly the columns and types of [API rows](#api-rows-bronze_api)
-  (`RECORD_SCHEMA` in `src/bronze/api/envelope.py`), one row per record, with the
-  record's JSON text cut verbatim from the response body into `payload` (never parsed
-  and re-serialised), and `fetched_at` the page's arrival time.
+- api: the columns silver reads from [API rows](#api-rows-bronze_api) (`RECORD_SCHEMA` in
+  `src/bronze/api/envelope.py`): `payload` (the record's JSON text), `payload_raw`, `error`,
+  `record_id` and `fetched_at` (the page's arrival time). Land all twelve of `RECORD_SCHEMA`'s
+  columns and types: the writer does not check them, and silver reads these five.
 - db: as [Database rows](#database-rows-bronze_db): the source columns with their source
   names and types, plus `_extracted_at` (`timestamp[us, UTC]`, the run start). Naive
-  timestamps stay naive. A column's type never changes within one `<name>`.
+  timestamps stay naive.
 
 **db `full` loads need a manifest.** For a db data source, every `full` run writes
 `<bronze_root>/<source_id>/_manifests/<name>/<snapshot_id>.json`
@@ -201,6 +213,20 @@ loads, after all of them completed. Silver ignores an unlisted `full` load.
 **Append-only, at-least-once.** Only ever add objects: never overwrite or delete a data
 file, a `_dlt_loads` entry or a manifest, yours or another pipeline's. Landing a record
 twice is fine (silver deduplicates on its `key` and `cursor`); losing one is not.
+
+### Should
+
+What makes the table readable and debuggable by people, and keeps api silver as the standard
+function's would be. Nothing in silver breaks without them.
+
+- **Provenance columns** (api: `endpoint`, `url`, `status`, `content_type`, `page_seq`,
+  `record_index`, `updated_at_utc`): they say where each record came from and let you trace
+  a row back to a response.
+- **The api record's JSON cut verbatim** into `payload`, never parsed and re-serialised, so
+  silver sees the vendor's bytes (numbers keep their precision, duplicate keys stay visible).
+  A function that parses and re-serialises still works; silver reads what it landed.
+
+### Running it
 
 **State is the function's own.** Cursors, checkpoints and retries are the function's
 business: keep them wherever it likes, but never in, or under the name of, another
