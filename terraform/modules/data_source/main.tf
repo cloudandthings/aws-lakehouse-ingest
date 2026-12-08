@@ -81,3 +81,21 @@ locals {
   # Outputs only one kind has (db's parallel function, state machines, VPC) are read with try.
   bronze = one(concat(module.bronze_api, module.bronze_db))
 }
+
+# The ingest pool in the `airflow pools import` format (docs/orchestration/airflow.md), beside the
+# pipelines' DAGs: the platform team imports it instead of creating the pool by hand.
+resource "aws_s3_object" "ingest_pool" {
+  count = var.dag_bucket != null ? 1 : 0
+
+  bucket = var.dag_bucket
+  key    = "${trimsuffix(var.dag_prefix, "/")}/ingest__${var.source_id}.pools.json"
+  content = jsonencode({
+    "ingest__${var.source_id}" = {
+      description      = var.max_concurrency == null ? "Ingestions against ${var.source_id}: unlimited." : "Ingestions against ${var.source_id}: at most ${var.max_concurrency} at once."
+      slots            = coalesce(var.max_concurrency, -1)
+      include_deferred = true
+    }
+  })
+  content_type = "application/json"
+  tags         = var.tags
+}

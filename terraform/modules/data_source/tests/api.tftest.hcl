@@ -392,3 +392,45 @@ run "max_concurrency_is_a_whole_number" {
 
   expect_failures = [var.max_concurrency]
 }
+
+run "writes_the_ingest_pool_import_file" {
+  command = plan
+
+  variables {
+    dag_bucket = "airflow-dags"
+    dag_prefix = "dags/vendor"
+  }
+
+  assert {
+    condition = (
+      aws_s3_object.ingest_pool[0].bucket == "airflow-dags"
+      && aws_s3_object.ingest_pool[0].key == "dags/vendor/ingest__vendor.pools.json"
+      && jsondecode(aws_s3_object.ingest_pool[0].content) == jsondecode(file("../../../tests/fixtures/pools/ingest__vendor.pools.json"))
+    )
+    error_message = "The ingest pool is written in the `airflow pools import` format: max_concurrency slots, deferred tasks counted."
+  }
+}
+
+run "unlimited_ingest_pool_is_minus_one" {
+  command = plan
+
+  variables {
+    dag_bucket      = "airflow-dags"
+    max_concurrency = null
+    function        = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
+  }
+
+  assert {
+    condition     = jsondecode(aws_s3_object.ingest_pool[0].content)["ingest__vendor"].slots == -1
+    error_message = "Unlimited ingest stays slots = -1."
+  }
+}
+
+run "no_pool_file_without_a_dag_bucket" {
+  command = plan
+
+  assert {
+    condition     = length(aws_s3_object.ingest_pool) == 0
+    error_message = "Without a dag_bucket nothing is written."
+  }
+}

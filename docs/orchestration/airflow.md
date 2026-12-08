@@ -32,13 +32,25 @@ the pipeline DAGs a folder of their own.
 
 For each data source and pipeline also:
 
-- create each data source's **pool** in Airflow: `ingest__<source_id>`, with the `slots` and
+- import the **pools** (below), or create each data source's **pool** in Airflow by hand:
+  `ingest__<source_id>`, with the `slots` and
   `include_deferred` of the data_source module's `pool` output (the examples output `pools`).
   Every ingestion task of every pipeline of the data source runs in it (a drain loop or a state
   machine holds its slot while deferred), so `max_concurrency` bounds how many run against the
   source at once. Each pipeline with silver also has its own **silver pool**
   `silver__<source_id>__<name>` (1 slot: one writer per silver table), from the pipeline module's
-  `silver_pool` output (the examples' `pools` output lists them too); create it as well.
+  `silver_pool` output (the examples' `pools` output lists them too).
+
+  **Importing the pools.** With a `dag_bucket`, each data source writes its ingest pool to
+  `<dag_prefix>/ingest__<source_id>.pools.json` and each pipeline with silver (a keys pipeline
+  has none) its silver pool to `<dag_prefix>/silver__<source_id>__<name>.pools.json`, in the
+  format `airflow pools import` reads (`{"<pool>": {"description", "slots", "include_deferred"}}`;
+  unlimited ingest is `slots = -1`). The files sit beside the DAGs and are not DAG files, so the
+  DAG sync can leave them. Import them file by file after syncing them down
+  (`airflow pools import ingest__vendor.pools.json`), or merge them into one file first (each
+  file is one JSON object keyed by pool name, so `jq -s add *.pools.json > pools.json`) and
+  import that once. Importing is an upsert: re-run it after a `max_concurrency` change. Import
+  before unpausing a DAG: a task whose pool does not exist waits without an error.
 - attach the `airflow_policy_json` outputs (the data source's, and a pipeline's own when it has custom
   ingestion or a custom Glue job) and `lake_platform`'s `platform_airflow_policy_json` (the shared
   silver job every standard silver task runs, and the maintenance job) to the Airflow role

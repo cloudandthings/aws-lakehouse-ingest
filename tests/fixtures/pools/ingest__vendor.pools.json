@@ -1,0 +1,7 @@
+{
+  "ingest__vendor": {
+    "description": "Ingestions against vendor: at most 2 at once.",
+    "slots": 2,
+    "include_deferred": true
+  }
+}

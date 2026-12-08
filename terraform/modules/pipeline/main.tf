@@ -207,3 +207,21 @@ module "dags" {
   airflow          = local.airflow
   tags             = local.tags
 }
+
+# The silver pool in the `airflow pools import` format (docs/orchestration/airflow.md), beside
+# the pipeline's DAG. A keys pipeline has none: its task runs in its target's pool.
+resource "aws_s3_object" "silver_pools" {
+  count = local.dag_bucket != null && local.keys_target == null && (local.silver_config != null || local.custom_silver != null) ? 1 : 0
+
+  bucket = local.dag_bucket
+  key    = "${trimsuffix(local.dag_prefix, "/")}/${local.silver_pool_name}.pools.json"
+  content = jsonencode({
+    (local.silver_pool_name) = {
+      description      = "Silver writes of ${local.source_id}__${var.name}: one at a time."
+      slots            = 1
+      include_deferred = false
+    }
+  })
+  content_type = "application/json"
+  tags         = local.tags
+}
