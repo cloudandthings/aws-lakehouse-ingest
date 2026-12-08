@@ -43,7 +43,7 @@ variable "glue_artifacts_dir" {
 }
 
 variable "dag_bucket" {
-  description = "Bucket your Airflow DAG sync reads; the YAML lands at dags/<source_id>.yaml."
+  description = "Bucket your Airflow DAG sync reads; each pipeline's DAG file lands at dags/<source_id>__<name>.yaml (or .py, a custom DAG)."
   type        = string
 }
 

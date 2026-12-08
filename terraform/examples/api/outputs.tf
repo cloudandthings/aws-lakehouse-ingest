@@ -38,13 +38,20 @@ output "silver_jobs" {
 }
 
 output "dags" {
-  description = "Rendered dag-factory YAML per DAG file (also written to dag_bucket), plus the platform's maintenance DAG."
+  description = "Rendered dag-factory YAML per DAG file (also written to dag_bucket), plus the platform's maintenance DAG. Null for a pipeline with a custom DAG (custom_dags)."
   value = {
     shopfront__orders        = module.shopfront_orders.dag_yaml
     shopfront__products      = module.shopfront_products.dag_yaml
     shopfront__customers     = module.shopfront_customers.dag_yaml
     shopfront__orders_export = module.shopfront_orders_export.dag_yaml
     iceberg_maintenance      = module.platform.maintenance_dag_yaml
+  }
+}
+
+output "custom_dags" {
+  description = "Custom DAG files (also written to dag_bucket) with the spec each reads: `mise run tf:configs` loads them into a DagBag and checks each DAG id is <source_id>__<name>."
+  value = {
+    shopfront__products = { dag = module.shopfront_products.dag_custom, spec = module.shopfront_products.dag_spec }
   }
 }
 
