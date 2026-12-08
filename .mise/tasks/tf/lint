@@ -6,3 +6,5 @@ cd "$MISE_PROJECT_ROOT/terraform"
 config="$MISE_PROJECT_ROOT/terraform/.tflint.hcl"
 tflint --init --config="$config"
 tflint --config="$config" --recursive
+# The root again with the dev environment's var file, as a deploy would see it.
+tflint --config="$config" --var-file=env/dev.tfvars

@@ -7,7 +7,7 @@ been planned against a mocked AWS provider only; like the rest of the project, t
 
 ```
 modules/
-  lake_platform/       once per environment: lake bucket (bronze/, silver/, artifacts/), ECR repositories,
+  lake_platform/       once per root (so per environment): lake bucket (bronze/, silver/, artifacts/), ECR repositories,
                        Glue database silver, Glue role(s), shared silver and iceberg_maintenance jobs,
                        weekly maintenance DAG
   data_source/         once per access path to a source system (kind api or db): its connection, the shared
@@ -23,7 +23,7 @@ modules/
     lambda_function/   building block: one image Lambda function, log group, Errors alarm, invoke config, optional role
     drain_loop/        building block: the drain-loop state machine (its function, or one the input names) and its alarms (no role)
     states_role/       building block: the data source's Step Functions role, created (invokes its functions only) or brought in
-examples/              one environment each, commented step by step (docs/terraform.md explains the concepts)
+examples/              one data source file each (an api and a db), commented step by step (docs/terraform.md explains the concepts)
   api/                 kind api, shopfront: a data_source and one pipeline per table: orders (incremental, drain
                        loop), products and customers (daily full), orders_export (custom ingestion: your own Lambda), refunds_export (custom ingestion from a zip the pipeline deploys),
                        silver with cleaning, scd2 and scd1, a custom silver job
@@ -95,7 +95,7 @@ module "shopfront" {
 
   source_id = "shopfront"                            # ^[a-z][a-z0-9_]*$, no "__"
   lake      = module.platform                        # lake_platform outputs
-  function  = { image_uri = local.bronze_api_image_uri } # <repository>@<digest>, see "Deploying an example"
+  function  = { image_uri = local.bronze_api_image_uri } # <repository>@<digest>, see "Deploying"
   client = {                                         # the client of the bronze config (docs/api/configuration.md)
     base_url  = var.shopfront_base_url               # what differs per environment is a variable
     paginator = { type = "json_link", next_url_path = "links.next" }
@@ -184,7 +184,7 @@ finds a source's ingestion, silver tables and schedules in one place; each pipel
 load config from JSON or YAML files: the module blocks are the source of truth.
 
 What differs between environments is an ordinary Terraform variable used inside the block
-(`base_url = var.shopfront_base_url`), set in each environment's `terraform.tfvars`. Secrets
+(`base_url = var.shopfront_base_url`), set in each environment's `env/<env>.tfvars`. Secrets
 are never values: they are `{ secret_id, key }` references, resolved at run time.
 
 **Validation.** Every rule on `bronze`, `silver`, `keys_of`, `schedule`, `extra_schedules` and the data
@@ -197,16 +197,21 @@ DagBag time: no cross-module validation exists.
 
 ### Several data sources, one platform
 
-An environment has one `lake_platform`, a `data_source` block per access path and a `pipeline` block per
-table, all taking `lake = module.platform` (through their data source):
+The root has one `lake_platform`, a `data_source` block per access path and a `pipeline` block per
+table, all taking `lake = module.platform` (through their data source). The same files serve every
+environment; `env/<env>.tfvars` and `env/<env>.s3.tfbackend` choose which one a run is for
+([docs/terraform.md](../docs/terraform.md#environments-and-state)):
 
 ```
-envs/prod/
-  versions.tf, variables.tf, terraform.tfvars
-  platform.tf          module "platform" (lake_platform), the alarm topic
+terraform/
+  versions.tf, providers.tf, backend.tf, variables.tf
+  platform.tf          module "platform" (lake_platform)
   shopfront.tf         module "shopfront" (data_source, kind api) and its pipelines
   inventory.tf         module "inventory" (data_source, kind db) and its pipelines
   outputs.tf           configs, silver_configs, dags, pools, airflow_policies
+  env/
+    dev.tfvars, dev.s3.tfbackend
+    prod.tfvars, prod.s3.tfbackend
 ```
 
 Data sources share only the platform: the bucket, the ECR repositories, the Glue database and the
@@ -335,7 +340,7 @@ with `windows`) starts it, or start an execution with
 every window lands under that one date. Like snapshots it runs on the parallel function;
 `max_concurrency` bounds the load.
 
-## Deploying an example
+## Deploying
 
 Images are built and pushed outside Terraform by `mise run docker:push`, and each example pins
 its functions to the **digest** the pushed tag points at (`data "aws_ecr_image"` in
@@ -352,23 +357,28 @@ A function cannot be created before its image is in ECR, and ECR is created by t
 so the first apply is two-phase: the platform alone, then the image, then everything else.
 
 ```sh
-cd terraform/examples/api
-cp terraform.tfvars.example terraform.tfvars        # edit; region is required (data residency)
-# fill in the S3 backend's bucket and region in versions.tf (init fails on the placeholders)
+cd terraform
+$EDITOR env/dev.tfvars env/dev.s3.tfbackend         # the placeholders; region is required (data residency)
 mise run silver:package                             # build/silver: glue_artifacts_dir
-terraform init
+terraform init -reconfigure -backend-config=env/dev.s3.tfbackend
 
 # 1. The platform alone: ECR repositories, lake bucket, Glue database, role and jobs.
-#    -target skips the image lookup, which would fail: there is no image yet.
-terraform apply -target=module.platform
+#    -target skips a data source's image lookup, which would fail: there is no image yet.
+terraform apply -var-file=env/dev.tfvars -target=module.platform
 
 # 2. Build and push the image (from a clean work tree: the tag names the commit).
 #    -p linux/amd64 for x86_64 functions (variable architecture).
 mise run docker:push --api-repo "$(terraform output -raw api_repository_url)"
 
-# 3. Everything else, with the tag step 2 printed (or put it in terraform.tfvars as image_tag).
-terraform apply -var image_tag=<tag>
+# 3. Add a data source file (copy examples/api/shopfront.tf, changing the module sources to
+#    ./modules/...), set its variables (image_tag, ...) in env/dev.tfvars, and apply everything.
+terraform apply -var-file=env/dev.tfvars
 ```
+
+Another environment is the same with its own files: `terraform init -reconfigure
+-backend-config=env/prod.s3.tfbackend` and `-var-file=env/prod.tfvars`. The examples under
+`examples/` are runnable on their own (their own `terraform.tfvars.example` and backend
+placeholders) and are what `mise run tf:test` plans offline.
 
 `terraform output images` then shows the `<repository>@sha256:...` the functions run.
 

@@ -41,6 +41,7 @@ variable "lake" {
     silver_glue_zip             = optional(string)
     glue_security_configuration = optional(string)
     kms_key_arn                 = optional(string)
+    schedules_enabled           = optional(bool, true)
     common_arguments            = map(string)
     glue_job_defaults = object({
       glue_version      = string
