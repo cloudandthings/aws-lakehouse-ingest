@@ -868,18 +868,18 @@ bucket and DAG prefix, VPC, subnets and security groups, secret ARNs, the image 
 pipeline's main and trigger DAGs (and on a custom DAG's arguments, `pipeline_dag_args`). It sets the state
 at creation only; Airflow keeps a DAG's pause state afterwards.
 
-Delivery is mise tasks, which the client's workflows call:
+Delivery is mise tasks, which the client's CI/CD calls:
 
 - `release:build --env`: the deterministic Glue zip (one unversioned path, so a plan changes it
   only when its content changes) and both images, pushed to that environment's ECR, tagged by
-  commit and pinned by digest (O18).
+  commit and pinned by digest (O18). It fails on stale lock files (`lock:check`) rather than
+  regenerating them: a release builds what was committed.
 - `deploy:plan --env`, `deploy:apply --env`; `deploy:bootstrap --env`, the one-off first apply
   that creates the platform before its images exist.
-- Branches: PRs to `master` plan dev and a push to `master` applies dev. `master` reaches
-  `production-release` by PR, which plans prod. release-please runs with
-  `target-branch: production-release` (`simple` strategy, `version.txt`, so `uv.lock` is never
-  touched); **only its "release created" event deploys prod**. Nothing reads the version, and
-  `version.txt` and `CHANGELOG.md` change only on `production-release`.
+- **The branch and release flow is the client's CI/CD, not this repo's.** Their pipelines, in
+  their own repository, decide which branch or release plans and applies which environment and
+  call the tasks above with `--env`. This repo ships no deploy workflow, no release tooling and no
+  version file; its own CI (`.github/workflows/ci.yml`) only tests pull requests and `main`.
 
 *Considered:*
 
@@ -888,10 +888,13 @@ Delivery is mise tasks, which the client's workflows call:
   breaks "one file per source".
 - **A starter root under `terraform/live/`.** Rejected by decision: the client forks this repo,
   so `terraform/` is the root.
-- **Deploying prod on every push to `production-release`.** Rejected: a prod deploy should
-  always be a named release, and a master merge should be reviewable there before it ships.
-- **Version-stamped artifact paths** from the release-please version. Rejected by decision: no
-  build step relies on the release version.
+- **Deploy workflows, release tooling and a branch model in this repo.** Rejected by decision
+  (scope change, 2026-12-08): they are the client's CI/CD, bound to their accounts, credentials and
+  branch rules; the tasks keep every Terraform and ECR step out of those pipelines, so the client
+  can change their flow without changing this repo.
+- **Version-stamped artifact paths.** Rejected by decision: no build step relies on a release
+  version; images are tagged by commit and pinned by digest, and the Glue zip changes only with
+  its content.
 
 *Evidence:* *decision* (the client's release flow and accounts, 2026-12-08 grilling).
 
