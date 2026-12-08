@@ -25,6 +25,7 @@ beside them. Terraform then:
 | DAGs | `<source_id>__<name>` (main), `<source_id>__<name>__<key>` per extra schedule |
 | DAG file | `dags/<source_id>__<name>.yaml` |
 | Airflow pool | `ingest__<source_id>` (`max_concurrency` slots: ingestions at once against the data source) |
+| Airflow silver pool | `silver__<source_id>__<name>` (1 slot: one silver writer per table; the pipeline's `silver_pool` output) |
 | dlt pipeline name | `<source_id>__<name>` (derived) |
 | Lambda | `bronze-api-<source_id>` / `bronze-db-<source_id>` (underscores become dashes) |
 

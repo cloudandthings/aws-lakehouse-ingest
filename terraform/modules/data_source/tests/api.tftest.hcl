@@ -204,8 +204,8 @@ run "pipelines_get_the_pool_and_their_defaults" {
   }
 
   assert {
-    condition     = output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake" && output.airflow.tags == tolist(["team:x"]) && output.airflow.silver_pool == null && output.airflow.ingest_timeout_min == 720
-    error_message = "Airflow defaults for the pipelines, with the module's defaults filled in and no silver pool."
+    condition     = output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake" && output.airflow.tags == tolist(["team:x"]) && output.airflow.ingest_timeout_min == 720
+    error_message = "Airflow defaults for the pipelines, with the module's defaults filled in."
   }
 
   assert {

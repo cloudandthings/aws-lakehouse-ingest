@@ -119,6 +119,7 @@
     - "__type__": "airflow.sdk.Asset"
       "name": "silver.vendor__orders_raw"
       "uri": "iceberg://glue_catalog/silver/vendor__orders_raw"
+    "pool": "silver__vendor__orders_raw"
     "resume_glue_job_on_retry": true
     "run_job_kwargs":
       "NumberOfWorkers": 2
