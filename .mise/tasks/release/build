@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Build one environment's release: lock check, Glue zip, both images pushed to that environment's ECR; prints the digests"
-#USAGE flag "--env <env>" help="Environment: its ECR repositories come from its own Terraform state"
+#USAGE flag "--env <env>" required=#true help="Environment: its ECR repositories come from its own Terraform state"
 #USAGE flag "-t --tag <tag>" help="Image tag (default <commit date>-<short sha> of HEAD)" env="IMAGE_TAG"
 #USAGE flag "--dry-run" help="Print the commands without running them"
 set -euo pipefail
@@ -15,11 +15,14 @@ tag="$(image_tag)"
 run mise run lock:check
 run mise run silver:package
 tf_init
-repos=("--api-repo=\$(${TF[*]} output -raw api_repository_url)" "--db-repo=\$(${TF[*]} output -raw db_repository_url)")
-echo "+ mise run docker:push ${repos[*]} --tag $tag"
-if [[ "${usage_dry_run:-false}" != "true" ]]; then
-  mise run docker:push \
-    "--api-repo=$("${TF[@]}" output -raw api_repository_url)" \
-    "--db-repo=$("${TF[@]}" output -raw db_repository_url)" \
-    --tag "$tag"
-fi
+# The registries come from that environment's state; a dry run prints the lookups instead.
+repo_url() {
+  if [[ "${usage_dry_run:-false}" == "true" ]]; then
+    echo "\$(${TF[*]} output -raw $1)"
+  else
+    "${TF[@]}" output -raw "$1"
+  fi
+}
+api_repo="$(repo_url api_repository_url)"
+db_repo="$(repo_url db_repository_url)"
+run mise run docker:push "--api-repo=$api_repo" "--db-repo=$db_repo" --tag "$tag"

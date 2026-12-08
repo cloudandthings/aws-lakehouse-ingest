@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="First apply of a new environment: the platform alone, then the images, then everything else"
-#USAGE flag "--env <env>" help="Environment: terraform/env/<env>.tfvars and <env>.s3.tfbackend"
+#USAGE flag "--env <env>" required=#true help="Environment: terraform/env/<env>.tfvars and <env>.s3.tfbackend"
 #USAGE flag "-t --tag <tag>" help="Image tag (default <commit date>-<short sha> of HEAD)" env="IMAGE_TAG"
 #USAGE flag "--auto-approve" help="Apply without the confirmation prompts (CI)"
 #USAGE flag "--dry-run" help="Print the commands without running them"
