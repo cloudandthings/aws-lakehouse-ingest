@@ -148,9 +148,8 @@ def load_dags(
         path = str((dags_folder / f"{name}.py").absolute())
         ids = sorted(d for d, dag in bag.dags.items() if str(Path(dag.fileloc).absolute()) == path)
         if ids != [name]:
-            errors.append(
-                f"{name}.py: defines {'DAG ' + ', '.join(ids) if ids else 'no DAG'}; a custom DAG defines exactly one DAG, {name}"
-            )
+            found = f"DAG {', '.join(ids)}" if ids else "no DAG"
+            errors.append(f"{name}.py: defines {found}; a custom DAG defines exactly one DAG, {name}")
     return dict(bag.dags), errors
 
 

@@ -648,14 +648,14 @@ def test_a_custom_dag_with_another_id_is_an_error(with_airflow, tmp_path):
     dag, errors = load_custom_dag(with_airflow, tmp_path, "vendor__orders_custom", text=WRONG_ID_DAG)
 
     assert dag is None
-    assert errors == [
-        "vendor__orders_custom.py: defines DAG orders_custom_v2; a custom DAG defines exactly one DAG, vendor__orders_custom"
-    ]
+    expected = "a custom DAG defines exactly one DAG, vendor__orders_custom"
+    assert errors == [f"vendor__orders_custom.py: defines DAG orders_custom_v2; {expected}"]
 
 
 @pytest.mark.airflow
 def test_a_custom_dag_that_does_not_import_is_an_error(with_airflow, tmp_path):
-    dag, errors = load_custom_dag(with_airflow, tmp_path, "vendor__orders_custom", text=CUSTOM_DAG + "\nraise RuntimeError('boom')\n")
+    broken = CUSTOM_DAG + "\nraise RuntimeError('boom')\n"
+    dag, errors = load_custom_dag(with_airflow, tmp_path, "vendor__orders_custom", text=broken)
 
     assert dag is None
     assert len(errors) == 2 and "boom" in errors[0] and "exactly one DAG" in errors[1]

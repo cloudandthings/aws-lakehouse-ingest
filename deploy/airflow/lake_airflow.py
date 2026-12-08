@@ -139,7 +139,8 @@ def pipeline_tasks(dag: Any, spec_path: str | Path) -> dict[str, Any]:
     """
     spec = _spec(spec_path)
     if dag.dag_id != spec["dag_id"]:
-        raise ValueError(f"the DAG id must be {spec['dag_id']!r} (the pipeline's <source_id>__<name>), got {dag.dag_id!r}")
+        expected = spec["dag_id"]
+        raise ValueError(f"the DAG id must be {expected!r} (the pipeline's <source_id>__<name>), got {dag.dag_id!r}")
     for name, param in _build(spec["dag"]["params"]).items():
         if name not in dag.params:
             dag.params[name] = param
@@ -168,7 +169,7 @@ def _default_args() -> dict[str, Any]:
 
 
 def _build(value: Any) -> Any:
-    """A spec value with every `{"__type__": "<dotted class>", ...}` object built from its other keys (dag-factory's notation)."""
+    """A spec value with each `{"__type__": "<dotted class>", ...}` built from its other keys, as dag-factory does."""
     if isinstance(value, dict):
         built = {k: _build(v) for k, v in value.items() if k != "__type__"}
         return _import(value["__type__"])(**built) if "__type__" in value else built
