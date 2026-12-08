@@ -33,7 +33,7 @@ variable "name" {
 }
 
 variable "bronze" {
-  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom ({ function_arn, timeout_s, config }: your own Lambda function, docs/bronze-contract.md \"Custom ingestion\": the DAG invokes it with the standard event plus table and bronze_root, config passed through verbatim with secret references unresolved, and waits timeout_s plus a minute; no page_size or windows). Typed any so an unknown attribute fails rather than being dropped."
+  description = "How the table is ingested, exactly one of: standard (the data source's shared function: one entry of the bronze config's resources (api, docs/api/configuration.md) or tables (db), without name, which is the pipeline's, or pipeline_name, which is always <source_id>__<name>), or custom (your own ingestion, docs/bronze-contract.md \"Custom ingestion\": exactly one of { function_arn, timeout_s, config }, a Lambda function the DAG invokes with the standard event plus table and bronze_root and waits timeout_s plus a minute for, or { state_machine_arn, timeout_min, config }, a Step Functions state machine the DAG starts with that event as its execution input and waits timeout_min for, deferred, a succeeded execution being a finished ingestion; config passed through verbatim with secret references unresolved; no page_size or windows, and no loop beside a state machine). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
 
   validation {
@@ -49,19 +49,42 @@ variable "bronze" {
   validation {
     condition = try(var.bronze.custom, null) == null || (
       can(keys(var.bronze.custom))
-      && length(setsubtract(try(keys(var.bronze.custom), []), ["function_arn", "timeout_s", "config"])) == 0
+      && length(setsubtract(try(keys(var.bronze.custom), []), ["function_arn", "timeout_s", "state_machine_arn", "timeout_min", "config"])) == 0
     )
-    error_message = "bronze.custom's attributes are function_arn, timeout_s and config."
+    error_message = "bronze.custom's attributes are function_arn and timeout_s (your Lambda function), or state_machine_arn and timeout_min (your state machine), and config."
   }
 
   validation {
-    condition     = try(var.bronze.custom, null) == null || can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]{1,64}(:[A-Za-z0-9_$-]+)?$", var.bronze.custom.function_arn))
-    error_message = "bronze.custom needs function_arn: the ARN of your Lambda function (arn:aws:lambda:<region>:<account>:function:<name>[:<alias or version>])."
+    condition = try(var.bronze.custom, null) == null || (
+      (try(var.bronze.custom.function_arn, null) != null) != (try(var.bronze.custom.state_machine_arn, null) != null)
+    )
+    error_message = "bronze.custom takes exactly one of function_arn (with timeout_s) or state_machine_arn (with timeout_min)."
   }
 
   validation {
-    condition     = try(var.bronze.custom, null) == null || try(var.bronze.custom.timeout_s >= 1 && var.bronze.custom.timeout_s <= 900 && floor(var.bronze.custom.timeout_s) == var.bronze.custom.timeout_s, false)
-    error_message = "bronze.custom needs timeout_s, your function's timeout in whole seconds (1 to 900): the DAG waits that long, plus a minute, for the invocation."
+    condition = try(var.bronze.custom.function_arn, null) == null || (
+      can(regex("^arn:aws[a-z-]*:lambda:[a-z0-9-]+:[0-9]{12}:function:[A-Za-z0-9_-]{1,64}(:[A-Za-z0-9_$-]+)?$", var.bronze.custom.function_arn))
+      && try(var.bronze.custom.timeout_min, null) == null
+    )
+    error_message = "bronze.custom.function_arn is the ARN of your Lambda function (arn:aws:lambda:<region>:<account>:function:<name>[:<alias or version>]), with timeout_s, not timeout_min."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.function_arn, null) == null || try(var.bronze.custom.timeout_s >= 1 && var.bronze.custom.timeout_s <= 900 && floor(var.bronze.custom.timeout_s) == var.bronze.custom.timeout_s, false)
+    error_message = "bronze.custom with function_arn needs timeout_s, your function's timeout in whole seconds (1 to 900): the DAG waits that long, plus a minute, for the invocation."
+  }
+
+  validation {
+    condition = try(var.bronze.custom.state_machine_arn, null) == null || (
+      can(regex("^arn:aws[a-z-]*:states:[a-z0-9-]+:[0-9]{12}:stateMachine:[A-Za-z0-9_-]{1,80}$", var.bronze.custom.state_machine_arn))
+      && try(var.bronze.custom.timeout_s, null) == null
+    )
+    error_message = "bronze.custom.state_machine_arn is the ARN of your Step Functions state machine (arn:aws:states:<region>:<account>:stateMachine:<name>), with timeout_min, not timeout_s."
+  }
+
+  validation {
+    condition     = try(var.bronze.custom.state_machine_arn, null) == null || try(var.bronze.custom.timeout_min >= 1 && var.bronze.custom.timeout_min <= 1440 && floor(var.bronze.custom.timeout_min) == var.bronze.custom.timeout_min, false)
+    error_message = "bronze.custom with state_machine_arn needs timeout_min, how long the DAG waits for the execution, in whole minutes (1 to 1440)."
   }
 
   validation {
@@ -187,8 +210,8 @@ variable "schedule" {
   }
 
   validation {
-    condition     = var.schedule == null || !try(tobool(var.schedule.loop), false) || try(var.bronze.custom, null) == null || try(var.data_source.drain_loop, null) != null
-    error_message = "loop = true on custom ingestion runs the data source's shared drain loop, which only a data source with a connection has."
+    condition     = var.schedule == null || !try(tobool(var.schedule.loop), false) || try(var.bronze.custom, null) == null || (try(var.bronze.custom.state_machine_arn, null) == null && try(var.data_source.drain_loop, null) != null)
+    error_message = "loop = true on custom ingestion runs the data source's shared drain loop, which only a data source with a connection has, and not beside state_machine_arn: draining is your state machine's job."
   }
 
   validation {
@@ -263,8 +286,8 @@ variable "extra_schedules" {
   }
 
   validation {
-    condition     = alltrue([for k, v in var.extra_schedules : !try(tobool(v.loop), false) || try(var.bronze.custom, null) == null || try(var.data_source.drain_loop, null) != null])
-    error_message = "loop = true on custom ingestion runs the data source's shared drain loop, which only a data source with a connection has."
+    condition     = alltrue([for k, v in var.extra_schedules : !try(tobool(v.loop), false) || try(var.bronze.custom, null) == null || (try(var.bronze.custom.state_machine_arn, null) == null && try(var.data_source.drain_loop, null) != null)])
+    error_message = "loop = true on custom ingestion runs the data source's shared drain loop, which only a data source with a connection has, and not beside state_machine_arn: draining is your state machine's job."
   }
 
   validation {

@@ -582,7 +582,7 @@ the variable it is about (O14):
 
 #### Custom ingestion: a supplied function, state machine or zip
 
-*Revised 2026-12-08 (client-fit review, proposed, not built):* custom ingestion became a
+*Revised 2026-12-08 (client-fit review; `state_machine_arn` built, `package` not yet):* custom ingestion became a
 first-class escape hatch for migrated code, not only for auth or pagination; the contract split
 into must and should; a state machine or a supplied zip may stand in for a function ARN; the
 drain loop stays tied to a connection. The original wording is in *Considered*.
