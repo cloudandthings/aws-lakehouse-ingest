@@ -237,7 +237,8 @@ bounds how many ingestions run against it.
 **What the modules grant, and nothing more.** `lambda:InvokeFunction` on `function_arn`
 in the pipeline's `airflow_policy_json` output (plus starting and watching the data
 source's drain loop when a schedule loops), and, when a schedule loops, invoke on
-`function_arn` for the drain loop's role if the data source created that role. The
+`function_arn` for the drain loop's role if the data source created that role (otherwise the
+pipeline's `custom_ingest_drain_loop_policy_json` output is that grant, for the IAM repo to add to the role it brought in). The
 function's execution role, its S3 access to `<bronze_root>/<source_id>/`, its secrets,
 networking and reserved concurrency are the author's.
 

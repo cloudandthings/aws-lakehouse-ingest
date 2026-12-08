@@ -75,8 +75,8 @@ Lifecycle, versioning and encryption are set **only on a bucket the module creat
 existing bucket's lifecycle configuration would be replaced whole. The rules are in
 [docs/deployment.md](../docs/deployment.md#lake-bucket-lifecycle) and in the output
 `lifecycle_rules`, to merge where that bucket is managed. A role the module did not create
-gets nothing attached; what it must allow is in
-[docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have).
+gets nothing attached; what it must allow is the `glue_role_policy_json` and `maintenance_role_policy_json` outputs
+(with their trust principals; [docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
 
 The examples turn the jobs on: `glue_artifacts_dir` points at `mise run silver:package` output.
 
@@ -280,8 +280,8 @@ or `existing_function_role_arn`, and `create_state_machine_role` or
 one of each pair (neither when the data source has no `client` or `connection`). A db data source's main and parallel functions share the one function role.
 The bronze components own both roles, through two building blocks that create the role or
 pass the ARN through (`_internal/lambda_function`: the function role; `_internal/states_role`:
-the states role); the state machines take the ARN (`_internal/drain_loop` creates no role). A role the module did not create gets nothing attached: `grants` is then
-what it must allow ([docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
+the states role); the state machines take the ARN (`_internal/drain_loop` creates no role). A role the module did not create gets nothing attached: the `function_role_policy_json` and `state_machine_role_policy_json` outputs (with `function_role_managed_policy_arns` and the trust principals) are then
+what it must allow, `grants` listing what the first is derived from ([docs/deployment.md](../docs/deployment.md#permissions-an-existing-role-must-have)).
 
 Defaults (`function` attributes): 900 s timeout (`timeout_s`; 60 to 900, and
 more than `safety_margin_s` + 60), `SAFETY_MARGIN_S` 120
