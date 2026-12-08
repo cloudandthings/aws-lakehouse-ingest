@@ -575,19 +575,38 @@ the variable it is about (O14):
   (and the shared job's definition). The shared job's runs override it per config
   (`glue.timeout_min`, S9); a custom job's runs do not, since its config is the script's own.
 
-#### Custom ingestion: a supplied Lambda ARN, no tooling
+#### Custom ingestion: a supplied function, state machine or zip
+
+*Revised 2026-12-08 (client-fit review, proposed, not built):* custom ingestion became a
+first-class escape hatch for migrated code, not only for auth or pagination; the contract split
+into must and should; a state machine or a supplied zip may stand in for a function ARN; the
+drain loop stays tied to a connection. The original wording is in *Considered*.
 
 A pipeline's `bronze` is exactly one of `standard` (one resource or table entry for the data
-source's function) or `custom = { function_arn, timeout_s, config }`: a Lambda function its
-operator builds and deploys. The modules build nothing for it and ship no helper library, base
-image or checker. The contract (event in, `{ load_ids, time_limited, cut_short }` out, and exactly
-what lands) is documented in the "Custom ingestion" section of
-[../bronze-contract.md](../bronze-contract.md#custom-ingestion), and the author is trusted to meet
-it.
+source's function) or `custom`, which takes exactly one of:
 
-- **Only for authentication or pagination the standard function cannot handle.** It must land
-  exactly what the standard function of its kind lands (paths, `_dlt_loads`, row schema, db
-  manifests, append-only), so silver and the DAG cannot tell the difference. Nothing requires dlt.
+- `function_arn`: a Lambda function its operator deploys, invoked synchronously (`timeout_s`,
+  at most 900);
+- `state_machine_arn`: a Step Functions state machine, started with the same event as its
+  execution input and waited for, deferred, holding the ingest pool slot (`timeout_min`). A
+  succeeded execution is a finished ingestion; draining, retries and any orchestration inside are
+  the author's. `loop = true` is rejected beside it;
+- `package`: a zip the operator builds (with lambdabuild or anything else), plus `handler`,
+  `runtime`, `role_arn` and optional sizing, environment and VPC. The pipeline deploys it as
+  `ingest-<source_id>-<name>` through `_internal/lambda_function` (log group, alarms, outputs as
+  for the standard functions) and attaches nothing to the role: its policy is an output for the
+  IAM repo.
+
+The modules **build** nothing: packaging the code is the author's job. The contract is in the
+"Custom ingestion" section of [../bronze-contract.md](../bronze-contract.md#custom-ingestion),
+split into **must** (what silver reads: the path layout, the load-id format, the file name, a
+`_dlt_loads` entry written after the data, append-only, a manifest for a db `full` load, stable
+column types) and **should** (the provenance columns and, for api, the record's JSON cut
+verbatim). `bronze.common` holds a dlt-free landing writer the author may use, and the
+`bronze:check` task reports what silver would see for a `{table, date, mode}`.
+
+- **For anything the standard function cannot do,** including code migrated from other
+  codebases. On a data source without a connection, `kind` only chooses the bronze row format.
 - **The modules grant only invocation**: `lambda:InvokeFunction` on the ARN in the pipeline's
   Airflow policy (plus the drain loop when `loop = true`). The function's role, bronze access,
   secrets and networking are the author's. The ingest pool and `max_active_runs = 1` apply as to
@@ -607,6 +626,14 @@ it.
 
 *Considered:*
 
+- **"Only for authentication or pagination", landing exactly what the standard function
+  would** (the original decision). Dropped 2026-12-08: it ruled out migrated code, and asked for
+  columns silver never reads (all 12 api `RECORD_SCHEMA` columns) while saying nothing of what
+  silver does depend on. The must/should split keeps the guarantee silver needs.
+- **A Lambda function only, at most 900 s.** Dropped 2026-12-08: the client's migrated
+  ingestions include runs longer than that and ones a state machine already orchestrates.
+- **A layer or base image for the landing writer.** Rejected by decision: the writer is source
+  in the repo, and packaging it is the author's.
 - **A drain loop on a data source without a connection**, for a looping custom pipeline there
   (spec 5.2 lists the drain loop without qualification and 8.2 has the result make `loop = true`
   work). Rejected: spec 5.1 builds no state machines without a connection, and the drain loop
@@ -621,12 +648,15 @@ it.
 
 - **The modules build the function** from a code path or image. Rejected: a custom function's
   language, packaging, dependencies, networking and role are open-ended, and building them would
-  make the modules a general Lambda builder.
+  make the modules a general Lambda builder. Deploying a zip the author built (`package`) is
+  allowed since 2026-12-08: it is one `aws_lambda_function` through the existing building block.
 - **A hook inside the standard function** (a `module:function` named in config). Rejected, as
   [silver S1](../silver/design.md#s1-one-shared-job-one-custom-job-per-exception) rejected one:
   custom code would be bound to the standard image and its dlt pin.
-- **Tooling** (a helper library, base image or format checker). Rejected: a second interface to
-  version beside the standard functions, for a contract small enough to document.
+- **No tooling** (no helper library or checker; the original decision). Dropped 2026-12-08: a
+  mistake in the completeness markers fails silently (silver logs "nothing to do"), so every
+  author re-implementing them is the risk. The writer and `bronze:check` are dlt-free and live
+  beside the reader rules they mirror.
 - **A custom bronze format with custom silver to read it.** Rejected: bronze stays one format per
   kind, so the shared silver reader, the completeness rule and every operator doc hold for every
   pipeline.
@@ -697,6 +727,13 @@ hand-run sequence (`docker:build`, `aws ecr get-login-password | docker login`, 
 terraform/README.md. Nothing checked that the tag had been pushed before an apply, and the
 function was bound to a tag rather than to an image.
 
+*Revised 2026-12-08 (client-fit review, proposed):* each environment is its own account with
+its own ECR and no cross-account pulls, so each environment's deploy **builds and pushes its own
+images** from the same commit, into its own registry, and pins them by digest. The images are
+equivalent (same `uv.lock`, hash-checked installs, base images pinned by digest) but not
+byte-identical. The Glue zip and custom zips are deterministic, so they are identical across
+environments. See O20.
+
 **The decision.**
 
 - **Build and push stay outside Terraform**, in one mise task: `docker:push --api-repo <url>`
@@ -728,7 +765,11 @@ function was bound to a tag rather than to an image.
   - The lock export (`docker:lock`) runs outside the provider; the build context hash that
     decides a rebuild would have to be maintained by hand.
   - The build arguments that name internal mirrors would land in state.
-  - Each environment's apply would build its own image instead of promoting one digest.
+  - Each environment's apply would build its own image inside the apply. (Each environment
+    now builds its own image anyway, but in a mise task before the apply.)
+- **Promote one digest across environments** by copying the dev image into prod's registry
+  (cross-account pull, or a CI job holding both accounts' credentials). Rejected 2026-12-08 by
+  decision: no cross-account access, each deploy pushes only to its own account's ECR.
   - The repo already builds outside and uploads from Terraform for silver (`silver:package`, then
     `glue_artifacts_dir`).
 - **Tag only, no digest lookup** (the previous state). Rejected: no plan-time check that the
@@ -736,6 +777,64 @@ function was bound to a tag rather than to an image.
 - **Split ECR into a bootstrap stack** to drop `-target`. Deferred: it changes the platform's
   shape for one first-run step, and `create_*_repository = false` with
   `existing_*_repository_name` already lets a separate stack own the repositories.
+
+### O19. A custom DAG: the operator's Python file, fed the standard spec
+
+*Proposed 2026-12-08, not built.* A pipeline may set `dag = { custom = "<path to a .py file>" }`.
+Terraform uploads that file to `dag_bucket`/`dag_prefix` instead of the generated YAML, and
+writes `<source_id>__<name>.json` beside it: everything the standard DAG would use (the ingest
+event, the targets, the silver job name and arguments, the pools, the timeouts, the asset).
+`lake_airflow.pipeline_tasks(dag, spec_path)` rebuilds the standard tasks from that file, so the
+author adds tasks around them instead of rewriting them. Everything else about the pipeline
+stays standard: its functions, silver job, pools and policies. The DAG id must stay
+`<source_id>__<name>`, and `tf:configs` checks it.
+
+*Considered:* extra dag-factory tasks declared in HCL and spliced in before or after ingest and
+silver. Rejected: limited to what dag-factory can express, and awkward to write in HCL; a
+Python file plus the standard tasks covers sensors, approval gates and anything else. A
+hand-written DAG in the prefix with no spec (the previous last resort) loses the pools, policy
+and config Terraform renders.
+
+*Evidence:* *decision* (2026-12-08 grilling).
+
+### O20. One Terraform root, one file per data source, environments as var files
+
+*Proposed 2026-12-08, not built.* `terraform/` itself is the root module: `versions.tf`,
+`providers.tf`, `backend.tf` (a partial `s3` backend), `variables.tf`, `platform.tf` (the
+`lake_platform` block) and one `<data source>.tf` per data source, holding its `data_source` and
+`pipeline` blocks (O14, O16). It ships with the platform and no data sources; `modules/` and
+`examples/` stay subfolders, which the root does not load. Each environment is
+`env/<env>.tfvars` plus `env/<env>.s3.tfbackend`, so every source file exists once. Only these
+vary per environment: account and region (provider `assume_role`), the brought-in role ARNs, the
+bucket and DAG prefix, VPC, subnets and security groups, secret ARNs, the image digests, and
+`schedules_enabled` (paused DAGs, for dev). Schedules, pipelines and silver configs do not.
+
+Delivery is mise tasks, which the client's workflows call:
+
+- `release:build --env`: the deterministic Glue zip (one unversioned path, so a plan changes it
+  only when its content changes) and both images, pushed to that environment's ECR, tagged by
+  commit and pinned by digest (O18).
+- `deploy:plan --env`, `deploy:apply --env`; `deploy:bootstrap --env`, the one-off first apply
+  that creates the platform before its images exist.
+- Branches: PRs to `master` plan dev and a push to `master` applies dev. `master` reaches
+  `production-release` by PR, which plans prod. release-please runs with
+  `target-branch: production-release` (`simple` strategy, `version.txt`, so `uv.lock` is never
+  touched); **only its "release created" event deploys prod**. Nothing reads the version, and
+  `version.txt` and `CHANGELOG.md` change only on `production-release`.
+
+*Considered:*
+
+- **One root folder per environment** (the previous docs: `envs/prod/` with its own source
+  files). Rejected: every source file exists once per environment and the copies drift, which
+  breaks "one file per source".
+- **A starter root under `terraform/live/`.** Rejected by decision: the client forks this repo,
+  so `terraform/` is the root.
+- **Deploying prod on every push to `production-release`.** Rejected: a prod deploy should
+  always be a named release, and a master merge should be reviewable there before it ships.
+- **Version-stamped artifact paths** from the release-please version. Rejected by decision: no
+  build step relies on the release version.
+
+*Evidence:* *decision* (the client's release flow and accounts, 2026-12-08 grilling).
 
 ## Build order
 

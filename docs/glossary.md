@@ -17,7 +17,9 @@ ingestion function and one concurrency budget. Identified by its source id.
 _Avoid_: source (alone), connection, connector, source system
 
 **Kind**:
-How a data source is reached: `api` (REST) or `db` (relational database).
+How a **data source** is reached: `api` (REST) or `db` (relational database). It also fixes
+its bronze row format (`api`: one JSON payload per row; `db`: typed source columns), which is
+all it means for a data source with no connection.
 
 **Pipeline**:
 One table's path from one data source through bronze to at most one silver table, on one
@@ -25,10 +27,31 @@ schedule. Identified by its data source's source id and its table name.
 _Avoid_: job, flow, schedule group
 
 **Custom ingestion**:
-A pipeline's bronze landed by a function its operator supplies instead of the standard
-one for its kind. It lands exactly what the standard function would, so silver cannot
-tell them apart.
+A **pipeline**'s bronze landed by a Lambda function or Step Functions state machine its
+operator supplies instead of the standard function for its **kind**. It lands bronze in
+its kind's format, which silver reads exactly as it reads the standard function's.
 _Avoid_: custom bronze, custom job, plugin
+
+**Escape hatch**:
+A supported way to replace one standard part of a **pipeline** with its operator's own:
+**custom ingestion**, **custom silver** or a **custom DAG**. The rest of the pipeline stays
+standard.
+_Avoid_: override, plugin, extension, workaround
+
+**Custom silver**:
+A **pipeline**'s silver written by its own Glue job script instead of the shared job. It
+reads bronze and writes its silver table however it needs to.
+_Avoid_: custom job (alone), transform hook
+
+**Custom DAG**:
+A **pipeline**'s Airflow DAG written by its operator instead of the generated one. It keeps
+the pipeline's DAG id, pools and asset, and may reuse the standard tasks.
+_Avoid_: hand-written DAG, manual DAG
+
+**Keys pipeline**:
+A **pipeline** that lands a **keys snapshot** of another pipeline's table, its target, and
+whose silver tombstones the target's keys missing from it. It writes no table of its own.
+_Avoid_: deletes pipeline, delete job, reconciliation
 
 **dlt pipeline name**:
 The state identity of an ingestion, together with the dataset name and bucket. Always
@@ -43,6 +66,11 @@ load counts: silver reads only completed loads, and the next run resumes only fr
 cursor of the newest completed load. Output of a run that stopped part way is ignored,
 never deleted.
 _Avoid_: successful load, finished run, committed data
+
+**Keys snapshot**:
+A `full` landing of only a table's key columns: the complete set of the keys live at the
+source when it was taken.
+_Avoid_: id snapshot, key dump, delete snapshot
 
 **Drained**:
 A pipeline's backlog is drained when an ingestion run finishes before its time budget
@@ -74,6 +102,11 @@ standard shape, for example joining a date and a time field or splitting an amou
 its currency. Not a business rule and not a value computed from other rows: those are
 gold's.
 _Avoid_: enrichment, business logic, calculated field
+
+**Tombstone**:
+An `scd2` version that records its key's deletion at the source. The key's history stays;
+the tombstone is the version that says when it went.
+_Avoid_: delete marker, deleted row, hard delete (that is what happens at the source)
 
 **Source time zone**:
 The zone in which a source's timestamps are wall-clock times. Silver stores every

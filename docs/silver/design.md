@@ -428,6 +428,54 @@ accepts only `trim`, `case`, `null_if`, `map`.
 - Out of scope: validation checks that quarantine failing rows (a later proposal; `filter`
   keeps its silent drop), and hashing or masking personal data.
 
+### S13. Hard deletes from a keys snapshot, through a keys pipeline
+
+*Proposed 2026-12-08, not built.* A source that hard-deletes rows and records nothing about it
+gets its deletes from a **keys pipeline**: its own `pipeline` block that names only its target
+(`keys_of = module.<pipeline>`) and a schedule (typically weekly). Its bronze is a `full` landing
+of the target's table restricted to the source columns behind the target's silver `key`, with the
+target's `where`, on the same data source. Its silver applies S8's snapshot comparison to the
+**target's** table using only keys: a key live in the target as of the snapshot's landing and
+absent from the snapshot gets a tombstone dated by the snapshot's landing time. It writes no
+table of its own. Everything is derived from the target (table, `where`, key columns with their
+cleaning, `snapshot_guard`), so the operator cannot make the two disagree.
+
+- **`scd2` targets only.** A target with an integer cursor is rejected until the 1970-dating open
+  item is fixed: a tombstone dated by real time would sort after every such version, and a
+  recreated key would stay deleted.
+- **Tombstones only.** A keys snapshot holds no column values, so it never revives a tombstoned
+  key; a recreated key comes back through the target's own incremental run. A key the target
+  never held is ignored; a null key is ignored and counted in the job summary. If the source
+  keeps a recreated key's old cursor value, the key stays deleted (documented).
+- **One writer at a time.** Every pipeline's silver task runs in a size-1 Airflow pool
+  `silver__<source_id>__<name>`; a keys pipeline's silver task takes its target's pool. Two MERGE
+  commits on one Iceberg table can fail with a `ValidationException` that commit retries
+  (S6) do not cover.
+- The load-id comparison of S8 holds across the two pipelines: both pipelines' load ids are
+  epoch seconds from the same clock.
+
+A **deletes feed** (a source that records its deletions as rows with a deleted-at time) is the
+planned second variant of the same block; it is deferred until a source has one.
+
+*Considered:*
+
+- **A custom silver job** writing tombstones into the target. Rejected: it reimplements the SCD2
+  rebuild against another pipeline's table and must still be serialised; the escape hatch
+  should not be the only way to handle a common source behaviour.
+- **A `keys` mode on the target's own pipeline**, run from `extra_schedules`. No filter drift and
+  no concurrency, since it runs in the target's DAG. Rejected: a new bronze mode in both
+  packages, the custom-ingestion contract, the DAG params and silver, where deriving the keys
+  pipeline from its target removes the drift risk at a fraction of the change.
+- **A weekly `full` extra schedule on the target.** Works today, but reads every column of every
+  row, and a keys-only partition cannot feed the target's own `full` silver run (it reads every
+  configured column).
+- **Serialising through the target's DAG** (the keys pipeline triggering it). Rejected for the
+  pool: no reference back from the target is needed.
+
+*Evidence:* *decision* (the client's source hard-deletes, 2026-12-08 grilling); the
+comparison, the guard and the as-of-landing rule are S8's, pinned by the silver Spark tests;
+the `ValidationException` on concurrent MERGEs is *researched*.
+
 ## Spikes
 
 | # | Question | Settles |
