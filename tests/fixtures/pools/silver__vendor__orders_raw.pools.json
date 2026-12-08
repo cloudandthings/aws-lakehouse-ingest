@@ -1,0 +1,7 @@
+{
+  "silver__vendor__orders_raw": {
+    "description": "Silver writes of vendor__orders_raw: one at a time.",
+    "slots": 1,
+    "include_deferred": false
+  }
+}
