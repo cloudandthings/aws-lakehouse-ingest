@@ -577,13 +577,14 @@ the variable it is about (O14):
 - **`silver.config`'s `source_id`, `table` and `kind` are filled in** from the data source and the
   pipeline's `name`; given, they must match. They are fixed by where the pipeline sits, so writing
   them could only disagree.
-- **A custom silver job's timeout is 60 minutes**, carried over from the per-source custom job
-  (and the shared job's definition). The shared job's runs override it per config
-  (`glue.timeout_min`, S9); a custom job's runs do not, since its config is the script's own.
+- **A custom silver job's timeout is `silver.custom.timeout_min`**, default 60 minutes (the
+  shared job's definition). The shared job's runs override it per config (`glue.timeout_min`, S9);
+  a custom job's config is the script's own, so its timeout is a `silver.custom` attribute, and
+  the DAG's wait is derived from it as for the shared job.
 
 #### Custom ingestion: a supplied function, state machine or zip
 
-*Revised 2026-12-08 (client-fit review, proposed, not built):* custom ingestion became a
+*Revised 2026-12-08 (client-fit review; `state_machine_arn` built, `package` not yet):* custom ingestion became a
 first-class escape hatch for migrated code, not only for auth or pagination; the contract split
 into must and should; a state machine or a supplied zip may stand in for a function ARN; the
 drain loop stays tied to a connection. The original wording is in *Considered*.

@@ -62,3 +62,27 @@ variable "tags" {
   type        = map(string)
   default     = {}
 }
+
+variable "glue_version" {
+  description = "Glue version; null takes lake.glue_job_defaults."
+  type        = string
+  default     = null
+}
+
+variable "worker_type" {
+  description = "Worker type; null takes lake.glue_job_defaults."
+  type        = string
+  default     = null
+}
+
+variable "number_of_workers" {
+  description = "Number of workers; null takes lake.glue_job_defaults."
+  type        = number
+  default     = null
+}
+
+variable "connections" {
+  description = "Glue connection names the job uses."
+  type        = list(string)
+  default     = []
+}

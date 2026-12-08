@@ -27,7 +27,7 @@ beside them. Terraform then:
 | Airflow pool | `ingest__<source_id>` (`max_concurrency` slots: ingestions at once against the data source) |
 | Airflow silver pool | `silver__<source_id>__<name>` (1 slot: one silver writer per table; the pipeline's `silver_pool` output) |
 | dlt pipeline name | `<source_id>__<name>` (derived) |
-| Lambda | `bronze-api-<source_id>` / `bronze-db-<source_id>` (underscores become dashes) |
+| Lambda | `bronze-api-<source_id>` / `bronze-db-<source_id>` (underscores become dashes); a custom `package` deploys `ingest-<source_id>-<name>` |
 
 **Never change a pipeline's `name`, the data source's `source_id` or the lake's bucket of a running
 pipeline.** dlt keys its cursor state on them, so a change silently restarts the source from
@@ -40,7 +40,7 @@ run already active queues the next):
 
 1. **`ingest_needed`** skips ingestion for a past `run_date`, so a re-run of an old date only
    re-runs silver.
-2. **`ingest`** invokes the Lambda with the run's mode, dates and the pipeline's bronze config. With
+2. **`ingest`** invokes the Lambda (a custom pipeline may instead name its own `state_machine_arn` with `timeout_min`: `ingest` starts it with the same event as its input, deferred, in the ingest pool, and a succeeded execution is a finished ingestion; `loop` is rejected beside it) with the run's mode, dates and the pipeline's bronze config. With
    `loop`, `ingest_loop` starts the drain-loop state machine and waits for it; a db pipeline may
    instead start the paged-snapshot (`ingest_snapshot`) or windowed-backfill (`ingest_windows`)
    state machine. `ingest_route` picks among them from the run's params. All take a slot in the
@@ -102,6 +102,7 @@ just `terraform apply`.
 - A brought-in function role: allow it what the data source's `grants` output lists, the lake's KMS
   key included (created roles get it through `lake = module.platform`;
   [deployment.md](deployment.md#permissions-an-existing-role-must-have)).
+- A custom ingestion `package` runs on a role you bring (`bronze.custom.package.role_arn`): grant it the pipeline's `custom_ingest_role_policy_json` output (the example's `custom_ingest_role_policies`).
 - In Airflow:
   - Deploy `deploy/airflow/` once ([orchestration/airflow.md](orchestration/airflow.md)).
   - Create each output `pools` entry (the slots it gives).
@@ -115,7 +116,9 @@ just `terraform apply`.
 | Add a table | Add a `pipeline` block for it (bronze, silver, schedule); apply |
 | Change when something runs | Edit the pipeline's `schedule` or `extra_schedules`; apply |
 | Add a task to a pipeline's DAG | Give the pipeline `dag = { custom = ... }`, a Python file around the standard tasks ([orchestration/airflow.md](orchestration/airflow.md#a-custom-dag)); `mise run tf:configs`; apply |
+| Size or time a custom silver job | Set `silver.custom`'s optional `glue_version`, `worker_type`, `number_of_workers`, `timeout_min`, `connections` or `max_concurrency` (defaults: the lake's Glue defaults, 60 minutes, 2 runs); the DAG waits for `timeout_min`. A `--extra-py-files` in its `arguments` is appended after `silver_glue.zip` |
 | Change silver columns | Edit the pipeline's `silver`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
+| Ingest with your own code | Set `bronze = { custom = { ... } }`: `function_arn` (a Lambda you deploy), `state_machine_arn` (a state machine you deploy, with `timeout_min`), or `package = { zip_path, zip_sha256, handler, runtime, role_arn, memory_mb?, architecture?, environment?, vpc? }` (the pipeline deploys the zip as `ingest-<source_id>-<name>`); `timeout_s` at most 900. The `refunds_export` pipeline in [terraform/examples/api](../terraform/examples/api/shopfront.tf) shows a package; the contract is [bronze-contract.md](bronze-contract.md#custom-ingestion) |
 | Add a data source | Add a `<source_id>.tf` file with its `data_source` block and its pipelines; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
 | Reset a table's cursor | Use a new pipeline `name` ([deployment.md](deployment.md#operations)); never delete bronze objects |
 | New code version | Build and push an image with a new tag; apply with that tag |

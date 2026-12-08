@@ -61,3 +61,8 @@ output "default_arguments" {
   description = "The job's default arguments: lake.common_arguments merged with the caller's."
   value       = aws_glue_job.this.default_arguments
 }
+
+output "connections" {
+  description = "Glue connection names."
+  value       = aws_glue_job.this.connections
+}

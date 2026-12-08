@@ -135,7 +135,7 @@ build nothing for the function and ship no base image; the
 [landing writer and `bronze:check`](#landing-writer-and-bronzecheck) land a load by these
 rules and show what silver would read of it.
 
-A pipeline declares it with `bronze = { custom = { function_arn, timeout_s, config } }`
+A pipeline declares it with `bronze = { custom = { function_arn | package, timeout_s, config } }` (or, for an existing state machine, `{ state_machine_arn, timeout_min, config }`: the DAG starts an execution with the same event as its input, deferred, and a succeeded execution is a finished ingestion; draining and retries are the state machine's, so `loop = true` is rejected)
 (see [terraform.md](terraform.md)). Below, `<name>` is the pipeline's `name` (the
 table), `<source_id>` the data source's.
 
@@ -213,9 +213,20 @@ in the pipeline's `airflow_policy_json` output (plus starting and watching the d
 source's drain loop when a schedule loops), and, when a schedule loops, invoke on
 `function_arn` for the drain loop's role if the data source created that role. The
 function's execution role, its S3 access to `<bronze_root>/<source_id>/`, its secrets,
-networking and reserved concurrency are the author's. `page_size` and `windows` (the
+networking and reserved concurrency are the author's.
+
+**A zip the pipeline deploys.** Instead of `function_arn`, `package = { zip_path, zip_sha256,
+handler, runtime, role_arn, memory_mb?, architecture?, environment?, vpc? }` (`zip_sha256` is
+`filebase64sha256(zip_path)`; `memory_mb` defaults to 512, `architecture` to `arm64`) makes the
+pipeline deploy the function `ingest-<source_id>-<name>` from a zip you built, with the same log
+group, error alarm and event invoke config as the standard functions. The DAG invokes it exactly
+as it invokes a `function_arn`, and `timeout_s` (at most 900) sets the function's timeout. The
+modules attach nothing to `role_arn`: the pipeline's `custom_ingest_role_policy_json` output is
+the policy the IAM repo grants it (its logs, and listing and writing the table's folder, its
+`_dlt_loads` entries and its `_manifests`); add what your code needs besides (secrets, a KMS key). `page_size` and `windows` (the
 paged-snapshot and windowed-backfill state machines) need the standard function and are
-rejected on a custom pipeline.
+rejected on a custom pipeline. For a `state_machine_arn` the grants are `states:StartExecution` on it and
+`states:DescribeExecution` on its executions; its role and everything it calls are the author's.
 
 ### Landing writer and `bronze:check`
 
