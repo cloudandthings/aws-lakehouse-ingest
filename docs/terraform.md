@@ -40,7 +40,7 @@ run already active queues the next):
 
 1. **`ingest_needed`** skips ingestion for a past `run_date`, so a re-run of an old date only
    re-runs silver.
-2. **`ingest`** invokes the Lambda with the run's mode, dates and the pipeline's bronze config. With
+2. **`ingest`** invokes the Lambda (a custom pipeline may instead name its own `state_machine_arn` with `timeout_min`: `ingest` starts it with the same event as its input, deferred, in the ingest pool, and a succeeded execution is a finished ingestion; `loop` is rejected beside it) with the run's mode, dates and the pipeline's bronze config. With
    `loop`, `ingest_loop` starts the drain-loop state machine and waits for it; a db pipeline may
    instead start the paged-snapshot (`ingest_snapshot`) or windowed-backfill (`ingest_windows`)
    state machine. `ingest_route` picks among them from the run's params. All take a slot in the
@@ -109,7 +109,7 @@ just `terraform apply`.
 | Add a table | Add a `pipeline` block for it (bronze, silver, schedule); apply |
 | Change when something runs | Edit the pipeline's `schedule` or `extra_schedules`; apply |
 | Change silver columns | Edit the pipeline's `silver`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
-| Ingest with your own code | Set `bronze = { custom = { ... } }`: `function_arn` (a Lambda you deploy), or `package = { zip_path, zip_sha256, handler, runtime, role_arn, memory_mb?, architecture?, environment?, vpc? }` (the pipeline deploys the zip as `ingest-<source_id>-<name>`); `timeout_s` at most 900. The `refunds_export` pipeline in [terraform/examples/api](../terraform/examples/api/shopfront.tf) shows a package; the contract is [bronze-contract.md](bronze-contract.md#custom-ingestion) |
+| Ingest with your own code | Set `bronze = { custom = { ... } }`: `function_arn` (a Lambda you deploy), `state_machine_arn` (a state machine you deploy, with `timeout_min`), or `package = { zip_path, zip_sha256, handler, runtime, role_arn, memory_mb?, architecture?, environment?, vpc? }` (the pipeline deploys the zip as `ingest-<source_id>-<name>`); `timeout_s` at most 900. The `refunds_export` pipeline in [terraform/examples/api](../terraform/examples/api/shopfront.tf) shows a package; the contract is [bronze-contract.md](bronze-contract.md#custom-ingestion) |
 | Add a data source | Add a `<source_id>.tf` file with its `data_source` block and its pipelines; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
 | Reset a table's cursor | Use a new pipeline `name` ([deployment.md](deployment.md#operations)); never delete bronze objects |
 | New code version | Build and push an image with a new tag; apply with that tag |

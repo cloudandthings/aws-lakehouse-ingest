@@ -12,7 +12,7 @@ locals {
 
   # The function the DAG invokes: the operator's own, or the one deployed from the package.
   custom_function_arn = local.custom_ingest == null ? null : (
-    local.custom_package == null ? local.custom_ingest.function_arn : module.custom_function[0].function_arn
+    local.custom_package == null ? try(local.custom_ingest.function_arn, null) : module.custom_function[0].function_arn
   )
 
   custom_ingest_loops = local.custom_ingest != null && (
@@ -23,7 +23,7 @@ locals {
 # Only on a role the data source created: one brought in (existing_state_machine_role_arn) is
 # the operator's to grant, as for every role brought in.
 resource "aws_iam_role_policy" "custom_ingest_drain_loop" {
-  count = local.custom_ingest_loops && try(var.data_source.drain_loop.role_name, null) != null ? 1 : 0
+  count = local.custom_ingest_loops && local.custom_function_arn != null && try(var.data_source.drain_loop.role_name, null) != null ? 1 : 0
 
   name = "invoke-${local.source_id}__${var.name}"
   role = var.data_source.drain_loop.role_name

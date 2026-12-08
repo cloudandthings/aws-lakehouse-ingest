@@ -11,7 +11,7 @@ output "configs" {
     shopfront__orders    = module.shopfront_orders.bronze_config
     shopfront__products  = module.shopfront_products.bronze_config
     shopfront__customers = module.shopfront_customers.bronze_config
-    # orders_export is custom ingestion: no standard bronze config to validate.
+    # orders_export, refunds_export and inventory_sync are custom ingestion: no standard bronze config to validate.
   }
 }
 
@@ -23,6 +23,7 @@ output "silver_configs" {
       products       = module.shopfront_products.silver_config
       customers      = jsonencode(local.customers_silver_config)
       orders_export  = module.shopfront_orders_export.silver_config
+      refunds_export = module.shopfront_refunds_export.silver_config
       refunds_export = module.shopfront_refunds_export.silver_config
     }
   }
@@ -47,6 +48,8 @@ output "dags" {
     shopfront__customers      = module.shopfront_customers.dag_yaml
     shopfront__orders_export  = module.shopfront_orders_export.dag_yaml
     shopfront__refunds_export = module.shopfront_refunds_export.dag_yaml
+    shopfront__refunds_export = module.shopfront_refunds_export.dag_yaml
+    shopfront__inventory_sync = module.shopfront_inventory_sync.dag_yaml
     iceberg_maintenance       = module.platform.maintenance_dag_yaml
   }
 }
@@ -88,6 +91,8 @@ output "airflow_policies" {
     shopfront__customers      = module.shopfront_customers.airflow_policy_json
     shopfront__orders_export  = module.shopfront_orders_export.airflow_policy_json
     shopfront__refunds_export = module.shopfront_refunds_export.airflow_policy_json
+    shopfront__refunds_export = module.shopfront_refunds_export.airflow_policy_json
+    shopfront__inventory_sync = module.shopfront_inventory_sync.airflow_policy_json
     platform                  = module.platform.platform_airflow_policy_json
   }
 }

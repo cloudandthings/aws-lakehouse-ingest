@@ -21,13 +21,15 @@ variable "lake" {
 }
 
 variable "pipeline" {
-  description = "One pipeline's DAG file (docs/orchestration/design.md O16): its main DAG <source_id>__<name>. name is the table; source_system_name and bronze (standard | custom) are tags; config is the bronze config (JSON) the event carries inline; function_arn is what ingest invokes, drain_loop_arn what ingest_loop starts (schedule.loop); db: snapshot_arn the paged-snapshot state machine ingest_snapshot starts (a run with page_size), backfill_arn the windowed-backfill state machine ingest_windows starts (a backfill with windows), both with parallel_config (the bronze config under <source_id>__<name>_parallel) inline (null: no such task); pool is the ingest pool; modes are the mode param's choices and default_mode its default when there is no schedule; schedule null is manual runs only; extra_schedules each render a trigger DAG <source_id>__<name>__<key> starting the main DAG with conf { mode, loop, page_size } (loop when anything loops, page_size when set); silver is the silver task: config the job's --pipeline_config (a custom job's is optional), job_name the Glue job, custom a pipeline's own job (the task passes no sizing: the job's own applies), timeout_min the run's Glue timeout (the task waits that long plus a margin, O17); null is no silver task."
+  description = "One pipeline's DAG file (docs/orchestration/design.md O16): its main DAG <source_id>__<name>. name is the table; source_system_name and bronze (standard | custom) are tags; config is the bronze config (JSON) the event carries inline; function_arn is what ingest invokes (null with a custom state_machine_arn, which ingest starts instead, deferred, waiting timeout_min), drain_loop_arn what ingest_loop starts (schedule.loop); db: snapshot_arn the paged-snapshot state machine ingest_snapshot starts (a run with page_size), backfill_arn the windowed-backfill state machine ingest_windows starts (a backfill with windows), both with parallel_config (the bronze config under <source_id>__<name>_parallel) inline (null: no such task); pool is the ingest pool; modes are the mode param's choices and default_mode its default when there is no schedule; schedule null is manual runs only; extra_schedules each render a trigger DAG <source_id>__<name>__<key> starting the main DAG with conf { mode, loop, page_size } (loop when anything loops, page_size when set); silver is the silver task: config the job's --pipeline_config (a custom job's is optional), job_name the Glue job, custom a pipeline's own job (the task passes no sizing: the job's own applies), timeout_min the run's Glue timeout (the task waits that long plus a margin, O17); null is no silver task."
   type = object({
     name               = string
     source_system_name = string
     bronze             = string
     config             = string
-    function_arn       = string
+    function_arn       = optional(string)
+    state_machine_arn  = optional(string)
+    timeout_min        = optional(number)
     drain_loop_arn     = optional(string)
     parallel_config    = optional(string)
     snapshot_arn       = optional(string)
