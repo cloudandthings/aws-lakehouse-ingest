@@ -37,13 +37,23 @@ variable "orders_export_function_arn" {
   type        = string
 }
 
+variable "inventory_sync_state_machine_arn" {
+  description = "ARN of your own Step Functions state machine that ingests shopfront's inventory (custom ingestion, docs/bronze-contract.md): built and deployed outside this example."
+  type        = string
+}
+
+variable "refunds_export_role_arn" {
+  description = "ARN of an existing Lambda execution role for the refunds_export function that the pipeline deploys from a zip (custom ingestion, docs/bronze-contract.md): owned by your IAM repo, which grants it the custom_ingest_role_policies output."
+  type        = string
+}
+
 variable "glue_artifacts_dir" {
   description = "`mise run silver:package` output (default build/silver in the repo root): silver_glue.zip and the job scripts."
   type        = string
 }
 
 variable "dag_bucket" {
-  description = "Bucket your Airflow DAG sync reads; the YAML lands at dags/<source_id>.yaml."
+  description = "Bucket your Airflow DAG sync reads; each pipeline's DAG file lands at dags/<source_id>__<name>.yaml (or .py, a custom DAG)."
   type        = string
 }
 

@@ -20,6 +20,12 @@ locals {
   environment_bytes = ceil(length(base64encode(jsonencode(local.environment))) * 3 / 4)
   environment_limit = 4096
 
+  # Known at plan, unlike the resources' own attributes: the role policy documents are built
+  # from these, so a document that reads no resource is itself known at plan (the policy
+  # outputs, and the states role's invoke grant, then need no apply to be seen or tested).
+  function_arn_static  = "arn:${local.partition}:lambda:${local.region}:${local.account_id}:function:${var.function_name}"
+  log_group_arn_static = "arn:${local.partition}:logs:${local.region}:${local.account_id}:log-group:/aws/lambda/${var.function_name}"
+
   function_role_arn = var.create_function_role ? aws_iam_role.function[0].arn : var.existing_function_role_arn
 }
 
@@ -34,9 +40,14 @@ resource "aws_cloudwatch_log_group" "this" {
 resource "aws_lambda_function" "this" {
   function_name = var.function_name
   role          = local.function_role_arn
-  package_type  = "Image"
+  package_type  = var.zip_path == null ? "Image" : "Zip"
   image_uri     = var.image_uri
-  architectures = [var.architecture]
+  filename      = var.zip_path
+  handler       = var.handler
+  runtime       = var.runtime
+  # Null for an image function; the hash redeploys a zip function when its zip changes.
+  source_code_hash = var.zip_sha256
+  architectures    = [var.architecture]
 
   memory_size                    = var.memory_mb
   timeout                        = var.timeout_s

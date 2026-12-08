@@ -152,6 +152,19 @@ run "client_builds_the_shared_drain_loop" {
   }
 }
 
+run "role_policy_outputs_name_their_trust_principals" {
+  command = plan
+
+  assert {
+    condition = (
+      output.function_role_trust_principal == "lambda.amazonaws.com"
+      && output.state_machine_role_trust_principal == "states.amazonaws.com"
+      && length(output.function_role_managed_policy_arns) == 0
+    )
+    error_message = "The IAM repo gets each role's trust principal beside its policy; an api function is outside a VPC, so no managed policy."
+  }
+}
+
 run "no_client_builds_nothing" {
   command = plan
 
@@ -170,6 +183,15 @@ run "no_client_builds_nothing" {
   assert {
     condition     = length(module.bronze_api) == 0
     error_message = "No bronze component is built without a client."
+  }
+
+  assert {
+    condition = (
+      output.function_role_policy_json == null && output.state_machine_role_policy_json == null
+      && output.function_role_trust_principal == null && output.state_machine_role_trust_principal == null
+      && length(output.function_role_managed_policy_arns) == 0
+    )
+    error_message = "Without a client there are no roles to output policies for."
   }
 
   assert {
@@ -204,8 +226,8 @@ run "pipelines_get_the_pool_and_their_defaults" {
   }
 
   assert {
-    condition     = output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake" && output.airflow.tags == tolist(["team:x"]) && output.airflow.silver_pool == null && output.airflow.ingest_timeout_min == 720
-    error_message = "Airflow defaults for the pipelines, with the module's defaults filled in and no silver pool."
+    condition     = output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake" && output.airflow.tags == tolist(["team:x"]) && output.airflow.ingest_timeout_min == 720
+    error_message = "Airflow defaults for the pipelines, with the module's defaults filled in."
   }
 
   assert {
@@ -391,4 +413,70 @@ run "max_concurrency_is_a_whole_number" {
   }
 
   expect_failures = [var.max_concurrency]
+}
+
+run "writes_the_ingest_pool_import_file" {
+  command = plan
+
+  variables {
+    dag_bucket = "airflow-dags"
+    dag_prefix = "dags/vendor"
+  }
+
+  assert {
+    condition = (
+      aws_s3_object.ingest_pool[0].bucket == "airflow-dags"
+      && aws_s3_object.ingest_pool[0].key == "dags/vendor/ingest__vendor.pools.json"
+      && jsondecode(aws_s3_object.ingest_pool[0].content) == jsondecode(file("../../../tests/fixtures/pools/ingest__vendor.pools.json"))
+    )
+    error_message = "The ingest pool is written in the `airflow pools import` format: max_concurrency slots, deferred tasks counted."
+  }
+}
+
+run "unlimited_ingest_pool_is_minus_one" {
+  command = plan
+
+  variables {
+    dag_bucket      = "airflow-dags"
+    max_concurrency = null
+    function        = { image_uri = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/api:v1" }
+  }
+
+  assert {
+    condition     = jsondecode(aws_s3_object.ingest_pool[0].content)["ingest__vendor"].slots == -1
+    error_message = "Unlimited ingest stays slots = -1."
+  }
+}
+
+run "no_pool_file_without_a_dag_bucket" {
+  command = plan
+
+  assert {
+    condition     = length(aws_s3_object.ingest_pool) == 0
+    error_message = "Without a dag_bucket nothing is written."
+  }
+}
+
+run "handoff_holds_what_the_other_repos_need" {
+  command = plan
+
+  assert {
+    condition = (
+      output.handoff.function_role.policy_json == output.function_role_policy_json
+      && output.handoff.function_role.trust_principal == "lambda.amazonaws.com"
+      && output.handoff.state_machine_role.policy_json == output.state_machine_role_policy_json
+      && output.handoff.state_machine_role.trust_principal == "states.amazonaws.com"
+    )
+    error_message = "handoff holds both role policies and their trust principals."
+  }
+
+  assert {
+    condition     = output.handoff.pool == { name = "ingest__vendor", slots = 2, include_deferred = true } && output.handoff.airflow_policy_json == output.airflow_policy_json
+    error_message = "handoff holds the ingest pool and the Airflow policy JSON."
+  }
+
+  assert {
+    condition     = jsonencode(output.handoff.secret_ids) == jsonencode(["ingest/vendor", "ingest/vendor-tenant"]) && length(output.handoff.security_group_ids) == 0
+    error_message = "handoff holds the client's secret ids; an api function has no security groups."
+  }
 }

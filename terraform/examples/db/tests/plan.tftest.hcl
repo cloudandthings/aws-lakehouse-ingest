@@ -80,7 +80,7 @@ run "plan" {
   }
 
   assert {
-    condition     = toset(keys(output.dags)) == toset(["inventory__stock_movements", "inventory__warehouses", "iceberg_maintenance"])
+    condition     = toset(keys(output.dags)) == toset(["inventory__stock_movements", "inventory__warehouses", "inventory__warehouses_keys", "iceberg_maintenance"])
     error_message = "One DAG file per table, plus the platform's maintenance DAG."
   }
 
@@ -108,8 +108,28 @@ run "plan" {
   }
 
   assert {
-    condition     = output.pools == { ingest__inventory = 1 }
-    error_message = "One ingest pool for the data source, sized by max_concurrency."
+    condition = (
+      jsondecode(output.silver_configs.inventory.warehouses_keys).deletes_of == "warehouses"
+      && jsondecode(output.silver_configs.inventory.warehouses_keys).key == ["warehouse_id"]
+      && jsondecode(output.configs.inventory__warehouses_keys).tables[0].columns == ["warehouse_id"]
+      && !contains(keys(jsondecode(output.configs.inventory__warehouses_keys).tables[0]), "cursor")
+    )
+    error_message = "The keys pipeline derives its bronze (the target's table, only its key column, no cursor) and its silver (the keys form over the target) from warehouses."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dags.inventory__warehouses_keys).inventory__warehouses_keys.tasks : t.pool if t.task_id == "silver__warehouses_keys"] == ["silver__inventory__warehouses"]
+    error_message = "The keys pipeline's silver task runs in its target's silver pool."
+  }
+
+  assert {
+    condition     = output.pools == { ingest__inventory = 1, silver__inventory__stock_movements = 1, silver__inventory__warehouses = 1 }
+    error_message = "One ingest pool for the data source, sized by max_concurrency, and one single-slot silver pool per pipeline."
+  }
+
+  assert {
+    condition     = output.inventory_handoff.pool.name == "ingest__inventory" && output.inventory_handoff.airflow_policy_json == output.airflow_policies.inventory
+    error_message = "The example reads handoff: the pool, the pool and the Airflow policy."
   }
 
   assert {

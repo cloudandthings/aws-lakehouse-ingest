@@ -226,8 +226,15 @@ mise run silver:args <config.json> --mode full --partition-date 2026-01-02   # p
 mise run docker:smoke           # both images, invoked through the Lambda emulator
 mise run docker:smoke --api     # api image only
 mise run docker:smoke --db      # db image only (x86_64): drivers, Instant Client, SQLite on both backends
-mise run docker:push --api-repo <ecr-url>   # build and push an image to ECR for a deploy (terraform/README.md)
+mise run docker:push --api-repo <ecr-url>   # build and push one image to an ECR repository (release:build does both)
 mise run tf                     # Terraform fmt/validate/test/lint + rendered configs and DAGs (needs network)
+
+# Deploy: terraform/ is the one root for every environment (env/<env>.tfvars and env/<env>.s3.tfbackend);
+# every task has --dry-run, which prints its commands (docs/deployment.md#delivery-tasks)
+mise run deploy:bootstrap --env dev   # first apply of a new environment: platform, images, everything
+mise run release:build --env dev      # lock check, Glue zip, both images pushed to dev's ECR, digests printed
+mise run deploy:plan --env dev        # terraform init against env/dev.s3.tfbackend, plan with env/dev.tfvars
+mise run deploy:apply --env dev       # the same, apply (--auto-approve in a pipeline)
 ```
 
 Run a bronze source from Python. Point the config at a real API or database first; its

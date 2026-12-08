@@ -14,10 +14,11 @@ backends.
 | db integration in docker-compose: Postgres, MySQL and SQL Server by default (Oracle with `--image`/`--inside`, Db2 with `--inside` or on x86_64 Linux; `--engines` picks) | `mise run test:integration [--engines a,b] [--keep] [-- pytest args]` |
 | The same suite through the Lambda emulator in the db image | `mise run test:integration --image` |
 | pytest inside the db image (Oracle ConnectorX spikes, Db2 off x86_64) | `mise run test:integration --inside` |
+| Delivery tasks (`release:build`, `deploy:plan|apply|bootstrap`): their `--dry-run` output, no AWS or Docker | `tests/repo/test_delivery_tasks.py`, part of `mise run test` |
 | Image smoke tests | `mise run docker:smoke` (both; `--api` / `--db` for one) |
 | Split benchmark | `mise run bench` |
 | Terraform (modules, `modules/_internal/*` and examples): format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |
-| The examples' rendered configs through `config.py`, their DAG YAML into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
+| The examples' rendered configs through `config.py`, their DAG YAML and custom DAGs into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
 | Airflow scaffolding: the `airflow`-marked `DagBag` tests (installs the airflow group). The plain-Python tests in the same file (`ingest_needed`, `ingest_route`, `scripts/tf_configs.py`) run in `test` and `test:unit` | `mise run test:airflow` |
 
 
@@ -92,7 +93,10 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
   `test_silver_config.py` (config rules), `test_silver_docs.py` (every config key, write
   mode and maintenance argument is in `docs/silver/`; the maintenance check skips without
   pyspark) and `test_silver_tasks.py` (`silver:package` builds an importable zip,
-  `silver:args`; runs `mise`).
+  `silver:args`; runs `mise`). `tests/silver/test_silver_landing.py` lands api and db rows
+  with the landing writer (`bronze.common.landing`), reads them with `silver.job.main`, and
+  asserts `bronze:check` reports the loads and ignored files silver read or skipped, also on
+  bronze from the db handler; its non-Spark tests run `mise run bronze:check`.
 - orchestration: `tests/orchestration/test_airflow.py`: `ingest_needed` and `ingest_route`
   from `deploy/airflow/`, the checks `scripts/tf_configs.py` runs on rendered configs, and
   (airflow group) a pipeline DAG loaded into a `DagBag`. `test_drain_loop.py` runs the drain

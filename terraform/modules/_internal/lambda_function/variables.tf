@@ -1,4 +1,4 @@
-# Building block: one container-image Lambda function with its log group, error alarm and
+# Building block: one Lambda function (container image or zip) with its log group, error alarm and
 # event invoke config, and its role when create_function_role is true. The callers (the bronze
 # components) derive the S3 grants and secrets from the source and set the defaults.
 
@@ -8,12 +8,47 @@ variable "function_name" {
 }
 
 variable "image_uri" {
-  description = "Container image URI (ECR), built from deploy/docker/Dockerfile.api or deploy/docker/Dockerfile.db."
+  description = "Container image URI (ECR), built from deploy/docker/Dockerfile.api or deploy/docker/Dockerfile.db. Exactly one of image_uri or zip_path."
   type        = string
+  default     = null
+
+  validation {
+    condition     = (var.image_uri != null) != (var.zip_path != null)
+    error_message = "Set exactly one of image_uri or zip_path."
+  }
+}
+
+variable "zip_path" {
+  description = "Path to a deployment zip (with zip_sha256, handler and runtime), instead of image_uri."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.zip_path == null || (var.zip_sha256 != null && var.handler != null && var.runtime != null)
+    error_message = "A zip function needs zip_sha256, handler and runtime."
+  }
+}
+
+variable "zip_sha256" {
+  description = "Base64 SHA-256 of the zip (filebase64sha256), the source hash that triggers a redeploy."
+  type        = string
+  default     = null
+}
+
+variable "handler" {
+  description = "Zip handler, e.g. app.handler. Zip only."
+  type        = string
+  default     = null
+}
+
+variable "runtime" {
+  description = "Zip runtime, e.g. python3.13. Zip only."
+  type        = string
+  default     = null
 }
 
 variable "architecture" {
-  description = "arm64 or x86_64. Must match the image's platform."
+  description = "arm64 or x86_64. Must match the image's or zip's platform."
   type        = string
 
   validation {
@@ -37,8 +72,8 @@ variable "timeout_s" {
   type        = number
 
   validation {
-    condition     = var.timeout_s >= 60 && var.timeout_s <= 900
-    error_message = "timeout_s must be between 60 and 900."
+    condition     = var.timeout_s >= (var.zip_path == null ? 60 : 1) && var.timeout_s <= 900
+    error_message = "timeout_s must be between 60 and 900 (1 and 900 for a zip function: a custom function sets its own)."
   }
 }
 
@@ -47,7 +82,7 @@ variable "safety_margin_s" {
   type        = number
 
   validation {
-    condition     = var.timeout_s > var.safety_margin_s + 60
+    condition     = var.zip_path != null || var.timeout_s > var.safety_margin_s + 60
     error_message = "timeout_s must exceed safety_margin_s + 60, or split loading has no budget (the minimum budget is 60 s)."
   }
 }

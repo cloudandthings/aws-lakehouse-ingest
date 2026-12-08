@@ -78,6 +78,11 @@ output "maintenance_job_name" {
   value       = one(module.maintenance_job[*].name)
 }
 
+output "schedules_enabled" {
+  description = "Whether the generated DAGs (the pipelines' and the maintenance DAG) are created unpaused; false creates them paused (is_paused_upon_creation). A data source given lake = module.<platform> passes it to its pipelines."
+  value       = var.schedules_enabled
+}
+
 output "kms_key_arn" {
   description = "The lake's customer managed key (null: SSE-S3). A data source given lake = module.<platform> grants it to its shared functions."
   value       = var.kms_key_arn
@@ -126,4 +131,24 @@ output "maintenance_dag_s3_uri" {
 output "platform_airflow_policy_json" {
   description = "IAM policy for the Airflow role: run the shared silver job and the maintenance job, one statement for each that exists (null when neither does)."
   value       = local.platform_airflow_policy_json
+}
+
+output "glue_role_policy_json" {
+  description = "IAM policy (JSON) of the silver Glue role: exactly the document a created role gets (reads bronze/ and artifacts/, writes silver/, the Glue catalog, logs, metrics, the lake key), output whether or not the role is created, for the IAM repo to attach to a role it manages."
+  value       = data.aws_iam_policy_document.glue["silver"].json
+}
+
+output "glue_role_trust_principal" {
+  description = "Service principal the silver Glue role's trust policy names (sts:AssumeRole)."
+  value       = "glue.amazonaws.com"
+}
+
+output "maintenance_role_policy_json" {
+  description = "IAM policy (JSON) of a separate iceberg_maintenance role: exactly the document create_maintenance_role gives it (as the Glue role's, without reading bronze/), output whether or not that role is created."
+  value       = data.aws_iam_policy_document.glue["maintenance"].json
+}
+
+output "maintenance_role_trust_principal" {
+  description = "Service principal the maintenance Glue role's trust policy names (sts:AssumeRole)."
+  value       = "glue.amazonaws.com"
 }

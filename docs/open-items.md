@@ -65,8 +65,8 @@ AWS.
   cursor is cast to a timestamp, so a later update can sort before a tombstone and leave the key
   deleted. Reject non-temporal cursors for `scd2`, or order by the raw cursor. *Reproduced.*
 - **More than 20 silver runs at once fail instead of queuing.** The shared job allows
-  `silver_job_max_concurrent_runs` (20) concurrent runs, no silver pool is set by default
-  (`airflow.silver_pool`), and Glue job-run queuing is off. *Researched.*
+  `silver_job_max_concurrent_runs` (20) concurrent runs, each silver table has a
+  one-slot pool (`silver__<source_id>__<name>`) but tables run in parallel, and Glue job-run queuing is off. *Researched.*
 - **Synchronous Lambda invokes of up to 15 minutes** from Airflow (`_internal/dags`). Behind a
   NAT gateway its 350-second idle timeout drops the connection: the task fails while the Lambda
   keeps running. *Researched.*
@@ -168,6 +168,11 @@ AWS.
   (HMAC, SigV4), no mTLS. *Confirmed.*
 - **Rate limiting:** reactive only (429 and `Retry-After`); no proactive limit, and retry settings
   cannot be set per source. *Confirmed.*
+- **E5, the auth and paginator extension point (deferred):** a hook to give the shared bronze_api
+  function its own authentication scheme or paginator (request signing, a session-token login, an
+  unusual pagination) without replacing the whole function. Not built: such a table uses
+  [custom ingestion](custom.md) today, which replaces the function and lands through the landing
+  writer. Revisit if several tables repeat the same custom auth. *Deferred.*
 - **Databases:** Kerberos (item 8), Oracle 19c/21c and Db2 below 11.5 (item 7).
 - **Platform:** if the client runs MWAA, confirm it offers Airflow 3.2 and can install
   `dag-factory==1.1.0`. Confirm Glue 6.0 exists in the target region ([SP1](#sp1-glue-60-in-af-south-1)).

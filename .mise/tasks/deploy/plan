@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+#MISE description="Terraform plan for one environment (init against its backend, then plan with its var file and the image tag)"
+#USAGE flag "--env <env>" required=#true help="Environment: terraform/env/<env>.tfvars and <env>.s3.tfbackend"
+#USAGE flag "-t --tag <tag>" help="Image tag the functions run (default <commit date>-<short sha> of HEAD)" env="IMAGE_TAG"
+#USAGE flag "--dry-run" help="Print the commands without running them"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+source scripts/delivery.sh
+
+check_env
+tag="$(image_tag)"
+run mise run silver:package # the plan reads build/silver/silver_glue.zip
+tf_init
+run "${TF[@]}" plan -input=false "-var-file=env/$usage_env.tfvars" "-var=image_tag=$tag"

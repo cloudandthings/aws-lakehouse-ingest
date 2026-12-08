@@ -125,15 +125,21 @@ variable "maintenance_arguments" {
 }
 
 variable "dag_bucket" {
-  description = "Bucket the maintenance DAG YAML is written to, the one the pipelines write theirs to (null: output only)."
+  description = "Bucket the maintenance DAG YAML and the Airflow scaffolding (lake_dags.py, lake_airflow.py, defaults.yml) are written to, the one the pipelines write their DAGs to (null: the YAML is output only, no scaffolding uploaded)."
   type        = string
   default     = null
 }
 
 variable "dag_prefix" {
-  description = "Key prefix of the maintenance DAG YAML: <dag_prefix>/iceberg_maintenance.yaml."
+  description = "Key prefix of the maintenance DAG YAML and the scaffolding: <dag_prefix>/iceberg_maintenance.yaml, <dag_prefix>/lake_dags.py. May be a subfolder of a shared DAG folder."
   type        = string
   default     = "dags"
+}
+
+variable "airflow_scaffolding_dir" {
+  description = "Directory holding the scaffolding files uploaded to dag_bucket. Null: deploy/airflow/ of this repository."
+  type        = string
+  default     = null
 }
 
 variable "airflow" {
@@ -144,6 +150,12 @@ variable "airflow" {
     aws_conn_id = optional(string)
   })
   default = {}
+}
+
+variable "schedules_enabled" {
+  description = "false creates every generated DAG (the maintenance DAG here, the pipelines' through the lake output) paused (is_paused_upon_creation): for dev, where nothing should run on a schedule until someone unpauses it. It only sets the state at creation; Airflow keeps a DAG's later pause state."
+  type        = bool
+  default     = true
 }
 
 variable "glue_artifacts_dir" {

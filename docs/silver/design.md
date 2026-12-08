@@ -45,9 +45,17 @@ gets **its own Glue job** with its own script (`silver.custom` on the `pipeline`
 `silver-<source_id>-<name>` per pipeline, so unrelated tables never share a script). A custom job receives the **same
 arguments** as the shared job (S9) and gets the shared library (`silver_glue.zip`) through
 `--extra-py-files`, so it can reuse the completeness-aware reader, the SCD2 merge and the
-quarantine writer rather than reimplement them. Its job timeout is fixed at 60 minutes: unlike the
-shared job's runs, which take `glue.timeout_min` from their config (S9), a custom job's config is
-its script's own.
+quarantine writer rather than reimplement them. Its Glue settings (`glue_version`, `worker_type`, `number_of_workers`,
+`timeout_min`, `connections`, `max_concurrency`) are optional on `silver.custom` and default to the
+shared job's (timeout 60 minutes), since a custom job's config is its script's own and cannot
+carry `glue.timeout_min` as the shared job's runs do (S9); the DAG's wait follows `timeout_min`
+(O17). The exception is `max_concurrency`, which defaults to **2**, not the shared job's
+`silver_job_max_concurrent_runs` (20): that value sizes a job every config-driven table runs
+through at once, while a custom job serves one table, whose writes the 1-slot silver pool
+already serialises. 2 allows a run plus one straggler (a Glue run still going after the DAG's
+wait gave up and its retry started); more would only let a stuck table pile up runs. *Considered:*
+carrying the shared value on the `lake` object as the default. Rejected: it couples a one-table
+job's cap to the shared job's fan-out, so raising one would silently raise the other. A custom `--extra-py-files` is appended after `silver_glue.zip`, never replacing it.
 
 Where config stops and a custom job starts is set out in S12.
 
@@ -86,6 +94,7 @@ The silver config is validated by strict dataclasses in `src/silver/config.py`
 | `snapshot_guard` | Minimum fraction of live keys a full snapshot must hold before it may tombstone (S8); default 0.5 |
 | `glue` | Optional sizing override: `worker_type`, `workers`, `timeout_min` (default G.1X, 2, 60) |
 | `quarantine_retention_days` | Optional; applied by the maintenance job (S11) |
+| `deletes_of`, `deletes_from` | The keys form (S13): the target table whose missing keys are tombstoned, and what the bronze holds (`keys`) |
 
 db silver is explicit like api: a new source column does not reach silver until the
 config lists it. Names (`source_id`, `table`) must match `^[a-z][a-z0-9_]*$` with no `__`,
@@ -245,8 +254,13 @@ run. Worker type, count and timeout go into the run as `run_job_kwargs`, not arg
   (`scd1`, `append`), `quarantine.py`, `maintenance.py` (S11), `job.py` (thin Glue entry
   point), packaged as a zip by a mise task and uploaded by Terraform under `artifacts/`.
 - It may use `bronze.common` only (`config.strict_builder`, `config.partition_date`,
-  `layout.partition_folder`); `bronze.common` stays free of dlt, so the Glue zip does not
-  pull dlt in.
+  `layout.partition_folder`, and `completeness`: the data-file name pattern, the
+  `_dlt_loads` and `_manifests` folders and which loads need a manifest); `bronze.common`
+  stays free of dlt, so the Glue zip does not pull dlt in. The completeness rules live there
+  rather than in the readers so the landing writer and `bronze:check`
+  ([../bronze-contract.md](../bronze-contract.md#landing-writer-and-bronzecheck)) apply the
+  same ones without Spark. Only the listing differs: the readers filter with Spark, the
+  checker with fsspec, and `tests/silver/test_silver_landing.py` asserts they agree.
 - Tests: pyspark 4.1.1 with a **local Iceberg Hadoop catalog** (the
   `iceberg-spark-runtime` jar matching Iceberg 1.11.0) covering every write mode, late
   arrivals, tombstones, the snapshot guard, schema evolution and lazy quarantine.
@@ -427,6 +441,67 @@ accepts only `trim`, `case`, `null_if`, `map`.
   in zones with daylight saving.
 - Out of scope: validation checks that quarantine failing rows (a later proposal; `filter`
   keeps its silent drop), and hashing or masking personal data.
+
+### S13. Hard deletes from a keys snapshot, through a keys pipeline
+
+*Built (decided 2026-12-08): the silver keys form and the pipeline module's `keys_of`.* A source that hard-deletes rows and records nothing about it
+gets its deletes from a **keys pipeline**: its own `pipeline` block that names only its target
+(`keys_of = module.<pipeline>`) and a schedule (typically weekly). Its bronze is a `full` landing
+of the target's table restricted to the source columns behind the target's silver `key`, with the
+target's `where`, on the same data source. Its silver applies S8's snapshot comparison to the
+**target's** table using only keys: a key live in the target as of the snapshot's landing and
+absent from the snapshot gets a tombstone dated by the snapshot's landing time. It writes no
+table of its own. Everything is derived from the target (table, `where`, key columns with their
+cleaning, `snapshot_guard`), so the operator cannot make the two disagree.
+
+- **`scd2` targets only.** A target with an integer cursor is rejected until the 1970-dating open
+  item is fixed: a tombstone dated by real time would sort after every such version, and a
+  recreated key would stay deleted.
+- **Tombstones only.** A keys snapshot holds no column values, so it never revives a tombstoned
+  key; a recreated key comes back through the target's own incremental run. A key the target
+  never held is ignored; a null key is ignored and counted in the job summary. If the source
+  keeps a recreated key's old cursor value, the key stays deleted (documented).
+- **One writer at a time.** Every pipeline's silver task runs in a size-1 Airflow pool
+  `silver__<source_id>__<name>` that counts deferred tasks (the Glue wait is deferred); a keys pipeline's silver task takes its target's pool. Two MERGE
+  commits on one Iceberg table can fail with a `ValidationException` that commit retries
+  (S6) do not cover.
+- The load-id comparison of S8 holds across the two pipelines: both pipelines' load ids are
+  epoch seconds from the same clock.
+
+- **The keys form of the silver config.** `deletes_of` names the target table in the same
+  `source_id` (the run writes `silver.<source_id>__<deletes_of>`); `table` stays the keys
+  pipeline's own bronze folder. `columns` holds the target's key columns only, with their `source`
+  and cleaning, so the keys compare equal; `snapshot_guard` is the target's; `scd2` is implied;
+  `cursor`, `hash_exclude`, `soft_delete`, `filter`, `derived`, `partition_by`,
+  `history_partition` and `quarantine_retention_days` are rejected, and `--mode` must be `full`.
+  The run reuses S8's comparison (`scd2.snapshot_deletes`, in a keys-only path that copies the
+  target's versions by the target table's own columns and skips the revival) and the S5 rebuild
+  and MERGE over the tombstones alone. Null keys are counted (`null_keys`), not quarantined. A
+  config key, not a job argument, because Terraform renders one silver config per pipeline and
+  the shared job takes nothing else (S9).
+- **`deletes_from`** says what the bronze holds: only `keys` (the default) is built. A **deletes
+  feed** (a source that records its deletions as rows with a deleted-at time) is the planned
+  second variant of the same block, `deletes_from: feed`; it is deferred until a source has one.
+  The name is `deletes_from`, not `from`, because `from` cannot be a dataclass field.
+
+*Considered:*
+
+- **A custom silver job** writing tombstones into the target. Rejected: it reimplements the SCD2
+  rebuild against another pipeline's table and must still be serialised; the escape hatch
+  should not be the only way to handle a common source behaviour.
+- **A `keys` mode on the target's own pipeline**, run from `extra_schedules`. No filter drift and
+  no concurrency, since it runs in the target's DAG. Rejected: a new bronze mode in both
+  packages, the custom-ingestion contract, the DAG params and silver, where deriving the keys
+  pipeline from its target removes the drift risk at a fraction of the change.
+- **A weekly `full` extra schedule on the target.** Works today, but reads every column of every
+  row, and a keys-only partition cannot feed the target's own `full` silver run (it reads every
+  configured column).
+- **Serialising through the target's DAG** (the keys pipeline triggering it). Rejected for the
+  pool: no reference back from the target is needed.
+
+*Evidence:* *decision* (the client's source hard-deletes, 2026-12-08 grilling); the
+comparison, the guard and the as-of-landing rule are S8's, pinned by the silver Spark tests;
+the `ValidationException` on concurrent MERGEs is *researched*.
 
 ## Spikes
 

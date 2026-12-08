@@ -10,11 +10,14 @@ locals {
   # source's shared function and drain loop are the data source's to grant.
   pipeline_custom_ingest = try(var.pipeline.bronze, null) == "custom"
 
+  custom_state_machine = try(var.pipeline.state_machine_arn, null)
+
   lambda_arns = distinct(concat(
-    local.pipeline_custom_ingest ? [var.pipeline.function_arn] : [],
+    local.pipeline_custom_ingest && local.custom_state_machine == null ? [var.pipeline.function_arn] : [],
   ))
   state_machine_arns = distinct(concat(
     local.pipeline_custom_ingest && local.pipeline_loop ? [var.pipeline.drain_loop_arn] : [],
+    local.custom_state_machine == null ? [] : [local.custom_state_machine],
   ))
   execution_arns = [for a in local.state_machine_arns : "${replace(a, ":stateMachine:", ":execution:")}:*"]
 

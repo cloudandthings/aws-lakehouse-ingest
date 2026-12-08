@@ -43,6 +43,10 @@ function must land the same; its own rules are in [Custom ingestion](#custom-ing
 Silver must skip any other file: it belongs to an in-flight or failed load and will be
 picked up later.
 
+These rules are `bronze.common.completeness`: silver's readers, the
+[landing writer and `bronze:check`](#landing-writer-and-bronzecheck) all take them from
+there.
+
 ## Append-only, at-least-once
 
 Bronze is **append-only**. Every resource uses `write_disposition="append"`, and there
@@ -121,17 +125,24 @@ per backend and engine, is in [db/types.md](db/types.md).
 
 ## Custom ingestion
 
-Custom ingestion is only for **authentication or pagination** the standard function of
-its kind cannot handle, and a custom function must land **exactly what the standard
-function of its kind would land** for the same table: the same paths, files, rows,
-completeness markers and manifests. Nothing else may differ. Silver and the DAG cannot
-tell the difference and do not try: silver reads the table with its data source's
-`kind` reader, whoever wrote it. The rules below are the whole contract; the modules
-build nothing for the function and ship no helper, base image or checker, so following
-them is the author's job.
+Custom ingestion is for anything the standard function of its kind cannot do: an
+authentication or pagination it does not handle, code migrated from an existing codebase, an
+ingestion longer than 15 minutes, or one already orchestrated by Step Functions. What it
+runs on is up to the author; what it lands is not. Silver and the DAG cannot tell a custom
+function from a standard one and do not try: silver reads the table with its data source's
+`kind` reader, whoever wrote it. The rules below are the whole contract, split into what
+silver **must** find ([Must](#must)) and what a reader of the table **should** find
+([Should](#should)). The modules build nothing for the function and ship no base image; the
+[landing writer and `bronze:check`](#landing-writer-and-bronzecheck) land a load by the
+must rules and show what silver would read of it. [custom.md](custom.md) is the step-by-step
+guide, with a template in `templates/custom/`.
 
-A pipeline declares it with `bronze = { custom = { function_arn, timeout_s, config } }`
-(see [terraform.md](terraform.md)). Below, `<name>` is the pipeline's `name` (the
+A pipeline declares it with `bronze = { custom = { ... } }`, with exactly one of three runtimes:
+`function_arn` (an existing Lambda function, with `timeout_s`), `package` (a zip the pipeline
+deploys as a function, with `timeout_s`) or `state_machine_arn` (an existing state machine, with
+`timeout_min`: the DAG starts an execution with the same event as its input, deferred, and a
+succeeded execution is a finished ingestion; draining and retries are the state machine's, so
+`loop = true` is rejected), plus `config` (see [terraform.md](terraform.md)). Below, `<name>` is the pipeline's `name` (the
 table), `<source_id>` the data source's.
 
 **Event in.** The pipeline's main DAG invokes the function synchronously (and, with
@@ -160,6 +171,10 @@ at its iteration cap). Any other keys are ignored (the standard functions also r
 `is_empty`, true when no rows landed; it decides nothing). A failure raises: the invocation
 fails, and so does the task.
 
+### Must
+
+What silver depends on. Break one and silver skips or misreads the load, silently.
+
 **Paths and file names.** Data files go to
 
 ```
@@ -178,15 +193,17 @@ line `{"load_id": "<load_id>", "status": 0, "inserted_at": "<ISO-8601 UTC>"}`, w
 **after** every data file of the load is in place. A failed load writes no entry, so
 its files are ignored.
 
-**Rows, by the data source's kind.**
+**Columns, by the data source's kind.** A column's type never changes within one `<name>`.
+(On a data source with no connection, `kind` only chooses this row format: `kind = "db"` lands
+typed Parquet whatever the source really is.)
 
-- api: exactly the columns and types of [API rows](#api-rows-bronze_api)
-  (`RECORD_SCHEMA` in `src/bronze/api/envelope.py`), one row per record, with the
-  record's JSON text cut verbatim from the response body into `payload` (never parsed
-  and re-serialised), and `fetched_at` the page's arrival time.
+- api: the columns silver reads from [API rows](#api-rows-bronze_api) (`RECORD_SCHEMA` in
+  `src/bronze/api/envelope.py`): `payload` (the record's JSON text), `payload_raw`, `error`,
+  `record_id` and `fetched_at` (the page's arrival time). Land all twelve of `RECORD_SCHEMA`'s
+  columns and types: the writer does not check them, and silver reads these five.
 - db: as [Database rows](#database-rows-bronze_db): the source columns with their source
   names and types, plus `_extracted_at` (`timestamp[us, UTC]`, the run start). Naive
-  timestamps stay naive. A column's type never changes within one `<name>`.
+  timestamps stay naive.
 
 **db `full` loads need a manifest.** For a db data source, every `full` run writes
 `<bronze_root>/<source_id>/_manifests/<name>/<snapshot_id>.json`
@@ -197,6 +214,20 @@ loads, after all of them completed. Silver ignores an unlisted `full` load.
 file, a `_dlt_loads` entry or a manifest, yours or another pipeline's. Landing a record
 twice is fine (silver deduplicates on its `key` and `cursor`); losing one is not.
 
+### Should
+
+What makes the table readable and debuggable by people, and keeps api silver as the standard
+function's would be. Nothing in silver breaks without them.
+
+- **Provenance columns** (api: `endpoint`, `url`, `status`, `content_type`, `page_seq`,
+  `record_index`, `updated_at_utc`): they say where each record came from and let you trace
+  a row back to a response.
+- **The api record's JSON cut verbatim** into `payload`, never parsed and re-serialised, so
+  silver sees the vendor's bytes (numbers keep their precision, duplicate keys stay visible).
+  A function that parses and re-serialises still works; silver reads what it landed.
+
+### Running it
+
 **State is the function's own.** Cursors, checkpoints and retries are the function's
 business: keep them wherever it likes, but never in, or under the name of, another
 pipeline's state. The modules guarantee only that one pipeline never ingests twice at
@@ -206,8 +237,53 @@ bounds how many ingestions run against it.
 **What the modules grant, and nothing more.** `lambda:InvokeFunction` on `function_arn`
 in the pipeline's `airflow_policy_json` output (plus starting and watching the data
 source's drain loop when a schedule loops), and, when a schedule loops, invoke on
-`function_arn` for the drain loop's role if the data source created that role. The
+`function_arn` for the drain loop's role if the data source created that role (otherwise the
+pipeline's `custom_ingest_drain_loop_policy_json` output is that grant, for the IAM repo to add to the role it brought in). The
 function's execution role, its S3 access to `<bronze_root>/<source_id>/`, its secrets,
-networking and reserved concurrency are the author's. `page_size` and `windows` (the
+networking and reserved concurrency are the author's.
+
+**A zip the pipeline deploys.** Instead of `function_arn`, `package = { zip_path, zip_sha256,
+handler, runtime, role_arn, memory_mb?, architecture?, environment?, vpc? }` (`zip_sha256` is
+`filebase64sha256(zip_path)`; `memory_mb` defaults to 512, `architecture` to `arm64`) makes the
+pipeline deploy the function `ingest-<source_id>-<name>` from a zip you built, with the same log
+group, error alarm and event invoke config as the standard functions. The DAG invokes it exactly
+as it invokes a `function_arn`, and `timeout_s` (at most 900) sets the function's timeout. The
+modules attach nothing to `role_arn`: the pipeline's `custom_ingest_role_policy_json` output is
+the policy the IAM repo grants it (its logs, and listing and writing the table's folder, its
+`_dlt_loads` entries and its `_manifests`); add what your code needs besides (secrets, a KMS key). `page_size` and `windows` (the
 paged-snapshot and windowed-backfill state machines) need the standard function and are
-rejected on a custom pipeline.
+rejected on a custom pipeline. For a `state_machine_arn` the grants are `states:StartExecution` on it and
+`states:DescribeExecution` on its executions; its role and everything it calls are the author's.
+
+### Landing writer and `bronze:check`
+
+**The landing writer** (`bronze.common.landing.land`, pyarrow and fsspec only, no dlt)
+lands one load by the rules above: give it the event's `bronze_root`, `source_id`, `table`,
+`mode` and `partition_date`, the data source's `kind`, and the rows as Arrow tables (one
+data file each; a generator is written as it yields). It writes the data files, then the
+`_dlt_loads` entry, then, for a db `full` load, a manifest listing the load, and returns
+the `load_id` for the response's `load_ids`. If the rows raise midway, the load writes no
+entry and no manifest, so silver ignores its files. The writer checks paths and markers,
+not columns: the rows must already be the kind's. A db snapshot made of several loads
+(one per invocation, say) lands each with `manifest=False`, then lists them all with
+`write_manifest(bronze_root, source_id, table, new_snapshot_id(now), load_ids)` once every
+one has landed, as bronze_db's `finalize` does. Packaging it (`src/bronze/common/` copied into the
+function's zip, with pyarrow and fsspec, plus s3fs for S3) is the author's job.
+
+```python
+from bronze.common.landing import land
+
+landed = land(event["bronze_root"], event["source_id"], event["table"], tables,
+              kind="db", mode=event["mode"], partition_date=event["partition_date"])
+return {"load_ids": [landed.load_id], "time_limited": False, "cut_short": False}
+```
+
+**`mise run bronze:check`** reports what silver would read from one
+`{table, partition_date, mode}` folder, with the same completeness rules: the completed
+loads, each ignored file and why (a bad name, no `_dlt_loads` entry, no manifest), the row
+count, and the columns with their Arrow types. Use it to explain a silver run that found
+nothing to do.
+
+```sh
+mise run bronze:check s3://lake/bronze core_banking transactions 2026-11-20 full --kind db   # --json for JSON
+```

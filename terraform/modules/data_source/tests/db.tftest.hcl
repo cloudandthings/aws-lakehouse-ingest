@@ -110,6 +110,23 @@ run "connection_builds_the_shared_function_in_the_vpc" {
   }
 }
 
+run "role_policy_outputs_name_their_trust_principals" {
+  command = plan
+
+  assert {
+    condition = (
+      output.function_role_trust_principal == "lambda.amazonaws.com"
+      && output.state_machine_role_trust_principal == "states.amazonaws.com"
+    )
+    error_message = "The IAM repo gets each role's trust principal beside its policy."
+  }
+
+  assert {
+    condition     = jsonencode(output.function_role_managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"])
+    error_message = "A db function runs in a VPC: its created role also gets the VPC access managed policy, output for the IAM repo."
+  }
+}
+
 run "grants_come_from_the_data_source" {
   command = plan
 
@@ -316,6 +333,11 @@ run "no_connection_builds_nothing" {
     condition     = output.airflow_policy_json == null && output.pool.name == "ingest__core_banking" && output.kind == "db" && output.connection == null
     error_message = "Nothing to call, but the data source still identifies itself and owns the ingest pool."
   }
+
+  assert {
+    condition     = output.function_role_policy_json == null && output.state_machine_role_policy_json == null && output.function_role_trust_principal == null
+    error_message = "Without a connection there are no roles to output policies for."
+  }
 }
 
 # --- Validation failures: each fails on the variable it is about ------------------------------
@@ -428,4 +450,29 @@ run "state_machine_max_concurrency_is_a_whole_number" {
   }
 
   expect_failures = [var.snapshot_state_machine, var.backfill_state_machine]
+}
+
+run "handoff_holds_what_the_other_repos_need" {
+  command = plan
+
+  assert {
+    condition = (
+      output.handoff.function_role.policy_json == output.function_role_policy_json
+      && output.handoff.function_role.trust_principal == "lambda.amazonaws.com"
+      && jsonencode(output.handoff.function_role.managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"])
+      && output.handoff.state_machine_role.policy_json == output.state_machine_role_policy_json
+      && output.handoff.state_machine_role.trust_principal == "states.amazonaws.com"
+    )
+    error_message = "handoff holds both role policies, their trust principals and the VPC managed policy."
+  }
+
+  assert {
+    condition     = output.handoff.pool == { name = "ingest__core_banking", slots = 2, include_deferred = true } && output.handoff.airflow_policy_json == output.airflow_policy_json
+    error_message = "handoff holds the ingest pool and the Airflow policy JSON."
+  }
+
+  assert {
+    condition     = jsonencode(output.handoff.secret_ids) == jsonencode(["ingest/core_banking"]) && jsonencode(output.handoff.security_group_ids) == jsonencode(["sg-0123456789abcdef0"])
+    error_message = "handoff holds the secret ids to create and the security groups the database must allow."
+  }
 }

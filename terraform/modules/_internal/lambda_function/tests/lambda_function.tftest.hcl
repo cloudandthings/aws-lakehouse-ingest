@@ -198,3 +198,118 @@ run "function_role_create_xor_existing" {
 
   expect_failures = [var.create_function_role]
 }
+
+run "zip_function" {
+  command = plan
+
+  variables {
+    image_uri  = null
+    zip_path   = "build/custom.zip"
+    zip_sha256 = "abc123base64sha="
+    handler    = "app.handler"
+    runtime    = "python3.13"
+  }
+
+  assert {
+    condition = (
+      aws_lambda_function.this.package_type == "Zip"
+      && aws_lambda_function.this.handler == "app.handler"
+      && aws_lambda_function.this.runtime == "python3.13"
+      && aws_lambda_function.this.filename == "build/custom.zip"
+      && aws_lambda_function.this.source_code_hash == "abc123base64sha="
+      && aws_lambda_function.this.image_uri == null
+    )
+    error_message = "A zip function is package type Zip with the handler, runtime and source hash."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.errors.alarm_name == "fn-errors"
+      && aws_cloudwatch_log_group.this.name == "/aws/lambda/fn"
+      && aws_lambda_function.this.logging_config[0].log_group == "/aws/lambda/fn"
+      && one(aws_lambda_function.this.architectures) == "arm64"
+      && output.role_name == "fn-function"
+    )
+    error_message = "Log group, alarm, architecture and role are the same either way."
+  }
+}
+
+run "image_function_has_no_zip_settings" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_lambda_function.this.image_uri == var.image_uri
+      && aws_lambda_function.this.handler == null
+      && aws_lambda_function.this.runtime == null
+      && aws_lambda_function.this.filename == null
+    )
+    error_message = "An image function sets no handler, runtime or filename."
+  }
+}
+
+run "image_and_zip_together_rejected" {
+  command = plan
+
+  variables {
+    zip_path   = "build/custom.zip"
+    zip_sha256 = "abc"
+    handler    = "app.handler"
+    runtime    = "python3.13"
+  }
+
+  expect_failures = [var.image_uri]
+}
+
+run "neither_image_nor_zip_rejected" {
+  command = plan
+
+  variables {
+    image_uri = null
+  }
+
+  expect_failures = [var.image_uri]
+}
+
+run "zip_needs_hash_handler_runtime" {
+  command = plan
+
+  variables {
+    image_uri = null
+    zip_path  = "build/custom.zip"
+  }
+
+  expect_failures = [var.zip_path]
+}
+
+run "role_policy_outputs_for_the_iam_repo" {
+  command = plan
+
+  variables {
+    vpc_config = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
+  }
+
+  assert {
+    condition     = output.role_policy_json == aws_iam_role_policy.function[0].policy
+    error_message = "role_policy_json is the document attached to the created role."
+  }
+
+  assert {
+    condition     = jsonencode(output.role_managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]) && output.role_trust_principal == "lambda.amazonaws.com"
+    error_message = "A VPC function's created role also gets the VPC access managed policy: output beside the document, with the trust principal."
+  }
+}
+
+run "role_policy_outputs_with_a_role_brought_in" {
+  command = plan
+
+  variables {
+    create_function_role       = false
+    existing_function_role_arn = "arn:aws:iam::123456789012:role/platform/bronze-fn"
+  }
+
+  assert {
+    condition     = output.role_policy_json != null && length(output.role_managed_policy_arns) == 0
+    error_message = "A role brought in without a VPC needs no managed policy."
+  }
+}

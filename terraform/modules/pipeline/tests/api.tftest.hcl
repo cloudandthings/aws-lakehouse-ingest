@@ -44,7 +44,7 @@ variables {
     glue_role_arn               = "arn:aws:iam::123456789012:role/acme-silver-glue"
     silver_glue_zip             = "s3://example-bronze-bucket/artifacts/glue/silver_glue.zip"
     glue_security_configuration = null
-    common_arguments            = { "--warehouse" = "s3://example-bronze-bucket/silver" }
+    common_arguments            = { "--warehouse" = "s3://example-bronze-bucket/silver", "--extra-py-files" = "s3://example-bronze-bucket/artifacts/glue/silver_glue.zip" }
     glue_job_defaults = {
       glue_version      = "6.0"
       worker_type       = "G.1X"
@@ -203,7 +203,7 @@ run "overrides_the_data_sources_defaults" {
   variables {
     data_source = run.data_source_with_defaults
     dag_prefix  = "dags/vendor"
-    airflow     = { silver_pool = "silver", ingest_timeout_min = 60, tags = ["table:orders"] }
+    airflow     = { ingest_timeout_min = 60, tags = ["table:orders"] }
     tags        = { env = "prod", owner = "y" }
   }
 
@@ -214,7 +214,7 @@ run "overrides_the_data_sources_defaults" {
 
   assert {
     condition = (
-      output.airflow.silver_pool == "silver" && output.airflow.ingest_timeout_min == 60
+      output.airflow.ingest_timeout_min == 60
       && output.airflow.start_date == "2026-02-01" && output.airflow.aws_conn_id == "aws_lake"
       && output.airflow.ingest_needed_callable == "lake_airflow.ingest_needed"
     )
@@ -369,7 +369,7 @@ run "custom_silver_rejects_unknown_attributes" {
 
   variables {
     data_source = run.data_source
-    silver      = { custom = { script = "tests/fixtures/custom_silver.py", worker_type = "G.2X" } }
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py", bogus = "G.2X" } }
   }
 
   expect_failures = [var.silver]
@@ -683,8 +683,13 @@ run "silver_task" {
   }
 
   assert {
-    condition     = !contains(keys(yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2]), "pool")
-    error_message = "No silver pool by default: max_active_runs = 1 already serialises one pipeline's silver."
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].pool == "silver__vendor__orders_raw"
+    error_message = "The silver task runs in the pipeline's own pool silver__<source_id>__<name> (one writer per silver table, S13)."
+  }
+
+  assert {
+    condition     = output.silver_pool == { name = "silver__vendor__orders_raw", slots = 1, include_deferred = true, description = "Silver writes of vendor__orders_raw: one at a time." }
+    error_message = "The pipeline outputs its silver pool: name, 1 slot, include_deferred (a deferred Glue wait holds its slot), description."
   }
 
   assert {
@@ -738,18 +743,13 @@ run "silver_timeout_has_an_upper_bound" {
   expect_failures = [var.silver]
 }
 
-run "silver_pool_and_delivery_overrides" {
+run "delivery_overrides" {
   command = plan
 
   variables {
     data_source = run.data_source_with_defaults
     dag_prefix  = "dags/vendor"
-    airflow     = { silver_pool = "silver", tags = ["table:orders"] }
-  }
-
-  assert {
-    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].pool == "silver"
-    error_message = "airflow.silver_pool puts the silver task in that pool."
+    airflow     = { tags = ["table:orders"] }
   }
 
   assert {
@@ -776,8 +776,8 @@ run "no_silver_table" {
   }
 
   assert {
-    condition     = output.silver_table == null
-    error_message = "silver = null: no silver table."
+    condition     = output.silver_table == null && output.silver_pool == null
+    error_message = "silver = null: no silver table and no silver pool."
   }
 }
 
@@ -1149,6 +1149,87 @@ run "custom_silver_job" {
   }
 }
 
+run "custom_silver_glue_settings_reach_the_job" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { custom = {
+      script            = "tests/fixtures/custom_silver.py"
+      glue_version      = "5.0"
+      worker_type       = "G.2X"
+      number_of_workers = 10
+      timeout_min       = 180
+      connections       = ["jdbc-conn"]
+      max_concurrency   = 3
+    } }
+  }
+
+  assert {
+    condition = (
+      output.silver_job.glue_version == "5.0"
+      && output.silver_job.worker_type == "G.2X"
+      && output.silver_job.number_of_workers == 10
+      && output.silver_job.timeout == 180
+      && output.silver_job.connections == tolist(["jdbc-conn"])
+      && output.silver_job.max_concurrent_runs == 3
+    )
+    error_message = "Each custom silver Glue setting reaches the job."
+  }
+}
+
+run "custom_silver_omitted_settings_take_the_shared_values" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py" } }
+  }
+
+  assert {
+    condition = (
+      output.silver_job.glue_version == var.data_source.lake.glue_job_defaults.glue_version
+      && output.silver_job.worker_type == var.data_source.lake.glue_job_defaults.worker_type
+      && output.silver_job.number_of_workers == var.data_source.lake.glue_job_defaults.number_of_workers
+      && output.silver_job.timeout == 60
+      && length(output.silver_job.connections) == 0
+      && output.silver_job.max_concurrent_runs == 2
+    )
+    error_message = "Omitted settings take the shared job's values (timeout 60 minutes)."
+  }
+}
+
+run "custom_silver_dag_wait_follows_timeout_min" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py", timeout_min = 180 } }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].waiter_max_attempts > 180 * 60 / yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].waiter_delay
+    error_message = "The silver wait covers timeout_min (plus a margin)."
+  }
+}
+
+run "custom_silver_extra_py_files_is_appended" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { custom = {
+      script    = "tests/fixtures/custom_silver.py"
+      arguments = { "--extra-py-files" = "s3://x/mine.zip" }
+    } }
+  }
+
+  assert {
+    condition     = output.silver_job.default_arguments["--extra-py-files"] == "${var.data_source.lake.common_arguments["--extra-py-files"]},s3://x/mine.zip"
+    error_message = "A custom --extra-py-files follows silver_glue.zip, comma-separated, and never replaces it."
+  }
+}
+
 run "custom_silver_role_defaults_to_the_lakes" {
   command = plan
 
@@ -1234,5 +1315,52 @@ run "custom_silver_policy" {
       Resource = ["arn:aws:glue:eu-west-1:123456789012:job/silver-vendor-orders-raw"]
     }]
     error_message = "The policy grants the job-run actions on exactly the pipeline's custom job."
+  }
+}
+
+run "writes_the_silver_pool_import_file" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag_bucket  = "airflow-dags"
+    dag_prefix  = "dags/vendor"
+  }
+
+  assert {
+    condition = (
+      aws_s3_object.silver_pools[0].bucket == "airflow-dags"
+      && aws_s3_object.silver_pools[0].key == "dags/vendor/silver__vendor__orders_raw.pools.json"
+      && jsondecode(aws_s3_object.silver_pools[0].content) == jsondecode(file("../../../tests/fixtures/pools/silver__vendor__orders_raw.pools.json"))
+    )
+    error_message = "The silver pool is written in the `airflow pools import` format beside the DAG: one slot, held while the Glue wait is deferred."
+  }
+}
+
+run "no_silver_pool_file_without_a_dag_bucket" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition     = length(aws_s3_object.silver_pools) == 0
+    error_message = "Without a dag_bucket nothing is written (the silver_pool output remains)."
+  }
+}
+
+run "no_silver_pool_file_without_silver" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag_bucket  = "airflow-dags"
+    silver      = null
+  }
+
+  assert {
+    condition     = length(aws_s3_object.silver_pools) == 0
+    error_message = "A pipeline without silver has no silver pool."
   }
 }

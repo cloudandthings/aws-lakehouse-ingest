@@ -80,3 +80,26 @@ run "none" {
     error_message = "Not created and none brought in: no role."
   }
 }
+
+run "role_policy_outputs_for_the_iam_repo" {
+  command = plan
+
+  assert {
+    condition     = output.role_policy_json == aws_iam_role_policy.this[0].policy && output.role_trust_principal == "states.amazonaws.com"
+    error_message = "role_policy_json is the document attached to the created role, with its trust principal."
+  }
+}
+
+run "role_policy_output_with_a_role_brought_in" {
+  command = plan
+
+  variables {
+    create            = false
+    existing_role_arn = "arn:aws:iam::123456789012:role/shared-states"
+  }
+
+  assert {
+    condition     = output.role_policy_json != null
+    error_message = "The document is output for a role brought in too."
+  }
+}
