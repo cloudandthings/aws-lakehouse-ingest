@@ -12,6 +12,8 @@
 #                               custom Glue job (glue/shopfront_customers.py)
 #   pipeline     orders_export  custom ingestion: a signed export endpoint the shared function
 #                               cannot call, ingested hourly by your own Lambda function
+#   pipeline     refunds_export custom ingestion from a zip: a migrated Lambda the pipeline
+#                               deploys itself, on a role your IAM repo owns
 #
 # On apply the data source creates:
 #   - the Lambda function bronze-api-shopfront (the bronze_api image), shared by the pipelines
@@ -26,6 +28,8 @@
 #     job silver-shopfront-customers
 #   - for orders_export, nothing for the function itself: only an IAM policy letting Airflow
 #     invoke it
+#   - for refunds_export, the function ingest-shopfront-refunds_export from its zip (log group,
+#     error alarm), and the IAM policy its role needs as an output (nothing is attached to it)
 #   - its DAG file dags/shopfront__<table>.yaml in dag_bucket
 #
 # Nothing here is read from anywhere else: to add a table, add a pipeline block.
@@ -255,8 +259,8 @@ module "shopfront_customers" {
 # The orders export endpoint signs every request with a per-request HMAC, which the shared
 # function's client cannot do. So this table runs on a Lambda function you build and deploy
 # yourself (nothing here builds it); the modules only invoke it. Custom ingestion is for
-# authentication or pagination only: the function must land exactly what the shared function
-# would (docs/bronze-contract.md "Custom ingestion"), so silver reads it like any api table.
+# something the shared function cannot do (authentication, pagination, migrated code): the
+# function must land exactly what the shared function would (docs/bronze-contract.md "Custom ingestion"), so silver reads it like any api table.
 module "shopfront_orders_export" {
   source = "../../modules/pipeline"
 
@@ -296,5 +300,54 @@ module "shopfront_orders_export" {
   schedule = {
     cron = "0 * * * *"
     mode = "incremental" # your function decides what each mode means
+  }
+}
+
+# --- refunds_export: custom ingestion from a zip ---------------------------------------------
+# Migrated code: a zip Lambda that already exists. Give the pipeline the zip, its handler and
+# runtime, and the role it runs as; it deploys ingest-shopfront-refunds_export (same log group,
+# error alarm and invoke config as the shared functions) and its DAG invokes it exactly as it
+# invokes a function_arn. Nothing is attached to the role: the custom_ingest_role_policies output
+# is what your IAM repo grants it (bronze write on this table's folder, _dlt_loads, _manifests).
+module "shopfront_refunds_export" {
+  source = "../../modules/pipeline"
+
+  data_source = module.shopfront
+  name        = "refunds_export"
+
+  bronze = {
+    custom = {
+      package = {
+        zip_path   = "${path.module}/custom/refunds_export.zip" # a stub: your build output
+        zip_sha256 = filebase64sha256("${path.module}/custom/refunds_export.zip")
+        handler    = "app.handler"
+        runtime    = "python3.13"
+        role_arn   = var.refunds_export_role_arn
+        # Optional: memory_mb (default 512), architecture (default arm64), environment, vpc.
+      }
+      # The function's timeout (at most 900): the DAG waits this long, plus a minute. Longer
+      # runs need a state machine instead.
+      timeout_s = 300
+      config = {
+        path = "exports/refunds"
+      }
+    }
+  }
+
+  silver = {
+    config = {
+      columns = [
+        { name = "refund_id", path = "$.id", type = "string" },
+        { name = "updated_at", path = "$.updated_at", type = "timestamp" },
+      ]
+      key        = ["refund_id"]
+      cursor     = "updated_at"
+      write_mode = "scd1"
+    }
+  }
+
+  schedule = {
+    cron = "0 2 * * *"
+    mode = "incremental"
   }
 }

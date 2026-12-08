@@ -49,6 +49,7 @@ variables {
   glue_artifacts_dir = "../../modules/lake_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
 
   orders_export_function_arn = "arn:aws:lambda:eu-west-1:123456789012:function:shopfront-orders-export"
+  refunds_export_role_arn    = "arn:aws:iam::123456789012:role/shopfront-refunds-export"
 }
 
 run "plan" {
@@ -77,7 +78,7 @@ run "plan" {
   }
 
   assert {
-    condition     = toset(keys(output.dags)) == toset(["shopfront__orders", "shopfront__products", "shopfront__customers", "shopfront__orders_export", "iceberg_maintenance"])
+    condition     = toset(keys(output.dags)) == toset(["shopfront__orders", "shopfront__products", "shopfront__customers", "shopfront__orders_export", "shopfront__refunds_export", "iceberg_maintenance"])
     error_message = "One DAG file per table, plus the platform's maintenance DAG."
   }
 
@@ -92,12 +93,12 @@ run "plan" {
   }
 
   assert {
-    condition     = output.silver_jobs == { shopfront__orders = "test-silver", shopfront__products = "test-silver", shopfront__customers = "silver-shopfront-customers", shopfront__orders_export = "test-silver" }
+    condition     = output.silver_jobs == { shopfront__orders = "test-silver", shopfront__products = "test-silver", shopfront__customers = "silver-shopfront-customers", shopfront__orders_export = "test-silver", shopfront__refunds_export = "test-silver" }
     error_message = "orders, products and orders_export run on the shared job, customers on its own custom job."
   }
 
   assert {
-    condition     = keys(output.silver_configs.shopfront) == ["customers", "orders", "orders_export", "products"]
+    condition     = keys(output.silver_configs.shopfront) == ["customers", "orders", "orders_export", "products", "refunds_export"]
     error_message = "Every table's silver config is rendered for validation, the custom one included."
   }
 
@@ -107,12 +108,12 @@ run "plan" {
   }
 
   assert {
-    condition     = output.pools == { ingest__shopfront = 1, silver__shopfront__orders = 1, silver__shopfront__products = 1, silver__shopfront__customers = 1, silver__shopfront__orders_export = 1 }
+    condition     = output.pools == { ingest__shopfront = 1, silver__shopfront__orders = 1, silver__shopfront__products = 1, silver__shopfront__customers = 1, silver__shopfront__orders_export = 1, silver__shopfront__refunds_export = 1 }
     error_message = "One ingest pool for the data source, sized by max_concurrency, and one single-slot silver pool per pipeline."
   }
 
   assert {
-    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "shopfront__orders_export", "platform"])
+    condition     = toset(keys(output.airflow_policies)) == toset(["shopfront", "shopfront__customers", "shopfront__orders_export", "shopfront__refunds_export", "platform"])
     error_message = "Policies: the data source's, the pipelines with a custom Glue job or custom ingestion, and the platform's (shared silver and maintenance jobs)."
   }
 
@@ -137,5 +138,18 @@ run "plan" {
   assert {
     condition     = !contains(keys(output.configs), "shopfront__orders_export")
     error_message = "A custom pipeline has no standard bronze config to validate."
+  }
+
+  assert {
+    condition = (
+      [for t in yamldecode(output.dags.shopfront__refunds_export).shopfront__refunds_export.tasks : t.task_id if t.task_id == "ingest"] == ["ingest"]
+      && contains(yamldecode(output.dags.shopfront__refunds_export).shopfront__refunds_export.tags, "bronze:custom")
+    )
+    error_message = "refunds_export ingests through the function its package deploys, tagged bronze:custom."
+  }
+
+  assert {
+    condition     = toset(keys(output.custom_ingest_role_policies)) == toset(["shopfront__refunds_export"]) && contains(flatten([for s in jsondecode(output.custom_ingest_role_policies.shopfront__refunds_export).Statement : s.Resource]), "arn:aws:s3:::test-lake/bronze/shopfront/refunds_export/*")
+    error_message = "The package's role policy is an output for the IAM repo."
   }
 }

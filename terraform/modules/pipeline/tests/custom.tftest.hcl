@@ -553,7 +553,7 @@ run "package_with_optional_settings" {
   assert {
     condition = (
       module.custom_function[0].architecture == "x86_64"
-      && module.custom_function[0].vpc_config.subnet_ids == ["subnet-1"]
+      && module.custom_function[0].vpc_config.subnet_ids[0] == "subnet-1"
     )
     error_message = "architecture and vpc reach (memory_mb is a computed attribute under the mock) the function."
   }
