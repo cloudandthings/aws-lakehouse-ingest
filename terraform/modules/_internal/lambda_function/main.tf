@@ -34,9 +34,14 @@ resource "aws_cloudwatch_log_group" "this" {
 resource "aws_lambda_function" "this" {
   function_name = var.function_name
   role          = local.function_role_arn
-  package_type  = "Image"
+  package_type  = var.zip_path == null ? "Image" : "Zip"
   image_uri     = var.image_uri
-  architectures = [var.architecture]
+  filename      = var.zip_path
+  handler       = var.handler
+  runtime       = var.runtime
+  # Null for an image function; the hash redeploys a zip function when its zip changes.
+  source_code_hash = var.zip_sha256
+  architectures    = [var.architecture]
 
   memory_size                    = var.memory_mb
   timeout                        = var.timeout_s
