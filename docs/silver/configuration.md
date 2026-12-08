@@ -8,7 +8,9 @@ History modes, columns and deletes are in [scd2.md](scd2.md).
 
 **Built so far:** the api and db readers, the `scd2` (default), `scd1` and `append` write
 modes, `derived` and `filter`, schema evolution, the quarantine table, and deletes for `scd2`
-(tombstones from `full` snapshots, `soft_delete`, the snapshot guard), and column
+(tombstones from `full` snapshots, `soft_delete`, the snapshot guard, and the
+[keys form](#the-keys-form-deletes_of) that tombstones another table's keys missing from a keys
+snapshot), and column
 [cleaning](#column-cleaning) with `trim`, `case`, `null_if`, `map`, `expr`, `format`, `source_timezone`
 and `ignore_stated_offset` on api and db columns.
 
@@ -27,7 +29,9 @@ Glue's own arguments (`--JOB_NAME`, ...) are ignored. A bad argument or config f
 error). The entry point is `silver.job.main(argv)`; it returns
 `{table, mode, partition_date, rows, rejects}` (`rows`: rows changed or added; for `scd2`,
 versions inserted, changed or removed), plus `current_view` for `scd2`
-([scd2.md](scd2.md#scd2)).
+([scd2.md](scd2.md#scd2)). A [keys form](#the-keys-form-deletes_of) run returns
+`{table, mode, partition_date, rows, rejects, null_keys}` instead, with `table` the target's and
+`rejects` 0 (it quarantines nothing).
 
 `mise run silver:args <config>` prints the arguments for a manual run (`--mode`, default
 `incremental`; `--partition-date`, default today UTC; `--bronze-root` and `--warehouse`, default

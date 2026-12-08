@@ -86,6 +86,7 @@ The silver config is validated by strict dataclasses in `src/silver/config.py`
 | `snapshot_guard` | Minimum fraction of live keys a full snapshot must hold before it may tombstone (S8); default 0.5 |
 | `glue` | Optional sizing override: `worker_type`, `workers`, `timeout_min` (default G.1X, 2, 60) |
 | `quarantine_retention_days` | Optional; applied by the maintenance job (S11) |
+| `deletes_of`, `deletes_from` | The keys form (S13): the target table whose missing keys are tombstoned, and what the bronze holds (`keys`) |
 
 db silver is explicit like api: a new source column does not reach silver until the
 config lists it. Names (`source_id`, `table`) must match `^[a-z][a-z0-9_]*$` with no `__`,
@@ -430,7 +431,7 @@ accepts only `trim`, `case`, `null_if`, `map`.
 
 ### S13. Hard deletes from a keys snapshot, through a keys pipeline
 
-*Proposed 2026-12-08, not built.* A source that hard-deletes rows and records nothing about it
+*Proposed 2026-12-08. The silver side (the keys form) is built; the `keys_of` pipeline is not.* A source that hard-deletes rows and records nothing about it
 gets its deletes from a **keys pipeline**: its own `pipeline` block that names only its target
 (`keys_of = module.<pipeline>`) and a schedule (typically weekly). Its bronze is a `full` landing
 of the target's table restricted to the source columns behind the target's silver `key`, with the
@@ -454,8 +455,21 @@ cleaning, `snapshot_guard`), so the operator cannot make the two disagree.
 - The load-id comparison of S8 holds across the two pipelines: both pipelines' load ids are
   epoch seconds from the same clock.
 
-A **deletes feed** (a source that records its deletions as rows with a deleted-at time) is the
-planned second variant of the same block; it is deferred until a source has one.
+- **The keys form of the silver config.** `deletes_of` names the target table in the same
+  `source_id` (the run writes `silver.<source_id>__<deletes_of>`); `table` stays the keys
+  pipeline's own bronze folder. `columns` holds the target's key columns only, with their `source`
+  and cleaning, so the keys compare equal; `snapshot_guard` is the target's; `scd2` is implied;
+  `cursor`, `hash_exclude`, `soft_delete`, `filter`, `derived`, `partition_by`,
+  `history_partition` and `quarantine_retention_days` are rejected, and `--mode` must be `full`.
+  The run reuses S8's comparison (`scd2.snapshot_deletes`, in a keys-only path that copies the
+  target's versions by the target table's own columns and skips the revival) and the S5 rebuild
+  and MERGE over the tombstones alone. Null keys are counted (`null_keys`), not quarantined. A
+  config key, not a job argument, because Terraform renders one silver config per pipeline and
+  the shared job takes nothing else (S9).
+- **`deletes_from`** says what the bronze holds: only `keys` (the default) is built. A **deletes
+  feed** (a source that records its deletions as rows with a deleted-at time) is the planned
+  second variant of the same block, `deletes_from: feed`; it is deferred until a source has one.
+  The name is `deletes_from`, not `from`, because `from` cannot be a dataclass field.
 
 *Considered:*
 
