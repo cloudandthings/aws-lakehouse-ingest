@@ -44,7 +44,7 @@ variables {
     glue_role_arn               = "arn:aws:iam::123456789012:role/acme-silver-glue"
     silver_glue_zip             = "s3://example-bronze-bucket/artifacts/glue/silver_glue.zip"
     glue_security_configuration = null
-    common_arguments            = { "--warehouse" = "s3://example-bronze-bucket/silver" }
+    common_arguments            = { "--warehouse" = "s3://example-bronze-bucket/silver", "--extra-py-files" = "s3://example-bronze-bucket/artifacts/glue/silver_glue.zip" }
     glue_job_defaults = {
       glue_version      = "6.0"
       worker_type       = "G.1X"
@@ -369,7 +369,7 @@ run "custom_silver_rejects_unknown_attributes" {
 
   variables {
     data_source = run.data_source
-    silver      = { custom = { script = "tests/fixtures/custom_silver.py", worker_type = "G.2X" } }
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py", bogus = "G.2X" } }
   }
 
   expect_failures = [var.silver]
@@ -1146,6 +1146,87 @@ run "custom_silver_job" {
   assert {
     condition     = output.silver_config == null && output.silver_table == "silver.vendor__orders_raw"
     error_message = "A custom silver has no silver config document, but still emits the table's Asset."
+  }
+}
+
+run "custom_silver_glue_settings_reach_the_job" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { custom = {
+      script            = "tests/fixtures/custom_silver.py"
+      glue_version      = "5.0"
+      worker_type       = "G.2X"
+      number_of_workers = 10
+      timeout_min       = 180
+      connections       = ["jdbc-conn"]
+      max_concurrency   = 3
+    } }
+  }
+
+  assert {
+    condition = (
+      output.silver_job.glue_version == "5.0"
+      && output.silver_job.worker_type == "G.2X"
+      && output.silver_job.number_of_workers == 10
+      && output.silver_job.timeout == 180
+      && output.silver_job.connections == tolist(["jdbc-conn"])
+      && output.silver_job.max_concurrent_runs == 3
+    )
+    error_message = "Each custom silver Glue setting reaches the job."
+  }
+}
+
+run "custom_silver_omitted_settings_take_the_shared_values" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py" } }
+  }
+
+  assert {
+    condition = (
+      output.silver_job.glue_version == var.data_source.lake.glue_job_defaults.glue_version
+      && output.silver_job.worker_type == var.data_source.lake.glue_job_defaults.worker_type
+      && output.silver_job.number_of_workers == var.data_source.lake.glue_job_defaults.number_of_workers
+      && output.silver_job.timeout == 60
+      && length(output.silver_job.connections) == 0
+      && output.silver_job.max_concurrent_runs == 2
+    )
+    error_message = "Omitted settings take the shared job's values (timeout 60 minutes)."
+  }
+}
+
+run "custom_silver_dag_wait_follows_timeout_min" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver      = { custom = { script = "tests/fixtures/custom_silver.py", timeout_min = 180 } }
+  }
+
+  assert {
+    condition     = yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].waiter_max_attempts > 180 * 60 / yamldecode(output.dag_yaml).vendor__orders_raw.tasks[2].waiter_delay
+    error_message = "The silver wait covers timeout_min (plus a margin)."
+  }
+}
+
+run "custom_silver_extra_py_files_is_appended" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    silver = { custom = {
+      script    = "tests/fixtures/custom_silver.py"
+      arguments = { "--extra-py-files" = "s3://x/mine.zip" }
+    } }
+  }
+
+  assert {
+    condition     = output.silver_job.default_arguments["--extra-py-files"] == "${var.data_source.lake.common_arguments["--extra-py-files"]},s3://x/mine.zip"
+    error_message = "A custom --extra-py-files follows silver_glue.zip, comma-separated, and never replaces it."
   }
 }
 

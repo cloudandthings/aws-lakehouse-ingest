@@ -6,12 +6,13 @@ resource "aws_glue_job" "this" {
   name                   = var.name
   description            = var.description
   role_arn               = var.role_arn
-  glue_version           = var.lake.glue_job_defaults.glue_version
-  worker_type            = var.lake.glue_job_defaults.worker_type
-  number_of_workers      = var.lake.glue_job_defaults.number_of_workers
+  glue_version           = coalesce(var.glue_version, var.lake.glue_job_defaults.glue_version)
+  worker_type            = coalesce(var.worker_type, var.lake.glue_job_defaults.worker_type)
+  number_of_workers      = coalesce(var.number_of_workers, var.lake.glue_job_defaults.number_of_workers)
   timeout                = var.timeout
   max_retries            = var.max_retries
   security_configuration = var.lake.glue_security_configuration
+  connections            = var.connections
 
   command {
     name            = var.lake.glue_job_defaults.command

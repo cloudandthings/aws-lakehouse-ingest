@@ -108,6 +108,7 @@ just `terraform apply`.
 |---|---|
 | Add a table | Add a `pipeline` block for it (bronze, silver, schedule); apply |
 | Change when something runs | Edit the pipeline's `schedule` or `extra_schedules`; apply |
+| Size or time a custom silver job | Set `silver.custom`'s optional `glue_version`, `worker_type`, `number_of_workers`, `timeout_min`, `connections` or `max_concurrency` (defaults: the lake's Glue defaults, 60 minutes, 2 runs); the DAG waits for `timeout_min`. A `--extra-py-files` in its `arguments` is appended after `silver_glue.zip` |
 | Change silver columns | Edit the pipeline's `silver`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
 | Ingest with your own code | Set `bronze = { custom = { ... } }`: `function_arn` (a Lambda you deploy), `state_machine_arn` (a state machine you deploy, with `timeout_min`), or `package = { zip_path, zip_sha256, handler, runtime, role_arn, memory_mb?, architecture?, environment?, vpc? }` (the pipeline deploys the zip as `ingest-<source_id>-<name>`); `timeout_s` at most 900. The `refunds_export` pipeline in [terraform/examples/api](../terraform/examples/api/shopfront.tf) shows a package; the contract is [bronze-contract.md](bronze-contract.md#custom-ingestion) |
 | Add a data source | Add a `<source_id>.tf` file with its `data_source` block and its pipelines; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
