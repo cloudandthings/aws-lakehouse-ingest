@@ -810,7 +810,8 @@ def test_the_pool_files_import_into_airflow(name, monkeypatch):
 
     monkeypatch.setattr(pool_command, "get_current_api_client", lambda: Client())
 
-    pools, failed = pool_command.pool_import_helper(Path(__file__).parents[1] / "fixtures" / "pools" / f"{name}.pools.json")
+    pool_file = Path(__file__).parents[1] / "fixtures" / "pools" / f"{name}.pools.json"
+    pools, failed = pool_command.pool_import_helper(pool_file)
 
     assert failed == []
     assert list(created) == [name] == [p["name"] for p in pools]
