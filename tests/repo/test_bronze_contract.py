@@ -1,7 +1,7 @@
 """docs/bronze-contract.md "Custom ingestion" states every rule a custom function must follow.
 
-A custom function is the operator's own code with no tooling (no helper, base image or checker):
-the documented contract is all it has, so a rule missing from the section is a rule nobody follows.
+A custom function is the operator's own code: the documented contract, the landing writer and `bronze:check`
+are all it has, so a rule missing from the section is a rule nobody follows.
 """
 
 from __future__ import annotations
@@ -66,6 +66,9 @@ def flat(text: str) -> str:
         "state",
         # the boundary again where the rules end
         "secret references",
+        # the tooling that follows the rules
+        "bronze.common.landing",
+        "mise run bronze:check",
     ],
 )
 def test_the_section_states_the_rule(term):

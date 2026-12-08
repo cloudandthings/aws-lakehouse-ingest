@@ -4,7 +4,8 @@ For custom ingestion (pyarrow and fsspec only; no dlt, docs/db/design.md D1). `l
 
 1. each Arrow table as `<bronze_root>/<source_id>/<table>/year=/month=/day=/mode=/<load_id>.<file_id>.parquet`;
 2. the `_dlt_loads` entry that makes the load count (`status = 0`), after every data file is in place;
-3. for a db `full` load, the snapshot manifest listing the load (silver ignores an unlisted `full` load).
+3. for a db `full` load, the snapshot manifest listing the load (silver ignores an unlisted `full` load), unless
+   the load is one of several in a snapshot, whose manifest `write_manifest` writes once they all landed.
 
 A failure before step 2 leaves files no reader counts. Nothing is ever overwritten or deleted.
 Check the result with `mise run bronze:check`.
@@ -83,11 +84,15 @@ def land(
     mode: str,
     partition_date: str | date | None = None,
     compression: str = "zstd",
+    manifest: bool = True,
 ) -> Landed:
     """Land one load of `table` for the event's `{partition_date, mode}`: one Parquet file per Arrow table.
 
     `data` may be a generator: each table is written as it comes, and if it raises, the load stays incomplete
     (no `_dlt_loads` entry, no manifest) and the error propagates.
+
+    A db `full` load gets a manifest listing it alone. For a snapshot made of several loads, pass
+    `manifest=False` to each and call `write_manifest` with all their load ids once every one has landed.
 
     `bronze_root`, `source_id`, `table` (the pipeline's `name`), `mode` and `partition_date` are the event's;
     `kind` is the data source's (`api` or `db`). The rows must already be the kind's bronze rows
@@ -127,8 +132,8 @@ def land(
     body = {"load_id": load_id, "schema_name": table, "status": 0, "inserted_at": datetime.now(UTC).isoformat()}
     fs.pipe_file(entry, json.dumps(body).encode())
 
-    manifest = None
-    if needs_manifest(kind, mode):
+    written = None
+    if manifest and needs_manifest(kind, mode):
         snapshot_id = new_snapshot_id(datetime.now(UTC))
-        manifest = write_manifest(bronze_root, source_id, table, snapshot_id, [load_id])
-    return Landed(load_id, files, manifest)
+        written = write_manifest(bronze_root, source_id, table, snapshot_id, [load_id])
+    return Landed(load_id, files, written)

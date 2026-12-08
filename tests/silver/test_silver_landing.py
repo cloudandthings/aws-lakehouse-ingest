@@ -197,6 +197,7 @@ def test_db_full_load_is_read_through_its_manifest_and_skipped_without_one(silve
 @SPARK
 def test_check_agrees_with_silver_on_bronze_from_the_standard_db_function(spark, iceberg_warehouse, bucket, tmp_path,
                                                                           monkeypatch):  # fmt: skip
+    monkeypatch.syspath_prepend(str(ROOT / "tests" / "db"))  # test_silver_glue_db imports test_db_incremental
     from test_silver_glue_db import DbLake, silver_config
 
     lake = DbLake(spark, bucket, iceberg_warehouse, tmp_path, monkeypatch, "pyarrow", "check_standard_db")
@@ -246,3 +247,21 @@ def test_bronze_check_task_reports_loads_and_ignored_files(bucket):
     assert good.load_id in text.stdout and check.NO_ENTRY in text.stdout and "rows silver reads: 2" in text.stdout
 
     assert "no folder" in task("backfill", "--kind", "api").stdout
+
+
+def test_a_db_snapshot_of_several_loads_counts_once_its_manifest_lists_them_all(bucket):
+    root = bucket.as_uri()
+
+    def page(*ids: int) -> landing.Landed:
+        return landing.land(root, "core", "transactions", db_rows(*ids), kind="db", mode="full", partition_date=DAY,
+                            manifest=False)  # fmt: skip
+
+    pages = [page(1, 2), page(3)]
+    before = check.check(root, "core", "transactions", DAY, "full", kind="db")
+    assert before.loads == [] and [i.reason for i in before.ignored] == [check.NO_MANIFEST] * 2
+
+    landing.write_manifest(root, "core", "transactions", landing.new_snapshot_id(datetime.now(UTC)),
+                           [p.load_id for p in pages])  # fmt: skip
+
+    after = check.check(root, "core", "transactions", DAY, "full", kind="db")
+    assert after.loads == [p.load_id for p in pages] and after.rows == 3 and after.ignored == []
