@@ -28,7 +28,7 @@ from bronze.common.config import partition_date
 from .config import MODES, ConfigError, SilverConfig
 from .quarantine import quarantine, set_retention
 from .readers import read_api, read_db
-from .scd2 import current_view, guard_missing_snapshot, write_scd2
+from .scd2 import current_view, guard_missing_snapshot, write_scd2, write_tombstones
 from .write import widen, write
 
 CATALOG = "glue_catalog"
@@ -55,6 +55,8 @@ def parse_args(argv: Sequence[str] | None) -> argparse.Namespace:
     args.config = SilverConfig.from_json(text)
     if args.mode not in MODES:
         raise ConfigError(f"--mode must be one of {MODES}, got {args.mode!r}")
+    if args.config.deletes_of is not None and args.mode != "full":
+        raise ConfigError(f"--mode must be full for a keys snapshot (deletes_of), got {args.mode!r}")
     args.day = partition_date(args.partition_date, ConfigError)
     return args
 
@@ -100,6 +102,11 @@ def main(argv: Sequence[str] | None = None) -> dict:
         log.info("no bronze for %s: nothing to do", summary)
         return summary
     rows = widen(apply_expressions(cfg, batch.rows))  # the batch carries the types the table stores
+    if cfg.deletes_of is not None:  # a keys snapshot (S13): tombstones in the target, no quarantine
+        summary["rows"] = write_tombstones(spark, cfg, rows, name, batch.rejected_keys)
+        summary["null_keys"] = batch.rejects.count()  # a keys snapshot's only rejects
+        log.info("silver done %s", summary)
+        return summary
     if cfg.write_mode == "scd2":
         summary["rows"] = write_scd2(spark, cfg, rows, name, args.mode, batch.rejected_keys)
         summary["current_view"] = current_view(spark, name)
