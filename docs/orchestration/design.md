@@ -841,7 +841,7 @@ dag-factory 1.1.0, local `DagBag` only.
 
 ### O20. One Terraform root, one file per data source, environments as var files
 
-*Proposed 2026-12-08, not built.* `terraform/` itself is the root module: `versions.tf`,
+*Proposed 2026-12-08; the root and `schedules_enabled` are built (the delivery tasks below are not).* `terraform/` itself is the root module: `versions.tf`,
 `providers.tf`, `backend.tf` (a partial `s3` backend), `variables.tf`, `platform.tf` (the
 `lake_platform` block) and one `<data source>.tf` per data source, holding its `data_source` and
 `pipeline` blocks (O14, O16). It ships with the platform and no data sources; `modules/` and
@@ -850,6 +850,10 @@ dag-factory 1.1.0, local `DagBag` only.
 vary per environment: account and region (provider `assume_role`), the brought-in role ARNs, the
 bucket and DAG prefix, VPC, subnets and security groups, secret ARNs, the image digests, and
 `schedules_enabled` (paused DAGs, for dev). Schedules, pipelines and silver configs do not.
+`schedules_enabled` is a `lake_platform` input, passed to every pipeline through the `lake` object
+(`lake.schedules_enabled`): false sets `is_paused_upon_creation` on the maintenance DAG and on each
+pipeline's main and trigger DAGs (and on a custom DAG's arguments, `pipeline_dag_args`). It sets the state
+at creation only; Airflow keeps a DAG's pause state afterwards.
 
 Delivery is mise tasks, which the client's workflows call:
 

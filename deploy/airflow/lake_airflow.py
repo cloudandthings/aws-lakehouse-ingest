@@ -119,6 +119,7 @@ def pipeline_dag_args(spec_path: str | Path) -> dict[str, Any]:
         "start_date": pendulum.parse(dag["start_date"]).replace(tzinfo=pendulum.timezone(dag["timezone"])),
         "catchup": dag["catchup"],
         "max_active_runs": dag["max_active_runs"],
+        "is_paused_upon_creation": dag.get("is_paused_upon_creation", False),
         "description": dag["description"],
         "tags": list(dag["tags"]),
         "params": _build(dag["params"]),

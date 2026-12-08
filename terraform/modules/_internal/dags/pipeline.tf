@@ -247,10 +247,14 @@ locals {
     } : {},
   )
 
+  # schedules_enabled = false: every DAG is created paused (is_paused_upon_creation), O20; manual runs
+  # work either way. Absent otherwise, so the YAML of an environment with schedules on is unchanged.
+  pipeline_paused = var.lake.schedules_enabled ? {} : { is_paused_upon_creation = true }
+
   # One trigger DAG per extra schedule (spec 6.4): it only starts the main DAG with the entry's mode
   # as conf. max_active_runs = 1 on the main DAG queues the triggered run behind an active one.
   pipeline_extra_dags = {
-    for k, e in try(local.p.extra_schedules, {}) : "${var.source_id}__${local.p.name}__${k}" => {
+    for k, e in try(local.p.extra_schedules, {}) : "${var.source_id}__${local.p.name}__${k}" => merge(local.pipeline_paused, {
       start_date      = var.airflow.start_date
       catchup         = false
       max_active_runs = 1
@@ -269,7 +273,7 @@ locals {
           e.page_size == null ? {} : { page_size = e.page_size },
         )
       })]
-    }
+    })
   }
 
   pipeline_trigger_base = {
@@ -297,7 +301,7 @@ locals {
     dag_id    = local.pipeline_dag_id
     source_id = var.source_id
     name      = local.p.name
-    dag = {
+    dag = merge(local.pipeline_paused, {
       start_date      = var.airflow.start_date
       catchup         = false
       max_active_runs = 1
@@ -306,7 +310,7 @@ locals {
       description     = "${var.source_id}.${local.p.name}: ${try("${local.p.schedule.mode} on ${local.p.schedule.cron}", "manual runs only")}; manual runs (backfill, ad hoc full reload, silver for a past run_date) through the params."
       tags            = local.pipeline_tags
       params          = local.pipeline_params
-    }
+    })
     pools = {
       ingest = local.p.pool
       silver = local.pipeline_silver == null ? null : local.pipeline_silver_pool

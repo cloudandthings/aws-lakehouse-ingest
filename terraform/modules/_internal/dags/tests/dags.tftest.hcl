@@ -97,3 +97,38 @@ run "airflow_settings" {
     error_message = "aws_conn_id and tags reach the tasks and DAG; without dag_bucket the YAML is only an output."
   }
 }
+
+run "schedules_disabled_creates_dags_paused" {
+  command = plan
+
+  variables {
+    lake = { bronze_root = "s3://lake/bronze", warehouse = "s3://lake/silver", schedules_enabled = false }
+    pipeline = {
+      name               = "orders"
+      source_system_name = "vendor"
+      bronze             = "standard"
+      config             = "{}"
+      function_arn       = "arn:aws:lambda:eu-west-1:123456789012:function:vendor"
+      pool               = "ingest__vendor"
+      modes              = ["full"]
+      default_mode       = "full"
+      schedule           = { cron = "0 2 * * *", timezone = "UTC", mode = "full", loop = false }
+      extra_schedules    = { weekly = { cron = "0 3 * * 0", timezone = "UTC", mode = "full", loop = false, page_size = null } }
+      silver             = { config = "{}", job_name = "silver-vendor", timeout_min = 60 }
+    }
+  }
+
+  assert {
+    condition     = alltrue([for id, d in yamldecode(output.dag_yaml) : d.is_paused_upon_creation == true])
+    error_message = "schedules_enabled = false: the main DAG and every trigger DAG are created paused."
+  }
+}
+
+run "schedules_enabled_by_default_creates_dags_unpaused" {
+  command = plan
+
+  assert {
+    condition     = alltrue([for id, d in yamldecode(output.dag_yaml) : try(d.is_paused_upon_creation, false) == false])
+    error_message = "By default the DAGs are created unpaused."
+  }
+}

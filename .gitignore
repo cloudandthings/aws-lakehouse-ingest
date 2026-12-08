@@ -255,6 +255,8 @@ mise.local.toml
 *.tfstate.*
 *.tfvars
 !*.tfvars.example
+!terraform/env/
+!terraform/env/*.tfvars
 .tflint.d/
 terraform/modules/**/.terraform.lock.hcl
 

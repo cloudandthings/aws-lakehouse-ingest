@@ -1,0 +1,5 @@
+# Partial S3 backend for dev: terraform init -backend-config=env/dev.s3.tfbackend
+# One state per environment, in that environment's own account.
+bucket = "REPLACE-ME-dev-terraform-state"
+key    = "lake/dev.tfstate"
+region = "af-south-1"

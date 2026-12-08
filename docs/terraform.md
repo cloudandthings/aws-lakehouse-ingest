@@ -63,19 +63,43 @@ Airflow is the only scheduler: nothing else runs a source on a schedule
 
 ## Environments and state
 
-One **root folder** with its own state and `terraform.tfvars` is one environment. A source's
-blocks are the same in every environment: what differs is a Terraform variable used in the
-block (`base_url = var.shopfront_base_url`) or a secret (for example a database host).
+`terraform/` is the one root module, for every environment ([orchestration O20](orchestration/design.md#o20-one-terraform-root-one-file-per-data-source-environments-as-var-files)):
+`versions.tf`, `providers.tf`, `backend.tf`, `variables.tf`, `platform.tf` (the `lake_platform`
+block) and, as you add them, one `<data source>.tf` per data source holding its `data_source` and
+`pipeline` blocks. It ships with the platform and no data sources; `modules/` and `examples/`
+are subfolders the root does not load. An environment is two files, not a folder:
 
-The examples make two choices explicit, so a copied example cannot fall back to a default:
+| File | Holds |
+|---|---|
+| `env/<env>.tfvars` | The values that differ: `region`, `assume_role_arn` (the provider's `assume_role`), the brought-in role ARNs, `dag_bucket` and `dag_prefix`, networking, secret ARNs, image digests, `schedules_enabled` |
+| `env/<env>.s3.tfbackend` | The environment's state: `bucket`, `key`, `region` of its S3 backend (`use_lockfile = true`) |
 
-- **`region` has no default.** It decides where all lake data lives, so set it in
-  `terraform.tfvars` to a region the client's data residency rules allow (under POPIA, for
-  example, `af-south-1` keeps South African personal information in the country).
-- **State is remote.** `versions.tf` has an S3 backend (`use_lockfile = true`) with placeholder
-  `bucket` and `region`; `terraform init` fails until you fill them in or pass them with
-  `-backend-config`. Give each environment its own `key`. The `mise run tf:*` checks initialise
-  with `-backend=false` and need neither.
+```sh
+terraform -chdir=terraform init -reconfigure -backend-config=env/dev.s3.tfbackend
+terraform -chdir=terraform plan -var-file=env/dev.tfvars
+```
+
+Every source file exists once, so environments cannot drift: a source's blocks are the same in
+every environment, and what differs is a Terraform variable used in the block
+(`base_url = var.shopfront_base_url`) or a secret (for example a database host). Schedules,
+pipelines and silver configs never differ. `env/dev.tfvars` and `env/prod.tfvars` ship with
+placeholders; replace them with the client's values.
+
+- **`region` has no default.** It decides where all lake data lives, so set it in the var file
+  to a region the client's data residency rules allow (under POPIA, for example, `af-south-1`
+  keeps South African personal information in the country).
+- **State is remote and partial.** `backend.tf` names only the `s3` backend; the bucket, key and
+  region come from the `.s3.tfbackend` file at init, so `terraform init` fails on the
+  placeholders until they are real. The `mise run tf:*` checks initialise with `-backend=false`
+  and need neither.
+- **`schedules_enabled = false`** (dev) creates every generated DAG, the pipelines' main and trigger
+  DAGs and the maintenance DAG, paused (`is_paused_upon_creation`), so nothing runs on a schedule until
+  someone unpauses it. It only sets the state at creation: Airflow keeps a DAG's later pause state,
+  and manual runs work either way.
+
+`examples/api` and `examples/db` are not environments: they are runnable references of one
+data source file each, planned offline by their tests, with their own backend placeholders.
+Copy a source's file from them into `terraform/`.
 
 ## Deploying
 
@@ -91,7 +115,7 @@ the platform:
    the db image). It prints the tag.
 3. `terraform apply -var image_tag=<tag>`.
 
-The full commands are in [terraform/README.md](../terraform/README.md#deploying-an-example).
+The full commands are in [terraform/README.md](../terraform/README.md#deploying).
 Later, a code change is `docker:push` then `terraform apply` with the new tag; an HCL change is
 just `terraform apply`.
 

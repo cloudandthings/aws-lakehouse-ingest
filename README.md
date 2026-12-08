@@ -228,6 +228,10 @@ mise run docker:smoke --api     # api image only
 mise run docker:smoke --db      # db image only (x86_64): drivers, Instant Client, SQLite on both backends
 mise run docker:push --api-repo <ecr-url>   # build and push an image to ECR for a deploy (terraform/README.md)
 mise run tf                     # Terraform fmt/validate/test/lint + rendered configs and DAGs (needs network)
+
+# Deploy: terraform/ is the one root for every environment (env/<env>.tfvars and env/<env>.s3.tfbackend)
+terraform -chdir=terraform init -reconfigure -backend-config=env/dev.s3.tfbackend
+terraform -chdir=terraform plan -var-file=env/dev.tfvars   # docs/terraform.md#environments-and-state
 ```
 
 Run a bronze source from Python. Point the config at a real API or database first; its

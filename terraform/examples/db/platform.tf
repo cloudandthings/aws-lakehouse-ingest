@@ -1,5 +1,6 @@
-# A database source, end to end: one environment (one copy of this folder, one state, one
-# terraform.tfvars). Read the files in this order; each explains what it does.
+# A database source, end to end: a runnable reference of one data source file (its own state
+# placeholders and terraform.tfvars; in a real deployment the file lives in the terraform/ root, one
+# state per environment through env/<env>.tfvars). Read the files in this order; each explains what it does.
 #
 #   versions.tf, variables.tf   step 0: provider and the inputs that differ per environment
 #   platform.tf                 step 1: the shared lake platform (this file)
@@ -14,7 +15,7 @@
 # A function needs its image in ECR before it can be created, so the first apply is two-phase:
 # the platform alone, then `mise run docker:push`, then everything (terraform/README.md).
 
-# STEP 1 — the lake platform: created ONCE per environment, shared by every source.
+# STEP 1 — the lake platform: created ONCE per root (the terraform/ root: once per environment), shared by every source.
 #
 # module "platform" creates (terraform/README.md "The lake platform"):
 #   - the lake bucket, with prefixes bronze/, silver/, artifacts/
@@ -42,7 +43,7 @@ module "platform" {
 
 # The image every db data source's function runs, pinned by digest (docs/orchestration/design.md
 # O18). `mise run docker:push --db-repo` builds and pushes it and prints its tag, which you pass
-# as image_tag (terraform/README.md "Deploying an example"). The lookup turns the tag into the
+# as image_tag (terraform/README.md "Deploying"). The lookup turns the tag into the
 # digest it points at: a plan fails here, before anything changes, when the tag was never pushed,
 # and a function changes only when its image does.
 data "aws_ecr_image" "bronze_db" {

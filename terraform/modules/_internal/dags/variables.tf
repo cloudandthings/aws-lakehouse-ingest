@@ -17,6 +17,8 @@ variable "lake" {
   type = object({
     bronze_root = string
     warehouse   = string
+    # false: the generated DAGs are created paused (is_paused_upon_creation), for dev (O20).
+    schedules_enabled = optional(bool, true)
   })
 }
 
