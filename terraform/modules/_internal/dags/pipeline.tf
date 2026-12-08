@@ -163,9 +163,9 @@ locals {
         Timeout         = local.p.silver.timeout_min
       }
     },
-    var.airflow.silver_pool == null ? {} : {
-      # No pool by default (O16): max_active_runs = 1 already serialises one pipeline's silver.
-      pool = var.airflow.silver_pool
+    {
+      # One writer per silver table (S13, O8): the pipeline's own one-slot pool.
+      pool = "silver__${var.source_id}__${local.p.name}"
   })
 
   # Manual runs fold into the main DAG (O16): a scheduled run takes the defaults.

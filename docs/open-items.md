@@ -65,8 +65,8 @@ AWS.
   cursor is cast to a timestamp, so a later update can sort before a tombstone and leave the key
   deleted. Reject non-temporal cursors for `scd2`, or order by the raw cursor. *Reproduced.*
 - **More than 20 silver runs at once fail instead of queuing.** The shared job allows
-  `silver_job_max_concurrent_runs` (20) concurrent runs, no silver pool is set by default
-  (`airflow.silver_pool`), and Glue job-run queuing is off. *Researched.*
+  `silver_job_max_concurrent_runs` (20) concurrent runs, each silver table has a
+  one-slot pool (`silver__<source_id>__<name>`) but tables run in parallel, and Glue job-run queuing is off. *Researched.*
 - **Synchronous Lambda invokes of up to 15 minutes** from Airflow (`_internal/dags`). Behind a
   NAT gateway its 350-second idle timeout drops the connection: the task fails while the Lambda
   keeps running. *Researched.*

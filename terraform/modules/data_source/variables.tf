@@ -249,7 +249,7 @@ variable "dag_prefix" {
 }
 
 variable "airflow" {
-  description = "Default DAG settings of the data source's pipelines (each may override them; tags merge): start_date, tags, ingest_needed_callable and ingest_route_callable (dotted paths), ingest_timeout_min (how long a state machine ingest is waited for), aws_conn_id (default: the operators' own), silver_pool (the silver task's pool; default none)."
+  description = "Default DAG settings of the data source's pipelines (each may override them; tags merge): start_date, tags, ingest_needed_callable and ingest_route_callable (dotted paths), ingest_timeout_min (how long a state machine ingest is waited for), aws_conn_id (default: the operators' own)."
   type = object({
     start_date             = optional(string, "2026-01-01")
     tags                   = optional(list(string), [])
@@ -257,7 +257,6 @@ variable "airflow" {
     ingest_route_callable  = optional(string, "lake_airflow.ingest_route")
     ingest_timeout_min     = optional(number, 720)
     aws_conn_id            = optional(string)
-    silver_pool            = optional(string)
   })
   default  = {}
   nullable = false

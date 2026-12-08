@@ -198,3 +198,86 @@ run "function_role_create_xor_existing" {
 
   expect_failures = [var.create_function_role]
 }
+
+run "zip_function" {
+  command = plan
+
+  variables {
+    image_uri  = null
+    zip_path   = "build/custom.zip"
+    zip_sha256 = "abc123base64sha="
+    handler    = "app.handler"
+    runtime    = "python3.13"
+  }
+
+  assert {
+    condition = (
+      aws_lambda_function.this.package_type == "Zip"
+      && aws_lambda_function.this.handler == "app.handler"
+      && aws_lambda_function.this.runtime == "python3.13"
+      && aws_lambda_function.this.filename == "build/custom.zip"
+      && aws_lambda_function.this.source_code_hash == "abc123base64sha="
+      && aws_lambda_function.this.image_uri == null
+    )
+    error_message = "A zip function is package type Zip with the handler, runtime and source hash."
+  }
+
+  assert {
+    condition = (
+      aws_cloudwatch_metric_alarm.errors.alarm_name == "fn-errors"
+      && aws_cloudwatch_log_group.this.name == "/aws/lambda/fn"
+      && aws_lambda_function.this.logging_config[0].log_group == "/aws/lambda/fn"
+      && one(aws_lambda_function.this.architectures) == "arm64"
+      && output.role_name == "fn-function"
+    )
+    error_message = "Log group, alarm, architecture and role are the same either way."
+  }
+}
+
+run "image_function_has_no_zip_settings" {
+  command = plan
+
+  assert {
+    condition = (
+      aws_lambda_function.this.image_uri == var.image_uri
+      && aws_lambda_function.this.handler == null
+      && aws_lambda_function.this.runtime == null
+      && aws_lambda_function.this.filename == null
+    )
+    error_message = "An image function sets no handler, runtime or filename."
+  }
+}
+
+run "image_and_zip_together_rejected" {
+  command = plan
+
+  variables {
+    zip_path   = "build/custom.zip"
+    zip_sha256 = "abc"
+    handler    = "app.handler"
+    runtime    = "python3.13"
+  }
+
+  expect_failures = [var.image_uri]
+}
+
+run "neither_image_nor_zip_rejected" {
+  command = plan
+
+  variables {
+    image_uri = null
+  }
+
+  expect_failures = [var.image_uri]
+}
+
+run "zip_needs_hash_handler_runtime" {
+  command = plan
+
+  variables {
+    image_uri = null
+    zip_path  = "build/custom.zip"
+  }
+
+  expect_failures = [var.zip_path]
+}

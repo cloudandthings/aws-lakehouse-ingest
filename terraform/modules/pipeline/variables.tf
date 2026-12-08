@@ -306,7 +306,6 @@ variable "airflow" {
     ingest_route_callable  = optional(string)
     ingest_timeout_min     = optional(number)
     aws_conn_id            = optional(string)
-    silver_pool            = optional(string)
   })
   default  = {}
   nullable = false

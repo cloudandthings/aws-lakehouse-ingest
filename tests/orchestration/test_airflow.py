@@ -229,7 +229,7 @@ def test_a_scheduled_pipeline_dag_loads(with_airflow, tmp_path):
     silver = dag.get_task("silver__orders_raw")
     assert silver.trigger_rule == "none_failed"
     assert silver.upstream_task_ids == {"ingest", "ingest_loop"}
-    assert silver.pool == "default_pool"
+    assert silver.pool == "silver__vendor__orders_raw"
     assert [a.name for a in silver.outlets] == ["silver.vendor__orders_raw"]
 
 

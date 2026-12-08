@@ -137,7 +137,7 @@ functions, bronze datasets and silver tables.
 | `snapshot_state_machine`, `backfill_state_machine` | db only: `{ max_concurrency }` (4) builds the paged-snapshot or the windowed-backfill state machine on the parallel function; a pipeline's `page_size` or a manual backfill with `windows` starts it. `max_concurrency` bounds the pages or windows in flight, so the load on the database |
 | `max_concurrency` | Source protection: ingestions at once against the data source (default 1; null: unlimited). The size of the Airflow pool and the shared function's reserved concurrency |
 | `extra_secret_ids`, `kms_key_arns` | Secrets beyond the `{"secret_id"}` references found directly under `client.auth` / `client.headers` / `connection`; customer managed keys the function needs beyond the lake's `kms_key_arn` (granted already; one listed in both is granted once) |
-| `dag_bucket`, `dag_prefix`, `airflow` | Defaults for its pipelines (each may override): where DAG files are written (`dag_prefix` default `dags`), and `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable`, `ingest_route_callable`, `ingest_timeout_min` (720), `aws_conn_id`, `silver_pool` |
+| `dag_bucket`, `dag_prefix`, `airflow` | Defaults for its pipelines (each may override): where DAG files are written (`dag_prefix` default `dags`), and `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable`, `ingest_route_callable`, `ingest_timeout_min` (720), `aws_conn_id` |
 | `create_function_role`, `existing_function_role_arn`, `create_state_machine_role`, `existing_state_machine_role_arn`, `alarm_actions`, `tags` | [Roles and alarms below](#what-a-data-source-encodes) |
 
 The outputs the pipelines read are `function`, `drain_loop`, `snapshot_state_machine`,
@@ -234,7 +234,7 @@ for a past `run_date`) are runs of the main DAG with these params.
    `--pipeline_config` (base64), `--mode`, `--partition_date`, `--bronze_root`, `--warehouse`;
    `run_job_kwargs`: `WorkerType`, `NumberOfWorkers`, `Timeout` from the config's `glue` (a custom job
    keeps its own sizing). It emits an Asset `silver.<source_id>__<name>` (URI
-   `iceberg://glue_catalog/silver/<source_id>__<name>`). No pool unless `airflow.silver_pool` is set.
+   `iceberg://glue_catalog/silver/<source_id>__<name>`). The task runs in the pipeline's pool `silver__<source_id>__<name>` (1 slot: one writer per silver table, S13); the `silver_pool` output carries it.
 
 A `run_date` earlier than the date of the run's own `run_after` skips ingestion and re-runs silver for
 that date's bronze (O5).

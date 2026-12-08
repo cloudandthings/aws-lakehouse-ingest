@@ -108,8 +108,8 @@ run "plan" {
   }
 
   assert {
-    condition     = output.pools == { ingest__inventory = 1 }
-    error_message = "One ingest pool for the data source, sized by max_concurrency."
+    condition     = output.pools == { ingest__inventory = 1, silver__inventory__stock_movements = 1, silver__inventory__warehouses = 1 }
+    error_message = "One ingest pool for the data source, sized by max_concurrency, and one single-slot silver pool per pipeline."
   }
 
   assert {
