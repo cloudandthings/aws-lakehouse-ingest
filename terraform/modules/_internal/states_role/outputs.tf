@@ -12,3 +12,13 @@ output "invoked_resources" {
   description = "What a created role may invoke (lambda:InvokeFunction): each function and its versions and aliases."
   value       = one(data.aws_iam_policy_document.invoke_function.statement).resources
 }
+
+output "role_policy_json" {
+  description = "The policy document a created role has attached (invoke the functions and their versions and aliases), output whether or not the role is created."
+  value       = data.aws_iam_policy_document.invoke_function.json
+}
+
+output "role_trust_principal" {
+  description = "Service principal the role's trust policy names (sts:AssumeRole)."
+  value       = "states.amazonaws.com"
+}

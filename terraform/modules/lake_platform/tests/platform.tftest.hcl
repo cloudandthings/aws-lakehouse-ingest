@@ -40,6 +40,19 @@ override_resource {
   values          = { arn = "arn:aws:iam::123456789012:role/test-iceberg-maintenance" }
 }
 
+# Distinct documents, so a test can tell which one an output or a created role carries.
+override_data {
+  target          = data.aws_iam_policy_document.glue["silver"]
+  override_during = plan
+  values          = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"SilverDoc\"}]}" }
+}
+
+override_data {
+  target          = data.aws_iam_policy_document.glue["maintenance"]
+  override_during = plan
+  values          = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"MaintenanceDoc\"}]}" }
+}
+
 variables {
   # Roles are off by default; these tests exercise the created-role path.
   create_glue_role = true
@@ -664,6 +677,37 @@ run "maintenance_dag" {
 
 }
 
+run "scaffolding_upload" {
+  command = plan
+
+  variables {
+    dag_bucket = "airflow-dags"
+    dag_prefix = "teams/lake/dags/"
+  }
+
+  assert {
+    condition = (
+      { for k, o in aws_s3_object.scaffolding : o.key => o.bucket }
+      == { "teams/lake/dags/lake_dags.py" = "airflow-dags", "teams/lake/dags/lake_airflow.py" = "airflow-dags", "teams/lake/dags/defaults.yml" = "airflow-dags" }
+    )
+    error_message = "The three scaffolding files are uploaded under dag_prefix (a trailing slash does not double)."
+  }
+
+  assert {
+    condition     = aws_s3_object.scaffolding["lake_dags.py"].source_hash == filemd5("../../../deploy/airflow/lake_dags.py")
+    error_message = "A release changes the objects: each is hashed from deploy/airflow/."
+  }
+}
+
+run "scaffolding_not_uploaded_without_dag_bucket" {
+  command = plan
+
+  assert {
+    condition     = length(aws_s3_object.scaffolding) == 0
+    error_message = "Without dag_bucket nothing is uploaded."
+  }
+}
+
 run "maintenance_dag_schedule" {
   command = plan
 
@@ -687,5 +731,44 @@ run "maintenance_dag_off" {
   assert {
     condition     = output.maintenance_dag_yaml == null && length(module.maintenance_job) == 1
     error_message = "The DAG can be turned off on its own; the job stays."
+  }
+}
+
+# --- Policy outputs: the IAM repo attaches what a created role would get ---------------------
+
+run "policy_outputs_are_the_created_roles_documents" {
+  command = plan
+
+  variables {
+    create_maintenance_role = true
+  }
+
+  assert {
+    condition     = output.glue_role_policy_json == aws_iam_role_policy.glue["silver"].policy && strcontains(output.glue_role_policy_json, "SilverDoc")
+    error_message = "glue_role_policy_json is the policy attached to the created silver role."
+  }
+
+  assert {
+    condition     = output.maintenance_role_policy_json == aws_iam_role_policy.glue["maintenance"].policy && strcontains(output.maintenance_role_policy_json, "MaintenanceDoc")
+    error_message = "maintenance_role_policy_json is the policy attached to the created maintenance role."
+  }
+
+  assert {
+    condition     = output.glue_role_trust_principal == "glue.amazonaws.com" && output.maintenance_role_trust_principal == "glue.amazonaws.com"
+    error_message = "Both Glue roles are trusted by the Glue service principal."
+  }
+}
+
+run "policy_outputs_with_roles_brought_in" {
+  command = plan
+
+  variables {
+    create_glue_role       = false
+    existing_glue_role_arn = "arn:aws:iam::123456789012:role/shared-glue"
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.glue) == 0 && strcontains(output.glue_role_policy_json, "SilverDoc") && strcontains(output.maintenance_role_policy_json, "MaintenanceDoc")
+    error_message = "With roles brought in nothing is attached, and the policy outputs are what the IAM repo attaches to them."
   }
 }

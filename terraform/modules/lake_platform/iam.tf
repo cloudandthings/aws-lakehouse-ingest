@@ -1,7 +1,7 @@
 # Glue roles: one for the silver and maintenance jobs by default, separable with
 # create_maintenance_role / existing_maintenance_role_arn. A role this module creates gets
-# exactly what its job needs; an existing role is used as is (nothing attached, nothing
-# output for it): docs/deployment.md "Lake platform" lists what it must allow.
+# exactly what its job needs; an existing role is used as is (nothing attached; the *_role_policy_json
+# outputs are what the IAM repo attaches to it): docs/deployment.md "Lake platform" lists what it must allow.
 
 locals {
   # Created roles. The shared role also reads bronze (silver job); a separate maintenance
@@ -10,6 +10,13 @@ locals {
     var.create_glue_role ? { silver = { name = "${var.name_prefix}-silver-glue", read_bronze = true } } : {},
     var.create_maintenance_role ? { maintenance = { name = "${var.name_prefix}-iceberg-maintenance", read_bronze = false } } : {},
   )
+
+  # The two policy documents, whether or not a role is created: a created role gets its
+  # document attached, and the *_role_policy_json outputs hand the same one to the IAM repo.
+  glue_policies = {
+    silver      = { read_bronze = true }
+    maintenance = { read_bronze = false }
+  }
 
   glue_role_arn = var.create_glue_role ? aws_iam_role.glue["silver"].arn : var.existing_glue_role_arn
   maintenance_role_arn = (
@@ -44,7 +51,7 @@ resource "aws_iam_role" "glue" {
 }
 
 data "aws_iam_policy_document" "glue" {
-  for_each = local.glue_roles
+  for_each = local.glue_policies
 
   statement {
     sid       = "ListLake"

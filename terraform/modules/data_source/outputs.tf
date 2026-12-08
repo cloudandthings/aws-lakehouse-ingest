@@ -137,3 +137,28 @@ output "airflow_policy_json" {
   description = "IAM policy document (JSON) for the Airflow role, which lives outside this repo: lambda:InvokeFunction on the shared function, states:StartExecution on the shared drain loop (db: and the paged-snapshot and windowed-backfill state machines) and states:DescribeExecution on their executions. Not the parallel function: only its state machines invoke it. Null without a connection (nothing to call)."
   value       = local.airflow_policy_json
 }
+
+output "function_role_policy_json" {
+  description = "IAM policy (JSON) of the shared function's role: exactly the document a created role gets (logs, S3 on the grants' prefixes, secrets, keys), output whether or not the role is created, for the IAM repo to attach to the role it manages (existing_function_role_arn). Null without a connection."
+  value       = try(local.bronze.function_role_policy_json, null)
+}
+
+output "function_role_managed_policy_arns" {
+  description = "Managed policies a created function role gets beside function_role_policy_json (the AWS VPC access policy for a db data source), for the IAM repo to attach too. Empty without a connection."
+  value       = try(local.bronze.function_role_managed_policy_arns, [])
+}
+
+output "function_role_trust_principal" {
+  description = "Service principal the function role's trust policy names (sts:AssumeRole): lambda.amazonaws.com. Null without a connection."
+  value       = local.bronze == null ? null : "lambda.amazonaws.com"
+}
+
+output "state_machine_role_policy_json" {
+  description = "IAM policy (JSON) of the state machines' role: exactly the document a created role gets (lambda:InvokeFunction on the shared function, and for db the parallel function, with their versions and aliases), output whether or not the role is created, for the IAM repo to attach to the role it manages (existing_state_machine_role_arn). A custom-ingestion pipeline's own function is the pipeline's custom_ingest_drain_loop_policy_json. Null without a connection."
+  value       = try(local.bronze.state_machine_role_policy_json, null)
+}
+
+output "state_machine_role_trust_principal" {
+  description = "Service principal the state machine role's trust policy names (sts:AssumeRole): states.amazonaws.com. Null without a connection."
+  value       = local.bronze == null ? null : "states.amazonaws.com"
+}

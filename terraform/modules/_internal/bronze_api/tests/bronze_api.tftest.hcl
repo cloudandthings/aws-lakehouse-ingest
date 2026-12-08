@@ -86,8 +86,8 @@ run "drain_loop_and_states_role" {
 
   assert {
     condition = module.states_role.invoked_resources == toset([
-      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders",
-      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor-orders:*",
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor",
+      "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor:*",
     ])
     error_message = "The states role may invoke the function, and only it."
   }

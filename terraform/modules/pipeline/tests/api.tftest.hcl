@@ -1317,3 +1317,50 @@ run "custom_silver_policy" {
     error_message = "The policy grants the job-run actions on exactly the pipeline's custom job."
   }
 }
+
+run "writes_the_silver_pool_import_file" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag_bucket  = "airflow-dags"
+    dag_prefix  = "dags/vendor"
+  }
+
+  assert {
+    condition = (
+      aws_s3_object.silver_pools[0].bucket == "airflow-dags"
+      && aws_s3_object.silver_pools[0].key == "dags/vendor/silver__vendor__orders_raw.pools.json"
+      && jsondecode(aws_s3_object.silver_pools[0].content) == jsondecode(file("../../../tests/fixtures/pools/silver__vendor__orders_raw.pools.json"))
+    )
+    error_message = "The silver pool is written in the `airflow pools import` format beside the DAG: one slot, not counting deferred tasks."
+  }
+}
+
+run "no_silver_pool_file_without_a_dag_bucket" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+  }
+
+  assert {
+    condition     = length(aws_s3_object.silver_pools) == 0
+    error_message = "Without a dag_bucket nothing is written (the silver_pool output remains)."
+  }
+}
+
+run "no_silver_pool_file_without_silver" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    dag_bucket  = "airflow-dags"
+    silver      = null
+  }
+
+  assert {
+    condition     = length(aws_s3_object.silver_pools) == 0
+    error_message = "A pipeline without silver has no silver pool."
+  }
+}

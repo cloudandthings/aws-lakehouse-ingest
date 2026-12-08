@@ -110,6 +110,23 @@ run "connection_builds_the_shared_function_in_the_vpc" {
   }
 }
 
+run "role_policy_outputs_name_their_trust_principals" {
+  command = plan
+
+  assert {
+    condition = (
+      output.function_role_trust_principal == "lambda.amazonaws.com"
+      && output.state_machine_role_trust_principal == "states.amazonaws.com"
+    )
+    error_message = "The IAM repo gets each role's trust principal beside its policy."
+  }
+
+  assert {
+    condition     = jsonencode(output.function_role_managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"])
+    error_message = "A db function runs in a VPC: its created role also gets the VPC access managed policy, output for the IAM repo."
+  }
+}
+
 run "grants_come_from_the_data_source" {
   command = plan
 
@@ -315,6 +332,11 @@ run "no_connection_builds_nothing" {
   assert {
     condition     = output.airflow_policy_json == null && output.pool.name == "ingest__core_banking" && output.kind == "db" && output.connection == null
     error_message = "Nothing to call, but the data source still identifies itself and owns the ingest pool."
+  }
+
+  assert {
+    condition     = output.function_role_policy_json == null && output.state_machine_role_policy_json == null && output.function_role_trust_principal == null
+    error_message = "Without a connection there are no roles to output policies for."
   }
 }
 

@@ -13,9 +13,19 @@ been loaded into a local `DagBag` only, not run on a real Airflow yet (spike SP2
 
 ## Deploying the scaffolding
 
-Copy the three files in `deploy/airflow/` once into the DAGs folder your Airflow syncs, the same
-folder (or a parent of the folder) the pipeline modules write `<dag_prefix>/<source_id>__<name>.yaml`
-to (`dag_bucket`, `dag_prefix` default `dags`):
+`lake_platform` uploads the three files in `deploy/airflow/` to `dag_bucket`/`dag_prefix` (default
+`dags`) when given `dag_bucket`, beside the `<dag_prefix>/<source_id>__<name>.yaml` files the pipeline
+modules write, so the scaffolding ships with each release (`airflow_scaffolding_dir` points elsewhere).
+Give the same `dag_bucket` and `dag_prefix` to `lake_platform` and every pipeline module.
+
+**A subfolder of a shared DAG folder works.** `dag_prefix` may be a subfolder, even a nested one, of
+the DAG folder your Airflow syncs (for example `teams/lake/dags`). Airflow puts only the top DAG folder
+on `sys.path`, so the default callables (`lake_airflow.ingest_needed`) would not import from there:
+`lake_dags.py` adds its own folder to `sys.path` when it loads, and the callables resolve from the same
+copy that ships with the YAML. The alternative, a dotted `airflow.*_callable` value that includes the
+subfolder, was not taken: it would need every pipeline module to know the layout. The platform's real
+layout is unknown; this is a default you may refactor (for example to a package installed on the
+workers, with `airflow.ingest_needed_callable` and `airflow.ingest_route_callable` set to its path).
 
 | File | What it does |
 |---|---|
@@ -32,13 +42,25 @@ the pipeline DAGs a folder of their own.
 
 For each data source and pipeline also:
 
-- create each data source's **pool** in Airflow: `ingest__<source_id>`, with the `slots` and
+- import the **pools** (below), or create each data source's **pool** in Airflow by hand:
+  `ingest__<source_id>`, with the `slots` and
   `include_deferred` of the data_source module's `pool` output (the examples output `pools`).
   Every ingestion task of every pipeline of the data source runs in it (a drain loop or a state
   machine holds its slot while deferred), so `max_concurrency` bounds how many run against the
   source at once. Each pipeline with silver also has its own **silver pool**
   `silver__<source_id>__<name>` (1 slot: one writer per silver table), from the pipeline module's
-  `silver_pool` output (the examples' `pools` output lists them too); create it as well.
+  `silver_pool` output (the examples' `pools` output lists them too).
+
+  **Importing the pools.** With a `dag_bucket`, each data source writes its ingest pool to
+  `<dag_prefix>/ingest__<source_id>.pools.json` and each pipeline with silver (a keys pipeline
+  has none) its silver pool to `<dag_prefix>/silver__<source_id>__<name>.pools.json`, in the
+  format `airflow pools import` reads (`{"<pool>": {"description", "slots", "include_deferred"}}`;
+  unlimited ingest is `slots = -1`). The files sit beside the DAGs and are not DAG files, so the
+  DAG sync can leave them. Import them file by file after syncing them down
+  (`airflow pools import ingest__vendor.pools.json`), or merge them into one file first (each
+  file is one JSON object keyed by pool name, so `jq -s add *.pools.json > pools.json`) and
+  import that once. Importing is an upsert: re-run it after a `max_concurrency` change. Import
+  before unpausing a DAG: a task whose pool does not exist waits without an error.
 - attach the `airflow_policy_json` outputs (the data source's, and a pipeline's own when it has custom
   ingestion or a custom Glue job) and `lake_platform`'s `platform_airflow_policy_json` (the shared
   silver job every standard silver task runs, and the maintenance job) to the Airflow role
