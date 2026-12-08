@@ -108,11 +108,15 @@ def _check(where: str, text: str, validate) -> list[str]:
 
 
 def load_dags(
-    dag_yamls: dict[str, str], dags_folder: Path, custom_dags: dict[str, dict[str, str]] | None = None
+    dag_yamls: dict[str, str],
+    dags_folder: Path,
+    custom_dags: dict[str, dict[str, str]] | None = None,
+    dags_root: Path | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Deploy the scaffolding, `{name: yaml}` as `<name>.yaml` and `{name: {dag, spec}}` (custom DAGs,
     docs/orchestration/design.md O19) as `<name>.py` and `<name>.json` into `dags_folder`, and load
-    it as Airflow does.
+    it as Airflow does. `dags_root` is the DAG folder Airflow scans when it is a parent of `dags_folder`
+    (a shared folder with the scaffolding in a subfolder); default `dags_folder`.
 
     Returns the DAGs by id and one error per import error, per DAG a YAML declares but nobody built,
     and per custom DAG file that does not define exactly one DAG, `<name>` (its `<source_id>__<name>`).
@@ -135,7 +139,7 @@ def load_dags(
     failures = _Failures()
     logging.getLogger().addHandler(failures)
     try:
-        bag = BundleDagBag(dag_folder=dags_folder, bundle_path=dags_folder)
+        bag = BundleDagBag(dag_folder=dags_root or dags_folder, bundle_path=dags_root or dags_folder)
     finally:
         logging.getLogger().removeHandler(failures)
 
