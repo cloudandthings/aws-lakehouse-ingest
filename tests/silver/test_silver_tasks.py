@@ -48,3 +48,19 @@ def test_package_zip_is_importable(tmp_path):
     cmd = [sys.executable, "-I", "-c", "import silver, bronze.common.config"]
     ok = subprocess.run(cmd, env={"PYTHONPATH": str(z)}, capture_output=True, text=True)
     assert ok.returncode == 0, ok.stderr
+
+
+def test_package_zip_is_deterministic(tmp_path):
+    import hashlib
+    import time
+
+    def build(name):
+        out = tmp_path / name
+        r = run("package", "--out", str(out))
+        assert r.returncode == 0, r.stderr
+        return hashlib.sha256((out / "silver_glue.zip").read_bytes()).hexdigest()
+
+    first = build("a")
+    time.sleep(2)
+    (ROOT / "src" / "silver" / "job.py").touch()
+    assert build("b") == first
