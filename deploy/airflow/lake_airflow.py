@@ -7,18 +7,22 @@ imports nothing from Airflow, so it is unit-tested without it (tests/orchestrati
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime
+from datetime import date, datetime
 from typing import Any
 
 
-def ingest_needed(run_date: str, force_ingest: bool | str = False) -> bool:
-    """The `ingest_needed` short-circuit: ingest only when `run_date` is today (UTC), or when forced.
+def ingest_needed(run_date: str, run_after: str, force_ingest: bool | str = False) -> bool:
+    """The `ingest_needed` short-circuit: ingest unless `run_date` is earlier than the run's own date.
 
-    A past `run_date` re-runs silver only: an incremental ingest now would land today's changes
-    under the old date. False skips `ingest`; the silver tasks still run (`trigger_rule: none_failed`).
+    `run_after` is the DAG run's `dag_run.run_after` (ISO 8601); its date is the run's own date, the
+    same one `run_date` falls back to. Comparing with it rather than now keeps a run queued or retried
+    past midnight ingesting. An explicitly earlier `run_date` re-runs silver only: an incremental
+    ingest now would land today's changes under the old date. `force_ingest` ingests anyway. False
+    skips `ingest`; the silver tasks still run (`trigger_rule: none_failed`).
     """
-    is_today = date.fromisoformat(run_date) == datetime.now(UTC).date()
-    return _flag(force_ingest, "force_ingest") or is_today
+    requested = date.fromisoformat(run_date)
+    own_date = datetime.fromisoformat(run_after).date()
+    return _flag(force_ingest, "force_ingest") or requested >= own_date
 
 
 def ingest_route(
@@ -38,7 +42,8 @@ def ingest_route(
       is ignored, as `loop` is: a schedule's page_size is the param's default for every run.
     - `ingest_loop` (start the drain loop) for an incremental run of a pipeline whose schedule has
       `loop` (docs/orchestration/design.md O16). Any other mode invokes the function once: the drain
-      loop re-invokes until a run lands nothing, which a full or backfill run never stops doing.
+      loop re-invokes while the time budget cuts a run short, and the budget applies to incremental
+      runs only, so a full or backfill run is always drained after one invocation.
 
     The arguments are the params as Jinja renders them with `tojson` (or the values themselves). The
     backfill state machine plans one table's whole cursor range into `windows` windows

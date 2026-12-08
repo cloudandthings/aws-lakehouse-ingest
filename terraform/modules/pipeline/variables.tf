@@ -123,6 +123,13 @@ variable "silver" {
     error_message = "silver.config rendered exceeds 100000 bytes of base64 (the Glue arguments limit is 260 KB): shorten it."
   }
 
+  # The DAG task waits the run's whole timeout (docs/orchestration/design.md O17); Glue's own
+  # default and maximum is 2880 minutes (48 hours).
+  validation {
+    condition     = try(var.silver.config.glue.timeout_min, null) == null || try(var.silver.config.glue.timeout_min >= 1 && var.silver.config.glue.timeout_min <= 2880 && floor(var.silver.config.glue.timeout_min) == var.silver.config.glue.timeout_min, false)
+    error_message = "silver.config.glue.timeout_min is whole minutes, 1 to 2880 (48 hours): the silver task waits that long for the run."
+  }
+
   validation {
     condition     = try(var.silver.config, null) == null || try(var.data_source.lake.silver_job_name, null) != null
     error_message = "silver.config runs on the lake's shared silver job: it needs lake.silver_job_name (lake_platform create_silver_job = true)."

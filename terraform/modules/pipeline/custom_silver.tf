@@ -14,6 +14,10 @@ locals {
 
   # The script's own configuration, as the shared job gets its silver config: base64 JSON.
   custom_silver_config = try(local.custom_silver.config, null) == null ? null : jsonencode(local.custom_silver.config)
+
+  # The job's timeout, which its DAG task waits for (plus a margin, O17): the shared job's
+  # default (silver_default_timeout_min, main.tf).
+  custom_silver_timeout_min = local.silver_default_timeout_min
 }
 
 resource "aws_s3_object" "custom_silver_script" {
@@ -41,7 +45,7 @@ module "custom_silver_job" {
     try(local.custom_silver.arguments, {}),
     local.custom_silver_config == null ? {} : { "--pipeline_config" = base64encode(local.custom_silver_config) },
   )
-  timeout     = 60
+  timeout     = local.custom_silver_timeout_min
   max_retries = try(local.custom_silver.max_retries, 0)
 
   # A run and a re-run (a retry or a backfill that overlaps the schedule).

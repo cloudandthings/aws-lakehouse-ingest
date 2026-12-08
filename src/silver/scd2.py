@@ -7,8 +7,9 @@ first version, `_valid_to` recomputed with lead(). The difference to the table i
 version commits nothing, so re-running a partition is a no-op.
 
 Deletes (S8): `soft_delete` marks a version `_is_deleted`; in a `full` run, keys of the table's live
-current versions that the complete snapshot lacks get a tombstone version (a copy of the current one,
-`_is_deleted`, dated by landing time), unless the snapshot guard fails the run first. A key whose
+versions as of the snapshot's landing (by bronze load id) that the complete snapshot lacks get a
+tombstone version (a copy of that version, `_is_deleted`, dated by landing time), unless the snapshot
+guard fails the run first; an old date re-run compares with the table as it was then, not now. A key whose
 snapshot record was quarantined is in the snapshot.
 """
 
@@ -45,6 +46,12 @@ def row_hash(columns: list[str]) -> Column:
     return F.sha2(F.to_json(F.struct(*[F.col(c) for c in sorted(columns)])), 256)
 
 
+def load_order(column: str) -> Column:
+    """A bronze load id as a number: dlt's load id is the load's start time in epoch seconds, so it
+    orders loads by when they landed."""
+    return F.col(column).try_cast("decimal(38,9)")
+
+
 def table_columns(cfg: SilverConfig) -> list[str]:
     return [*cfg.column_names, *TRACKED, VALID_FROM, VALID_TO, IS_DELETED, ROW_HASH, BRONZE_LOAD_ID]
 
@@ -79,7 +86,7 @@ def rebuild(cfg: SilverConfig, new: DataFrame, existing: DataFrame) -> DataFrame
     nothing. Consecutive versions with the same state collapse into the first.
     """
     key = list(cfg.key)
-    load = F.col(BRONZE_LOAD_ID).try_cast("decimal(38,9)")
+    load = load_order(BRONZE_LOAD_ID)
     rows = new.withColumn("_existing", F.lit(False)).unionByName(
         existing.withColumn(LANDED_AT, F.lit(None).cast("timestamp")).withColumn("_existing", F.lit(True))
     )
@@ -137,11 +144,17 @@ def snapshot_deletes(
 ) -> DataFrame:
     """Apply a complete `full` snapshot (`new`) to the live keys of table `name`; returns `new` plus tombstones.
 
-    `rejected_keys` are keys the snapshot has whose records were quarantined: present, so not tombstoned
-    (their versions stay as they are). Fails with SnapshotGuardError, before anything is written, when the
-    snapshot has no rows or fewer distinct keys than `snapshot_guard` x the live keys. A key that is live in
-    the snapshot but whose current version is a tombstone is dated by landing time, so its live version
-    follows the tombstone.
+    The snapshot is compared with the table as of its landing (each key's latest version by `_valid_from`
+    among those its bronze loads or earlier ones landed: `_bronze_load_id` orders loads by landing time),
+    not now, so re-running an old date creates no false deletes, even for a key landed later with a cursor
+    earlier than the snapshot: a key live at that time and absent from the snapshot gets a tombstone (a
+    copy of its version at that time) dated by the snapshot's landing time (the latest landing time of
+    its rows), which `rebuild` orders among the key's later versions. `rejected_keys` are keys the
+    snapshot has whose records were quarantined: present, so not tombstoned (their versions stay as
+    they are). Fails with SnapshotGuardError, before anything is written, when the snapshot has no rows
+    or fewer distinct keys than `snapshot_guard` x the keys live at that time. A key in the snapshot
+    whose version at that time is a tombstone is dated by landing time, so its live version follows
+    the tombstone.
     """
     key = list(cfg.key)
     cols = table_columns(cfg)
@@ -150,15 +163,27 @@ def snapshot_deletes(
         present = present.unionByName(rejected_keys.select(*key))
     present = present.distinct()
     stats = new.agg(
-        F.count(F.lit(1)).alias("n"), F.max(LANDED_AT).alias("landed"), F.max(BRONZE_LOAD_ID).alias("load")
+        F.count(F.lit(1)).alias("n"),
+        F.max(LANDED_AT).alias("landed"),
+        F.max_by(BRONZE_LOAD_ID, load_order(BRONZE_LOAD_ID)).alias("load"),
+        F.max(load_order(BRONZE_LOAD_ID)).alias("load_order"),
     ).first()
     n_new, landed, load = stats["n"], stats["landed"], stats["load"]
     if not spark.catalog.tableExists(name):
         return new
     table = spark.table(name).select(*cols)
-    live = table.where(F.col(VALID_TO).isNull() & ~F.col(IS_DELETED))
+    if landed is None:  # no rows (every record rejected): the current versions, for the guard
+        as_of = table.where(F.col(VALID_TO).isNull())
+    else:  # each key's latest version among those landed by the snapshot's last load or before it
+        # a load id that is not a number (none the bronze layout lets through) counts as landed before
+        landed_by = F.coalesce(load_order(BRONZE_LOAD_ID) <= F.lit(stats["load_order"]), F.lit(True))
+        latest = Window.partitionBy(*key).orderBy(F.col(VALID_FROM).desc())
+        as_of = (
+            table.where(landed_by).withColumn("_rn", F.row_number().over(latest)).where("_rn = 1").drop("_rn")
+        )
+    live = as_of.where(~F.col(IS_DELETED))
     guard(cfg, name, present.count(), n_new, live.count())
-    tombstoned = table.where(F.col(VALID_TO).isNull() & F.col(IS_DELETED)).select(*key).distinct()
+    tombstoned = as_of.where(F.col(IS_DELETED)).select(*key).distinct()
     back = tombstoned.join(present, key, "left_semi").withColumn("_back", F.lit(True))
     new = new.join(back, key, "left").withColumn(
         VALID_FROM, F.when(F.col("_back"), F.lit(landed)).otherwise(F.col(VALID_FROM))

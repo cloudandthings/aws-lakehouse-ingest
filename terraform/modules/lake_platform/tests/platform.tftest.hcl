@@ -472,6 +472,11 @@ run "kms_key" {
     )
     error_message = "With kms_key_arn, both jobs run under a security configuration that uses the key."
   }
+
+  assert {
+    condition     = output.kms_key_arn == "arn:aws:kms:eu-west-1:123456789012:key/k"
+    error_message = "The key is output, for data sources to grant their functions."
+  }
 }
 
 run "glue_role_both_created_and_existing" {
@@ -526,6 +531,11 @@ run "jobs_off" {
     condition     = output.maintenance_dag_yaml == null && length(aws_s3_object.maintenance_dag) == 0
     error_message = "No maintenance job, no maintenance DAG."
   }
+
+  assert {
+    condition     = output.platform_airflow_policy_json == null
+    error_message = "No platform job, no platform Airflow policy."
+  }
 }
 
 run "maintenance_job_only" {
@@ -538,6 +548,49 @@ run "maintenance_job_only" {
   assert {
     condition     = length(module.silver_job) == 0 && length(module.maintenance_job) == 1 && keys(aws_s3_object.artifact) == ["maintenance_job.py", "silver_glue.zip"]
     error_message = "Only the artifacts of the jobs that are on are uploaded."
+  }
+
+  assert {
+    condition = [for s in jsondecode(output.platform_airflow_policy_json).Statement : [s.Sid, s.Resource]] == [
+      ["RunMaintenance", ["arn:aws:glue:eu-west-1:123456789012:job/test-iceberg-maintenance"]],
+    ]
+    error_message = "Without the shared silver job, the policy covers the maintenance job only."
+  }
+}
+
+run "silver_job_only" {
+  command = plan
+
+  variables {
+    create_maintenance_job = false
+  }
+
+  assert {
+    condition = [for s in jsondecode(output.platform_airflow_policy_json).Statement : [s.Sid, s.Resource]] == [
+      ["RunSilver", ["arn:aws:glue:eu-west-1:123456789012:job/test-silver"]],
+    ]
+    error_message = "Without the maintenance job, the policy covers the shared silver job only."
+  }
+}
+
+# --- What the Airflow role may do on the platform's jobs ------------------------------
+
+run "platform_airflow_policy" {
+  command = plan
+
+  assert {
+    condition = [for s in jsondecode(output.platform_airflow_policy_json).Statement : [s.Sid, s.Resource]] == [
+      ["RunSilver", ["arn:aws:glue:eu-west-1:123456789012:job/test-silver"]],
+      ["RunMaintenance", ["arn:aws:glue:eu-west-1:123456789012:job/test-iceberg-maintenance"]],
+    ]
+    error_message = "One statement per platform job: the shared silver job (every standard silver task) and the maintenance job."
+  }
+
+  assert {
+    condition = alltrue([for s in jsondecode(output.platform_airflow_policy_json).Statement : s.Effect == "Allow" && toset(s.Action) == toset([
+      "glue:StartJobRun", "glue:GetJobRun", "glue:GetJobRuns", "glue:GetJob", "glue:BatchStopJobRun",
+    ])])
+    error_message = "GlueJobOperator's actions: start, wait, re-attach on retry, describe, stop on kill."
   }
 }
 
@@ -578,16 +631,27 @@ run "maintenance_dag" {
   }
 
   assert {
+    condition = (
+      yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0].durable == true
+      && yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0].resume_glue_job_on_retry == true
+      && yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0].waiter_delay == 60
+      && yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0].waiter_max_attempts == 255
+      && !contains(keys(yamldecode(output.maintenance_dag_yaml).iceberg_maintenance.tasks[0]), "stop_job_run_on_kill")
+      && module.maintenance_job[0].timeout == 240
+    )
+    error_message = "The task waits the job's 240-minute timeout plus 15 one-minute polls and reattaches to its run on a retry (durable, and resume_glue_job_on_retry below Airflow 3.3; no stop_job_run_on_kill): a retry never starts a second run (O17)."
+  }
+
+  assert {
+    condition     = yamldecode(output.maintenance_dag_yaml) == yamldecode(file("../../../tests/fixtures/dags/iceberg_maintenance.yaml"))
+    error_message = "The maintenance DAG renders the file the DagBag tests load."
+  }
+
+  assert {
     condition     = aws_s3_object.maintenance_dag[0].bucket == "airflow-dags" && aws_s3_object.maintenance_dag[0].key == "dags/iceberg_maintenance.yaml"
     error_message = "The YAML is written next to the pipelines' DAGs."
   }
 
-  assert {
-    condition = toset(flatten([for s in jsondecode(output.maintenance_airflow_policy_json).Statement : s.Resource])) == toset([
-      "arn:aws:glue:eu-west-1:123456789012:job/test-iceberg-maintenance",
-    ])
-    error_message = "The Airflow role may run the maintenance job and nothing else."
-  }
 }
 
 run "maintenance_dag_schedule" {
@@ -611,7 +675,7 @@ run "maintenance_dag_off" {
   }
 
   assert {
-    condition     = output.maintenance_dag_yaml == null && output.maintenance_airflow_policy_json == null && length(module.maintenance_job) == 1
+    condition     = output.maintenance_dag_yaml == null && length(module.maintenance_job) == 1
     error_message = "The DAG can be turned off on its own; the job stays."
   }
 }

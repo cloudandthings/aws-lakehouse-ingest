@@ -2,12 +2,17 @@
 
 import json
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
 
 import pyarrow.parquet as pq
 import pytest
+from asl import drain_loop, execution_context, ingest_loop_input, run_states
 from conftest import bronze_rows, cursor_state, data_files, event, make_config, serve
 
 from bronze.api import ConfigError, RunRequest, SourceConfig, run_pipeline
+from bronze.api.handler import handler
+
+FUNCTION_ARN = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor"
 
 
 def cfg_for(bucket, api, **overrides) -> SourceConfig:
@@ -144,15 +149,75 @@ def test_split_loading_with_time_limit_eventually_lands_everything(bucket, api, 
     )
     api.upsert(*(event(i, f"2026-11-{i:02}T00:00:00Z") for i in range(1, 11)))  # 4 pages of 3
     invocations = []
-    while True:
+    while True:  # as the drain loop does: again while the run was cut short
         result = run_pipeline(cfg, RunRequest(), pipelines_dir=pipelines_dir, max_time_s=0.000001)
-        invocations.append(result["rows"].get("events_raw", 0))
-        if result["is_empty"]:
+        invocations.append(result)
+        if not result["cut_short"]:
             break
         assert len(invocations) < 20
-    assert result["time_limited"]
+    assert all(r["time_limited"] for r in invocations)
     assert len(invocations) > 2  # really was cut short
     assert ids(bucket) == [f"EV-{i:03}" for i in range(1, 11)]
+
+
+SORTED = {
+    "incremental": {
+        "cursor_path": "updatedAt",
+        "initial_value": "2026-01-01T00:00:00Z",
+        "start_param": "updated_since",
+        "sorted_ascending": True,
+    }
+}
+
+
+def test_with_an_inclusive_since_a_run_the_budget_did_not_cut_short_is_drained(bucket, api, pipelines_dir):
+    """The boundary record re-lands on every run (no primary key, no dedup), so rows never reach zero."""
+    api.inclusive_since = True
+    cfg = cfg_for(bucket, api, resource=SORTED)
+    api.upsert(*(event(i, f"2026-11-{i:02}T00:00:00Z") for i in range(1, 8)))
+    first = run_pipeline(cfg, RunRequest(), pipelines_dir=pipelines_dir, max_time_s=60)
+    assert first["rows"] == {"events_raw": 7} and first["time_limited"] and not first["cut_short"]
+
+    again = run_pipeline(cfg, RunRequest(), pipelines_dir=pipelines_dir, max_time_s=60)
+    assert again["rows"] == {"events_raw": 1}  # the boundary record, again
+    assert not again["cut_short"]  # drained all the same
+
+
+class LambdaContext:
+    def get_remaining_time_in_millis(self) -> int:
+        return 900_000
+
+
+def test_with_an_inclusive_since_the_drain_loop_finishes_on_the_real_handler(bucket, api, tmp_path, monkeypatch):
+    """The drain loop ASL (tests/asl.py) invoking the handler: every run re-lands the boundary
+    record, yet each execution ends after one invocation instead of failing MaxIterationsReached."""
+    monkeypatch.setenv("DLT_DATA_DIR", str(tmp_path / "dlt"))
+    api.inclusive_since = True
+    api.upsert(*(event(i, f"2026-11-{i:02}T00:00:00Z") for i in range(1, 8)))
+    machine = drain_loop("bronze-api-vendor", FUNCTION_ARN, max_iterations=3)
+    given = ingest_loop_input("vendor__orders_raw")
+    given["event"]["config"] = make_config(bucket, api.base_url, resource=SORTED)
+    results = []
+
+    def invoke(payload: dict, function_name: str) -> dict:
+        assert function_name == FUNCTION_ARN
+        results.append(handler(json.loads(json.dumps(payload)), LambdaContext()))
+        return results[-1]
+
+    run_states(machine, given, invoke, execution_context())
+    run_states(machine, given, invoke, execution_context())  # the next scheduled run, nothing new
+
+    assert [(r["rows"], r["time_limited"], r["cut_short"]) for r in results] == [
+        ({"events_raw": 7}, True, False),
+        ({"events_raw": 1}, True, False),  # the boundary record, again: not empty, still drained
+    ]
+    assert ids(bucket) == [f"EV-{i:03}" for i in range(1, 8)] + ["EV-007"]
+
+
+def test_a_run_without_a_budget_is_never_cut_short(bucket, api, pipelines_dir):
+    api.upsert(*(event(i, f"2026-11-{i:02}T00:00:00Z") for i in range(1, 8)))
+    result = run_pipeline(cfg_for(bucket, api), RunRequest(), pipelines_dir=pipelines_dir)
+    assert not result["time_limited"] and not result["cut_short"]
 
 
 def test_time_limit_ignored_unless_sorted(bucket, api, pipelines_dir):
@@ -209,6 +274,32 @@ def test_auth_header_from_secret_ref(bucket, api, pipelines_dir, monkeypatch):
     run_pipeline(SourceConfig.from_dict(cfg), RunRequest(), pipelines_dir=pipelines_dir)
     assert ids(bucket) == ["EV-001"]
     assert "s3cr3t" not in json.dumps(cfg)  # the config document itself holds only the reference
+
+
+def test_query_api_key_is_redacted_in_the_stored_url(bucket, api, pipelines_dir):
+    api.page_size = 1  # two pages: the key is redacted on the followed next link too
+    api.upsert(event(1, "2026-11-20T08:00:00Z"), event(2, "2026-11-20T09:00:00Z"))
+    cfg = make_config(bucket, api.base_url)
+    cfg["client"]["auth"] = {"type": "api_key", "name": "apikey", "api_key": "s3cr3t", "location": "query"}
+    run_pipeline(SourceConfig.from_dict(cfg), RunRequest(), pipelines_dir=pipelines_dir)
+    assert api.queries[0]["apikey"] == "s3cr3t"  # the key was sent
+    urls = [r["url"] for r in bronze_rows(bucket)]
+    assert len(urls) == 2
+    for url in urls:
+        assert "s3cr3t" not in url
+        query = parse_qs(urlsplit(url).query)
+        assert set(query["apikey"]) == {"REDACTED"}
+        assert query["updated_since"] == [api.queries[0]["updated_since"]]  # the rest of the query is kept
+    assert parse_qs(urlsplit(urls[1]).query)["page"] == ["2"]
+
+
+def test_header_api_key_leaves_the_stored_url_alone(bucket, api, pipelines_dir):
+    api.upsert(event(1, "2026-11-20T08:00:00Z"))
+    cfg = make_config(bucket, api.base_url, resource={"params": {"apikey": "not-a-secret"}})
+    cfg["client"]["auth"] = {"type": "api_key", "name": "apikey", "api_key": "s3cr3t", "location": "header"}
+    run_pipeline(SourceConfig.from_dict(cfg), RunRequest(), pipelines_dir=pipelines_dir)
+    [row] = bronze_rows(bucket)
+    assert parse_qs(urlsplit(row["url"]).query)["apikey"] == ["not-a-secret"]
 
 
 def two_resource_cfg(bucket, api) -> SourceConfig:

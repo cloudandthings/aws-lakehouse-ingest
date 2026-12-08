@@ -6,6 +6,9 @@ locals {
   # Airflow 3, unlike logical_date on a manual run). Rendered inside every templated field.
   run_date_expr = "(params.run_date or dag_run.run_after.strftime('%Y-%m-%d'))"
   run_date      = "{{ ${local.run_date_expr} }}"
+  # ingest_needed (O5) compares run_date with the date of the run's own run_after, never now: a
+  # run queued or retried past midnight still ingests.
+  run_after = "{{ dag_run.run_after.isoformat() }}"
 
   aws_conn = var.airflow.aws_conn_id == null ? {} : { aws_conn_id = var.airflow.aws_conn_id }
 
@@ -30,6 +33,12 @@ locals {
     tcp_keepalive   = true
     retries         = { total_max_attempts = 1 }
   }
+
+  # Every deferred wait polls once a minute. A Glue task's wait (O17) lasts its job's timeout
+  # plus glue_waiter_margin polls (time before the run starts executing, and the last poll after
+  # the timeout fires).
+  waiter_delay_s     = 60
+  glue_waiter_margin = 15
 
   run_date_param = {
     __type__    = "airflow.sdk.Param"

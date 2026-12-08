@@ -1,0 +1,22 @@
+"iceberg_maintenance":
+  "catchup": false
+  "description": "Weekly Iceberg maintenance of the silver database (compaction, snapshot expiry, orphan files, quarantine retention)."
+  "max_active_runs": 1
+  "schedule": "0 3 * * 0"
+  "start_date": "2026-01-01"
+  "tags":
+  - "silver"
+  - "maintenance"
+  "tasks":
+  - "deferrable": true
+    "durable": true
+    "job_name": "test-iceberg-maintenance"
+    "operator": "airflow.providers.amazon.aws.operators.glue.GlueJobOperator"
+    "resume_glue_job_on_retry": true
+    "script_args":
+      "--database": "silver"
+    "task_id": "iceberg_maintenance"
+    "wait_for_completion": true
+    "waiter_delay": 60
+    "waiter_max_attempts": 255
+  "timezone": "UTC"

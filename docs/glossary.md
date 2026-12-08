@@ -35,6 +35,21 @@ The state identity of an ingestion, together with the dataset name and bucket. A
 written in full, never shortened to "pipeline".
 _Avoid_: pipeline (in this sense)
 
+## Ingestion
+
+**Completed load**:
+One ingestion run's bronze output that was fully recorded as finished. Only a completed
+load counts: silver reads only completed loads, and the next run resumes only from the
+cursor of the newest completed load. Output of a run that stopped part way is ignored,
+never deleted.
+_Avoid_: successful load, finished run, committed data
+
+**Drained**:
+A pipeline's backlog is drained when an ingestion run finishes before its time budget
+cuts it short. It says nothing about how many rows the run landed: a drained run may
+still land rows (a lag window, a boundary record).
+_Avoid_: empty, caught up, done
+
 ## Silver
 
 **Cleaning**:

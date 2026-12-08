@@ -39,6 +39,9 @@ locals {
     table     = var.name
     kind      = var.data_source.kind
   })
+  # A silver Glue run's timeout when its config sets none (silver.config's glue.timeout_min
+  # default, src/silver/config.py); its DAG task waits that long plus a margin (O17).
+  silver_default_timeout_min = 60
 }
 
 locals {
@@ -113,13 +116,15 @@ module "dags" {
     schedule        = local.schedule
     extra_schedules = local.extra_schedules
     silver = local.silver_config != null ? {
-      config   = jsonencode(local.silver_config)
-      job_name = var.data_source.lake.silver_job_name
-      custom   = false
+      config      = jsonencode(local.silver_config)
+      job_name    = var.data_source.lake.silver_job_name
+      custom      = false
+      timeout_min = try(local.silver_config.glue.timeout_min, local.silver_default_timeout_min)
       } : local.custom_silver != null ? {
-      config   = local.custom_silver_config
-      job_name = local.custom_silver_job_name
-      custom   = true
+      config      = local.custom_silver_config
+      job_name    = local.custom_silver_job_name
+      custom      = true
+      timeout_min = local.custom_silver_timeout_min
     } : null
   }
 

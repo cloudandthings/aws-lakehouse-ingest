@@ -59,6 +59,16 @@ One **root folder** with its own state and `terraform.tfvars` is one environment
 blocks are the same in every environment: what differs is a Terraform variable used in the
 block (`base_url = var.shopfront_base_url`) or a secret (for example a database host).
 
+The examples make two choices explicit, so a copied example cannot fall back to a default:
+
+- **`region` has no default.** It decides where all lake data lives, so set it in
+  `terraform.tfvars` to a region the client's data residency rules allow (under POPIA, for
+  example, `af-south-1` keeps South African personal information in the country).
+- **State is remote.** `versions.tf` has an S3 backend (`use_lockfile = true`) with placeholder
+  `bucket` and `region`; `terraform init` fails until you fill them in or pass them with
+  `-backend-config`. Give each environment its own `key`. The `mise run tf:*` checks initialise
+  with `-backend=false` and need neither.
+
 ## Deploying
 
 The first apply has two phases, because a Lambda needs its image in ECR and ECR is created by
@@ -76,10 +86,13 @@ Images are immutable-tagged, so every build needs a new tag. Later changes are j
 
 - Create the secrets the connections reference.
 - Allow each db data source's security groups in its database's ingress.
+- A brought-in function role: allow it what the data source's `grants` output lists, the lake's KMS
+  key included (created roles get it through `lake = module.platform`;
+  [deployment.md](deployment.md#permissions-an-existing-role-must-have)).
 - In Airflow:
   - Deploy `deploy/airflow/` once ([orchestration/airflow.md](orchestration/airflow.md)).
   - Create each output `pools` entry (the slots it gives).
-  - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`) to the Airflow role.
+  - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`, and `lake_platform`'s `platform_airflow_policy_json` for the shared silver and maintenance jobs) to the Airflow role.
 - Run a new database pipeline once with `{"mode": "validate"}`.
 
 ## Day-to-day changes

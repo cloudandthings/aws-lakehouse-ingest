@@ -56,7 +56,8 @@ Created resources are named from `name_prefix` (the database is always `silver`)
 silver and maintenance Glue jobs are create only (`create_silver_job`,
 `create_maintenance_job`); while either is on, set `glue_artifacts_dir` to the
 `mise run silver:package` output, which is uploaded to `artifacts/glue/`. Prefixes are
-variables (`bronze_prefix`, `silver_prefix`, `artifacts_prefix`); `kms_key_arn` is optional.
+variables (`bronze_prefix`, `silver_prefix`, `artifacts_prefix`); `kms_key_arn` is optional
+and output as `kms_key_arn`, so every data source given `lake = module.platform` grants it to its functions.
 
 While the maintenance job is on, the module also renders the **weekly maintenance DAG**
 `iceberg_maintenance` (create only; `create_maintenance_dag = false` turns it off): one
@@ -65,7 +66,9 @@ deferrable `GlueJobOperator` running the maintenance job with `--database silver
 `dag_bucket` it is written to `<dag_prefix>/iceberg_maintenance.yaml` next to the pipelines'
 DAGs; it is output as `maintenance_dag_yaml` either way. `airflow` takes `start_date`, `tags`
 and `aws_conn_id`, as on the pipelines. Attach
-`maintenance_airflow_policy_json` (the Glue actions on the maintenance job) to the Airflow role.
+`platform_airflow_policy_json` to the Airflow role: the Glue actions on the shared silver job
+(every pipeline's standard silver task) and on the maintenance job, one statement for each
+that exists (null when neither does).
 
 Lifecycle, versioning and encryption are set **only on a bucket the module creates**: an
 existing bucket's lifecycle configuration would be replaced whole. The rules are in
@@ -126,14 +129,14 @@ functions, bronze datasets and silver tables.
 | `source_id` | The bronze dataset folder `<bronze_root>/<source_id>/`, the function `bronze-<kind>-<source_id>`, the pool `ingest__<source_id>` and the prefix of its pipelines' names `<source_id>__<name>`. `^[a-z][a-z0-9_]*$` with no `__` |
 | `kind` | `api` (bronze_api) or `db` (bronze_db). Explicit, never inferred; it decides which of `client` / `connection`, and `db`, applies |
 | `source_system_name` | Optional, default `source_id`. Tags only (`source_system:<name>`) |
-| `lake` | `module.platform` (the `lake_platform` outputs), passed on to the pipelines |
+| `lake` | `module.platform` (the `lake_platform` outputs), passed on to the pipelines. Its `kms_key_arn` (optional) is granted to the function role (`kms:Decrypt`, `kms:GenerateDataKey`) |
 | `client` | api only, optional: the bronze config's client (`base_url`, `paginator`, optional `auth`, `headers`; values may be `{"env"}` / `{"secret_id"}` references). Set, it builds the shared function and drain loop. Without it only custom-ingestion pipelines may use the data source |
 | `connection` | db only, optional: the bronze config's connection fields (`dialect`, `host`, `port`, `database`, ... [docs/db/configuration.md](../docs/db/configuration.md)). Same as `client`: without it nothing is built |
 | `function` | Required with a `client` or `connection`: `image_uri`, `function_name`, `architecture` (api, `arm64`), `memory_mb` (1536 api, 1024 db), `timeout_s`, `ephemeral_storage_mb`, `safety_margin_s`, `log_level`, `log_retention_days`, `max_loop_iterations` ([defaults below](#what-a-data-source-encodes)) |
 | `db` | db only, required with a `connection`: `{ vpc_id, subnet_ids, port, cidr_blocks, security_group_id, https_egress_cidr_blocks, extra_security_group_ids }` |
 | `snapshot_state_machine`, `backfill_state_machine` | db only: `{ max_concurrency }` (4) builds the paged-snapshot or the windowed-backfill state machine on the parallel function; a pipeline's `page_size` or a manual backfill with `windows` starts it. `max_concurrency` bounds the pages or windows in flight, so the load on the database |
 | `max_concurrency` | Source protection: ingestions at once against the data source (default 1; null: unlimited). The size of the Airflow pool and the shared function's reserved concurrency |
-| `extra_secret_ids`, `kms_key_arns` | Secrets beyond the `{"secret_id"}` references found directly under `client.auth` / `client.headers` / `connection`; customer managed keys the function needs |
+| `extra_secret_ids`, `kms_key_arns` | Secrets beyond the `{"secret_id"}` references found directly under `client.auth` / `client.headers` / `connection`; customer managed keys the function needs beyond the lake's `kms_key_arn` (granted already; one listed in both is granted once) |
 | `dag_bucket`, `dag_prefix`, `airflow` | Defaults for its pipelines (each may override): where DAG files are written (`dag_prefix` default `dags`), and `start_date` (`2026-01-01`), `tags`, `ingest_needed_callable`, `ingest_route_callable`, `ingest_timeout_min` (720), `aws_conn_id`, `silver_pool` |
 | `create_function_role`, `existing_function_role_arn`, `create_state_machine_role`, `existing_state_machine_role_arn`, `alarm_actions`, `tags` | [Roles and alarms below](#what-a-data-source-encodes) |
 
@@ -216,7 +219,7 @@ the run when unset), `mode` (default: the schedule's), `window_start`, `window_e
 where they apply, `loop`, `page_size` and `windows`. Manual runs (backfills, ad hoc full reloads, silver
 for a past `run_date`) are runs of the main DAG with these params.
 
-1. `ingest_needed`: a `ShortCircuitOperator` calling `ingest_needed_callable(run_date, force_ingest)`
+1. `ingest_needed`: a `ShortCircuitOperator` calling `ingest_needed_callable(run_date, run_after, force_ingest)`
    (shipped with the Airflow scaffolding, [docs/orchestration/airflow.md](../docs/orchestration/airflow.md)). It skips only the ingest tasks (`ignore_downstream_trigger_rules: false`).
 2. `ingest_route` (only when the pipeline can loop, page or window): a `BranchPythonOperator` calling
    `ingest_route_callable`, which picks one of the next tasks from the run's params.
@@ -233,7 +236,8 @@ for a past `run_date`) are runs of the main DAG with these params.
    keeps its own sizing). It emits an Asset `silver.<source_id>__<name>` (URI
    `iceberg://glue_catalog/silver/<source_id>__<name>`). No pool unless `airflow.silver_pool` is set.
 
-A past `run_date` skips ingestion and re-runs silver for that date's bronze (O5).
+A `run_date` earlier than the date of the run's own `run_after` skips ingestion and re-runs silver for
+that date's bronze (O5).
 
 ### The Airflow role
 
@@ -242,7 +246,8 @@ for the shared function and state machines: `lambda:InvokeFunction` on the funct
 on the drain loop and, for db, the snapshot and backfill state machines, and `states:DescribeExecution` on
 their executions. A pipeline's `airflow_policy_json` covers what is its own: a custom function, and a custom
 Glue job (`glue:StartJobRun`, `GetJobRun`, `GetJobRuns`, `GetJob`, `BatchStopJobRun`, what `GlueJobOperator`
-calls). The lake's shared silver job is the platform's to grant. The parallel function is never in a policy:
+calls). The lake's shared silver job is the platform's to grant: `lake_platform`'s
+`platform_airflow_policy_json` (with the maintenance job). The parallel function is never in a policy:
 only its state machines invoke it.
 
 ## What a data source encodes
@@ -301,10 +306,10 @@ least one), and HTTPS to `https_egress_cidr_blocks` (default `0.0.0.0/0`) for S3
 and CloudWatch. `extra_security_group_ids` adds further groups.
 
 **Drain loop**: a data source with a `client` or `connection` always gets a state machine
-`<function_name>-loop` that re-invokes the function while `is_empty` is false, capped by
+`<function_name>-loop` that re-invokes the function while its result's `cut_short` is true (the time budget stopped extraction; a run that was not is drained, whatever rows it landed), capped by
 `max_loop_iterations` (48; reaching it fails the execution, which alarms). A pipeline's DAG starts it only
-for a schedule with `loop = true`. Only incremental events may loop: a full or backfill run returns
-`is_empty: false` whenever it lands rows. The loop fixes `partition_date` once (the event's own, else the
+for a schedule with `loop = true`. Only incremental events loop: no other mode gets a time budget, so
+a full or backfill run is drained after one invocation. The loop fixes `partition_date` once (the event's own, else the
 UTC date the execution started) and passes it to every invocation. Start it with `{"event": <Lambda event>}`
 (a custom pipeline also names its `function`). db: the parallel function has none. The definition is
 `_internal/drain_loop/templates/loop.asl.json.tftpl`; `tests/orchestration/test_drain_loop.py` runs it.
@@ -331,7 +336,8 @@ A function cannot be created before its image exists in ECR, so the first apply 
 
 ```sh
 cd terraform/examples/api
-cp terraform.tfvars.example terraform.tfvars        # edit; uncomment the backend in versions.tf
+cp terraform.tfvars.example terraform.tfvars        # edit; region is required (data residency)
+# fill in the S3 backend's bucket and region in versions.tf (init fails on the placeholders)
 mise run silver:package                             # build/silver: glue_artifacts_dir
 terraform init
 terraform apply -target=module.platform             # ECR, lake bucket, Glue database, role and jobs

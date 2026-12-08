@@ -1,6 +1,7 @@
 """A small Amazon States Language interpreter for the state machines the Terraform modules render
 (tests/db/test_db_asl.py: the db paged-snapshot and windowed-backfill templates;
-tests/orchestration/test_drain_loop.py: the drain loop).
+tests/orchestration/test_drain_loop.py and the bronze handler tests that drain through it: the
+drain loop, rendered by `drain_loop` with the execution input `ingest_loop_input` gives).
 
 Only the subset those use: Task on `lambda:invoke` (the `invoke(payload, function_name)` callback
 stands in for Lambda), Map, Pass (`Parameters` or `Result`), Succeed, Fail (raises `StatesFailed`),
@@ -15,6 +16,12 @@ from __future__ import annotations
 import json
 import re
 from datetime import UTC, datetime
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+DRAIN_LOOP = ROOT / "terraform" / "modules" / "_internal" / "drain_loop" / "templates" / "loop.asl.json.tftpl"
 
 
 class StatesFailed(Exception):
@@ -173,3 +180,37 @@ def run_states(machine: dict, data, invoke, context: dict | None = None):
         if state.get("End"):
             return data
         name = state["Next"]
+
+
+def drain_loop(function_name: str, function_arn: str, max_iterations: int) -> dict:
+    """The drain loop template as the drain_loop module's templatefile renders it."""
+    text = DRAIN_LOOP.read_text()
+    assert "%{" not in text
+    for name, value in {
+        "function_name": function_name,
+        "function_arn": function_arn,
+        "max_loop_iterations": str(max_iterations),
+        "partition": "aws",
+    }.items():
+        text = text.replace("${" + name + "}", value)
+    assert "${" not in text
+    return json.loads(text)
+
+
+def ingest_loop_input(fixture: str, run_date: str = "2026-11-30") -> dict:
+    """The ingest_loop input of a DAG fixture's (tests/fixtures/dags/) main DAG as Airflow renders it for an
+    incremental run."""
+    dag = yaml.safe_load((ROOT / "tests" / "fixtures" / "dags" / f"{fixture}.yaml").read_text())[fixture]
+    [task] = [t for t in dag["tasks"] if t["task_id"] == "ingest_loop"]
+    rendered = task["state_machine_input"]
+    for template, value in {
+        "{{ params.mode }}": "incremental",
+        "{{ params.window_start | tojson }}": "null",
+        "{{ params.window_end | tojson }}": "null",
+        "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}": run_date,
+        "{% raw %}": "",
+        "{% endraw %}": "",
+    }.items():
+        rendered = rendered.replace(template, value)
+    assert "{{" not in rendered and "{%" not in rendered
+    return json.loads(rendered)

@@ -64,11 +64,11 @@ output "pools" {
 }
 
 output "airflow_policies" {
-  description = "IAM policy per data source, per pipeline with a custom Glue job or custom ingestion, and for the maintenance DAG, to attach to the Airflow role, which lives outside this repo."
+  description = "IAM policy per data source, per pipeline with a custom Glue job or custom ingestion, and for the platform's Glue jobs (the shared silver job and the maintenance job), to attach to the Airflow role, which lives outside this repo."
   value = {
     shopfront                = module.shopfront.airflow_policy_json
     shopfront__customers     = module.shopfront_customers.airflow_policy_json
     shopfront__orders_export = module.shopfront_orders_export.airflow_policy_json
-    iceberg_maintenance      = module.platform.maintenance_airflow_policy_json
+    platform                 = module.platform.platform_airflow_policy_json
   }
 }

@@ -93,11 +93,11 @@ real table has **not** been measured yet.
   (`ingest_needed` → ingest → the table's silver task), a trigger DAG per extra schedule, and the Airflow
   role's policy ([terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline)). The data source's
   Airflow pool `ingest__<source_id>` bounds how many ingestions run against it at once.
-  Ingestion runs only when the run date is today (UTC); a past `run_date` re-runs silver only.
+  Ingestion runs unless `run_date` is earlier than the run's own date (`run_after`); an earlier `run_date` re-runs silver only.
   Deploy the `deploy/airflow/` scaffolding once ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** each pipeline's DAG ingests its table. Every data source has a drain-loop
   state machine; a pipeline whose schedule has `loop = true` (split loading) starts it, and it
-  loops while `is_empty` is false. It fixes the run date once (the event's
+  loops while a run's `cut_short` is true (until a run is drained). It fixes the run date once (the event's
   `partition_date`, else the UTC date the execution started) and passes it to every
   invocation, so a drain that crosses midnight lands in one folder.
 - **Separate pipeline name for paged and parallel runs.** Backfill windows run through
@@ -134,7 +134,10 @@ each name starts with the function name.
   `-backfill-failed`).
 - api: a log metric filter on `BrokenPageError` (metric `BrokenPage.<source_id>`, one per data source, in the
   namespace `bronze_api`, alarm `<function_name>-broken-page`) separates "vendor sent garbage"
-  from other failures. Watch for new objects under `_quarantine/`. In silver, alert on rows
+  from other failures. The handler also emits the EMF metric `FutureCursorRows` per incremental
+  resource (namespace `bronze_api`, dimensions `pipeline` and `table`; no alarm): records whose
+  cursor was too far in the future ([api/broken-responses.md](api/broken-responses.md)).
+  Watch for new objects under `_quarantine/`. In silver, alert on rows
   routed to quarantine.
 - db: the handler emits the EMF metrics `PreflightFailed`, `ConnectorXFailed`, `BackendChanged` per table
   (namespace `bronze_db`, dimensions `pipeline` and `table`; [db/errors.md](db/errors.md)). Each
@@ -155,6 +158,11 @@ this section. `terraform/modules/pipeline` authors one table of it: its bronze i
 and Airflow DAGs. `terraform/examples/` deploys the sample data sources and pipelines.
 `terraform/modules/lake_platform` holds what they share ([Lake platform](#lake-platform)). See
 [terraform/README.md](../terraform/README.md).
+
+A root module built from an example must set `region` (no default: it is where the lake data
+lives, so choose it for the client's data residency, e.g. POPIA) and fill in the S3 backend in
+`versions.tf` (placeholders make `terraform init` fail until then). See
+[terraform.md](terraform.md#environments-and-state).
 
 ## Lake platform
 
@@ -210,8 +218,10 @@ warehouse). Runs override sizing through `run_job_kwargs` and pass the per-run a
 `kms_key_arn` (optional): encrypts a created bucket and created repositories with the key,
 grants created Glue roles `kms:Decrypt` and `kms:GenerateDataKey` on it, and runs both jobs
 under a Glue security configuration `<name_prefix>-lake` (S3 SSE-KMS with the key). The
-functions need `kms:Decrypt` and `kms:GenerateDataKey` on it too: pass it in the pipeline
-or source modules' `kms_key_arns`.
+module outputs the key as `kms_key_arn`, and every `data_source` given `lake = module.platform`
+grants its function role `kms:Decrypt` and `kms:GenerateDataKey` on it, with nothing to list.
+A data source's `kms_key_arns` is for other keys its functions need (a customer managed
+secrets key, for one); the lake key listed there too is granted once.
 
 Created ECR repositories are immutable-tagged, scan on push and keep the last
 `ecr_keep_images` (20) images. `force_destroy` (default false) lets Terraform destroy a
@@ -241,10 +251,10 @@ enforces bucket-owner object ownership.
 - **Roles this repo consumes** (the Lambda function role, the Step Functions role, the Glue
   role and the maintenance role): the IAM repo owns the role **and** its policies. This
   repo takes the ARN and attaches nothing to it; the tables below list the grants each role
-  needs, and the module output `grants` lists the S3 prefixes and secrets derived from a
-  source's config.
+  needs, and the module output `grants` lists the S3 prefixes, secrets and KMS keys derived
+  from a source's config.
 - **The Airflow role**: it lives outside this repo, and this repo outputs the policy JSON
-  (`airflow_policy_json`, `maintenance_airflow_policy_json`, see below) for the IAM repo to
+  (`airflow_policy_json`, `platform_airflow_policy_json`, see below) for the IAM repo to
   attach.
 
 Recommended: **one Lambda function role per source**, with the grants derived from that
@@ -275,7 +285,7 @@ Lambda S3 action set, they are a first guess until the first real run
 The source modules take an existing **function role** (`existing_function_role_arn`, with
 `create_function_role` left `false`) and an existing **state machine role**
 (`existing_state_machine_role_arn`, with `create_state_machine_role` left `false`) the same way.
-The module output `grants` lists the S3 prefixes and secrets derived from the config.
+The module output `grants` lists the S3 prefixes, secrets and KMS keys derived from the config.
 
 An existing function role must trust `lambda.amazonaws.com` and allow:
 
@@ -285,7 +295,7 @@ An existing function role must trust `lambda.amazonaws.com` and allow:
 | `s3:ListBucket` (condition `s3:prefix` = the prefix and `<prefix>/*`) | Each bucket in `grants.s3_data_urls` |
 | `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` | `<bucket>/<prefix>/*` for each of `grants.s3_data_urls` (api: dataset and quarantine; db: dataset, incl. `_manifests`) |
 | `secretsmanager:GetSecretValue` | Each of `grants.secret_ids` |
-| `kms:Decrypt`, `kms:GenerateDataKey` | The bucket and secrets keys, when they are customer managed |
+| `kms:Decrypt`, `kms:GenerateDataKey` | Each of `grants.kms_key_arns` (the lake's `kms_key_arn` and the data source's `kms_key_arns`) |
 | `AWSLambdaVPCAccessExecutionRole` (managed policy) | db only: the function runs in a VPC |
 
 An existing state machine role (one per source, for the drain loop and the db snapshot and
@@ -297,14 +307,17 @@ machines one state machine role (created or brought in): the function role's log
 permissions and the state machine role's `lambda:InvokeFunction` must then also cover the
 parallel function, `<function_name>-parallel`.
 
-The **Airflow role** lives outside this repo. Each pipeline module outputs the policy it
-needs, `airflow_policy_json` ([terraform/README.md](../terraform/README.md#the-airflow-role)):
-`lambda:InvokeFunction` on the function, `states:StartExecution` on the state machines its DAGs
-start (the windowed-backfill one included) and
-`states:DescribeExecution` on their executions, and `glue:StartJobRun`, `GetJobRun`,
-`GetJobRuns`, `GetJob`, `BatchStopJobRun` on the silver jobs. `lake_platform` outputs
-`maintenance_airflow_policy_json` for the maintenance DAG (the same Glue actions on the
-maintenance job).
+The **Airflow role** lives outside this repo
+([terraform/README.md](../terraform/README.md#the-airflow-role)). Each `data_source` module
+outputs `airflow_policy_json` for its shared function and state machines:
+`lambda:InvokeFunction` on the function, `states:StartExecution` on the state machines its
+pipelines' DAGs start (the windowed-backfill one included) and `states:DescribeExecution` on
+their executions. A `pipeline` module's `airflow_policy_json` covers only what is its own: a
+custom function, and a custom silver Glue job (`glue:StartJobRun`, `GetJobRun`,
+`GetJobRuns`, `GetJob`, `BatchStopJobRun`). It does not cover the shared silver job:
+`lake_platform` outputs `platform_airflow_policy_json`, the same Glue actions on the shared
+silver job (every standard silver task) and on the maintenance job, one statement for each
+that exists.
 
 ## Operations
 

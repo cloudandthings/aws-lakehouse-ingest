@@ -19,10 +19,14 @@ Broken-response policy:
   be cut verbatim        -> ONE fallback row: whole body in `payload_raw`,
                             `error` set, cursor null. The run continues.
 
-  One bad record         not an object, id or cursor missing, cursor unparseable
+  One bad record         not an object, id or cursor missing, cursor unparseable,
+                         cursor more than `max_future_s` past the run start
                          -> the row lands verbatim with `error` set; its cursor is
-                            null unless it parsed. The run continues; parseable
-                            cursors advance the cursor, even on a row with a bad id.
+                            null unless it parsed and is not too far ahead. The run
+                            continues; good cursors advance the cursor, even on a
+                            row with a bad id. A cursor too far ahead (a sentinel
+                            such as 9999-12-31) would otherwise end ingestion: every
+                            later run would ask for records after it.
 
   NaN / Infinity token   not RFC 8259, but accepted: pagination and splitting both
   in a record            use stdlib `json`, so the record lands verbatim like any
@@ -38,12 +42,15 @@ from __future__ import annotations
 import json
 import logging
 import posixpath
-from collections.abc import Iterator
-from datetime import UTC, datetime
-from typing import Any
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, NamedTuple
+from urllib.parse import unquote_plus, urlsplit, urlunsplit
 
 import fsspec
 import pyarrow as pa
+from dlt.sources.helpers.rest_client.auth import APIKeyAuth
 from requests import Response
 from requests.exceptions import JSONDecodeError as RequestsJSONDecodeError
 
@@ -56,7 +63,7 @@ CURSOR_COLUMN = "updated_at_utc"
 RECORD_SCHEMA = pa.schema(
     [
         ("endpoint", pa.string()),  # request path as configured
-        ("url", pa.string()),  # full URL actually fetched, query included
+        ("url", pa.string()),  # full URL fetched, query included, a query API key REDACTED
         ("status", pa.int32()),
         ("content_type", pa.string()),
         ("fetched_at", TS),
@@ -108,8 +115,40 @@ def parse_cursor(value: Any, cursor_type: str) -> datetime:
     return datetime.fromtimestamp(seconds, tz=UTC)
 
 
+REDACTED = "REDACTED"
+
+
+def secret_query_params(auth: object) -> frozenset[str]:
+    """Query parameter names whose values are secrets: an `APIKeyAuth` sent in the query."""
+    if isinstance(auth, APIKeyAuth) and auth.location in ("query", "param"):
+        return frozenset({auth.name})
+    return frozenset()
+
+
+def redact_url(url: str, names: frozenset[str]) -> str:
+    """`url` with the value of every query parameter in `names` replaced by `REDACTED`.
+
+    Every other byte of the URL is kept: the query is rewritten pair by pair, not
+    parsed and re-encoded, so the stored URL still shows what was sent.
+    """
+    if not names:
+        return url
+    parts = urlsplit(url)
+    pairs = []
+    for pair in parts.query.split("&"):
+        key, sep, _ = pair.partition("=")
+        pairs.append(f"{key}={REDACTED}" if sep and unquote_plus(key) in names else pair)
+    return urlunsplit(parts._replace(query="&".join(pairs)))
+
+
 def quarantine(
-    quarantine_url: str, pipeline_name: str, endpoint: str, page_seq: int, response: Response, reason: str
+    quarantine_url: str,
+    pipeline_name: str,
+    endpoint: str,
+    page_seq: int,
+    response: Response,
+    reason: str,
+    secret_params: frozenset[str] = frozenset(),
 ) -> str:
     """Write the exact response bytes plus metadata outside dlt (works for file:// and s3://)."""
     fs, root = fsspec.core.url_to_fs(quarantine_url)
@@ -131,7 +170,7 @@ def quarantine(
         json.dumps(
             {
                 "pipeline": pipeline_name,
-                "url": response.url,
+                "url": redact_url(response.url, secret_params),
                 "status": response.status_code,
                 "content_type": response.headers.get("Content-Type"),
                 "fetched_at": now.isoformat(),
@@ -162,28 +201,75 @@ def _stdlib_json(response: Response):
     return loads
 
 
-def _record_row(
-    meta: dict, idx: int, text: str, rec: object, id_path: str | None, cursor_path: str | None, cursor_type: str
-) -> dict:
+@dataclass(frozen=True)
+class FutureLimit:
+    """A cursor later than `run_started + max_future_s` is a bad record, not a cursor value."""
+
+    run_started: datetime
+    max_future_s: int
+
+    @property
+    def latest(self) -> datetime:
+        try:
+            return self.run_started + timedelta(seconds=self.max_future_s)
+        except OverflowError:
+            return datetime.max.replace(tzinfo=UTC)
+
+
+@dataclass(frozen=True)
+class RecordFields:
+    """Where a record's id and cursor are, how the cursor is encoded, and how far ahead it may be."""
+
+    id_path: str | None
+    cursor_path: str | None = None
+    cursor_type: str = "iso8601"
+    future: FutureLimit | None = None
+
+    def __post_init__(self):
+        if self.cursor_type not in CURSOR_TYPES:
+            raise ValueError(f"cursor_type {self.cursor_type!r} not in {CURSOR_TYPES}")
+
+
+class RecordRow(NamedTuple):
+    """One record's bronze row, and whether `RecordFields.future` rejected its parsed cursor."""
+
+    row: dict
+    future_cursor: bool = False
+
+
+def _record_row(meta: dict, idx: int, text: str, rec: object, fields: RecordFields) -> RecordRow:
     row = {**meta, "record_index": idx, "payload": text, "record_id": None, "error": None, CURSOR_COLUMN: None}
     if not isinstance(rec, dict):
         row["error"] = f"record is {type(rec).__name__}, not an object"
-        return row
+        return RecordRow(row)
     errors = []
-    if id_path:
-        rid = lookup(rec, id_path)
+    future_cursor = False
+    if fields.id_path:
+        rid = lookup(rec, fields.id_path)
         if rid is None or isinstance(rid, dict | list):
-            errors.append(f"missing {id_path}" if rid is None else f"{id_path} is not a scalar")
+            errors.append(f"missing {fields.id_path}" if rid is None else f"{fields.id_path} is not a scalar")
         else:
             row["record_id"] = json.dumps(rid) if isinstance(rid, bool | float) else str(rid)
-    if cursor_path:
-        raw_cursor = lookup(rec, cursor_path)
+    if fields.cursor_path:
+        raw_cursor = lookup(rec, fields.cursor_path)
         try:
-            row[CURSOR_COLUMN] = parse_cursor(raw_cursor, cursor_type)
+            cursor = parse_cursor(raw_cursor, fields.cursor_type)
         except (TypeError, ValueError, OverflowError, OSError):
-            errors.append(f"bad {cursor_path}: {raw_cursor!r}"[:200])
+            errors.append(f"bad {fields.cursor_path}: {raw_cursor!r}"[:200])
+        else:
+            future = fields.future
+            future_cursor = future is not None and cursor > future.latest
+            if future_cursor:
+                # a sentinel (9999-12-31) or clock-skewed value would become the cursor's
+                # last_value, and every later run would ask for records after it: none
+                errors.append(
+                    f"{fields.cursor_path} {raw_cursor!r} is more than {future.max_future_s}s past the run start "
+                    f"{future.run_started.isoformat()}"[:200]
+                )
+            else:
+                row[CURSOR_COLUMN] = cursor
     row["error"] = "; ".join(errors) or None
-    return row
+    return RecordRow(row, future_cursor)
 
 
 def envelope_records(
@@ -193,15 +279,16 @@ def envelope_records(
     pipeline_name: str,
     params: dict | None,
     records_path: str,
-    id_path: str | None,
-    cursor_path: str | None,
-    cursor_type: str = "iso8601",
+    fields: RecordFields,
     quarantine_url: str,
     paginator=None,
+    on_future_cursor: Callable[[int], None] | None = None,
 ) -> Iterator[pa.Table]:
-    """Yield one Arrow table of record rows per page. Raises BrokenPageError per the policy."""
-    if cursor_type not in CURSOR_TYPES:
-        raise ValueError(f"cursor_type {cursor_type!r} not in {CURSOR_TYPES}")
+    """Yield one Arrow table of record rows per page. Raises BrokenPageError per the policy.
+
+    `fields.future` turns a cursor past its limit into a bad record; `on_future_cursor` is
+    told how many rows on each page that happened to (the run's FutureCursorRows count).
+    """
     last: dict[str, Response] = {}
 
     def keep_last(response: Response, *args, **kwargs) -> Response:
@@ -211,6 +298,7 @@ def envelope_records(
         return response
 
     endpoint = path.strip("/")
+    secret_params = secret_query_params(client.auth)
     seq = 0
     pages = client.paginate(
         path,
@@ -229,13 +317,13 @@ def envelope_records(
         # JSONDecodeError, which is NOT a subclass of json.JSONDecodeError. Catch both.
         except (RequestsJSONDecodeError, json.JSONDecodeError) as e:
             resp = last["response"]
-            where = quarantine(quarantine_url, pipeline_name, path, seq + 1, resp, f"not JSON: {e}")
+            where = quarantine(quarantine_url, pipeline_name, path, seq + 1, resp, f"not JSON: {e}", secret_params)
             raise BrokenPageError(f"page {seq + 1} of {path}: not JSON ({e}); quarantined {where}") from e
         seq += 1
         resp = page.response
         meta = {
             "endpoint": endpoint,
-            "url": resp.url,
+            "url": redact_url(resp.url, secret_params),
             "status": resp.status_code,
             "content_type": resp.headers.get("Content-Type"),
             "fetched_at": datetime.now(UTC),
@@ -254,8 +342,12 @@ def envelope_records(
             records = split_records_parsed(text, records_path)
         except (SplitError, json.JSONDecodeError) as e:
             # RESTClient turns a missing/null records key into [] with only a warning: not here
-            where = quarantine(quarantine_url, pipeline_name, path, seq, resp, f"{type(e).__name__}: {e}")
+            reason = f"{type(e).__name__}: {e}"
+            where = quarantine(quarantine_url, pipeline_name, path, seq, resp, reason, secret_params)
             raise BrokenPageError(f"page {seq} of {path}: {e}; quarantined {where}") from e
-        rows = [_record_row(meta, i, t, r, id_path, cursor_path, cursor_type) for i, (t, r) in enumerate(records)]
-        if rows:
-            yield pa.Table.from_pylist(rows, schema=RECORD_SCHEMA)
+        built = [_record_row(meta, i, t, r, fields) for i, (t, r) in enumerate(records)]
+        future_cursors = sum(b.future_cursor for b in built)
+        if future_cursors and on_future_cursor is not None:
+            on_future_cursor(future_cursors)
+        if built:
+            yield pa.Table.from_pylist([b.row for b in built], schema=RECORD_SCHEMA)

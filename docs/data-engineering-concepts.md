@@ -41,7 +41,7 @@ If you only read one part, read [At a glance](#at-a-glance).
 | Bad rows in silver | Quarantine table, `_rescued_data`, `_unknown_keys` | [3.9](#39-bad-rows-quarantine-rescued-data-unknown-keys) |
 | Table maintenance | Weekly compaction, snapshot expiry, orphan-file cleanup | [4.3](#43-table-maintenance) |
 | Run date | One logical date per run, passed to every component | [5.1](#51-one-logical-run-date) |
-| Re-runs | Ingest only for today; past dates re-run silver only | [5.2](#52-re-runs-ingest-only-for-today) |
+| Re-runs | Ingest only for the run's own date; earlier dates re-run silver only | [5.2](#52-re-runs-ingest-only-for-the-runs-own-date) |
 | Concurrency | One writer per pipeline name; one silver writer per table; a budget of concurrent ingestions per data source | [5.3](#53-single-writer) |
 | Scheduling | Airflow DAGs; Step Functions only for multi-invocation ingestion; data-aware triggers through Assets | [5.4](#54-orchestration-split-airflow-and-step-functions) |
 
@@ -191,6 +191,10 @@ change-tracking column already loaded.
   delete ([3.6](#36-deletes-tombstones-soft-deletes-and-the-snapshot-guard)).
 - Rows with a NULL cursor never match the filter. Database runs count them and report
   `NullCursorRows`; `include_null_cursor` re-reads them every run.
+- A cursor far in the future (a `9999-12-31` sentinel) would become the cursor and end
+  ingestion. API runs land such a record with `error` set and a null cursor when it is
+  more than `max_future_s` past the run start, and count it as `FutureCursorRows`
+  ([api/broken-responses.md](api/broken-responses.md)).
 - Tables or endpoints without a usable cursor are **snapshot** resources: full loads only.
 
 More: [api/runs.md](api/runs.md), [db/modes.md](db/modes.md).
@@ -291,8 +295,10 @@ itself (`_dlt_pipeline_state`), not in a database or in the function.
 
 - Every invocation drops its local working directory and restores state from S3, so a
   warm Lambda container behaves exactly like a cold one.
-- Restore takes the newest state attached to a **completed** load, so a failed run never
-  advances the cursor; the next run simply retries.
+- Restore takes the newest state attached to a **completed** load (the same `_dlt_loads`
+  test as 2.9), so a failed run never advances the cursor; the next run simply retries.
+  That includes a run killed after dlt wrote its state but before its `_dlt_loads`
+  entry: its state file stays in bronze and is ignored.
 - State identity is `pipeline_name` + `dataset_name` + `bucket_url`. Changing any of them
   starts every cursor again from `initial_value`.
 
@@ -320,8 +326,9 @@ invocations instead of failing:
 
 - Each incremental run has a **time budget** (the remaining Lambda time minus a safety
   margin). When it runs out, the run stops **between pages**, commits what it landed,
-  advances the cursor to there, and reports `is_empty: false`.
-- A Step Function **drain loop** re-invokes until `is_empty` is true.
+  advances the cursor to there, and reports `cut_short: true`.
+- A Step Function **drain loop** re-invokes until a run is **drained**: not cut short,
+  whatever rows it landed (a `lag` window or an inclusive `since` re-lands rows on every run).
 - This is safe only when rows arrive in cursor order. API endpoints must be declared
   `sorted_ascending`; database reads order by the cursor. A stream that cannot be
   stopped without leaving its query running on the server (ConnectorX, MySQL) is never
@@ -432,7 +439,9 @@ simply stops appearing. So deletes come from two places only.
 
 - **Snapshot diff (tombstones).** In a silver run over a `full` load, every live key
   absent from the complete snapshot gets a tombstone version (`_is_deleted = true`, dated
-  by the snapshot's landing time). A key that comes back gets a new live version.
+  by the snapshot's landing time). A key that comes back gets a new live version. The
+  snapshot is compared with the keys live when it landed (by bronze load), so re-running
+  an old date creates no false deletes.
 - **Soft deletes.** `soft_delete` is a Spark SQL expression (`status = 'deleted'`) that
   marks a version deleted, in any mode.
 - **Snapshot guard.** A circuit breaker: a snapshot that is empty, or holds fewer keys
@@ -561,7 +570,7 @@ any run can be reasoned about, and re-run, by its date.
 
 More: [orchestration/airflow.md](orchestration/airflow.md#params), [orchestration/design.md O4](orchestration/design.md#o4-the-run-date-partition_date-on-every-mode).
 
-### 5.2 Re-runs: ingest only for today
+### 5.2 Re-runs: ingest only for the run's own date
 
 Idempotent, date-partitioned tasks are the core of "functional data engineering". This
 repo follows it for silver, with one deliberate exception for ingestion: an incremental
@@ -569,11 +578,12 @@ ingest reads what changed *since the last cursor*, not what belongs to a date, a
 is appended to, not overwritten. Re-ingesting for a past date would land today's changes
 under the old date.
 
-So every DAG starts with `ingest_needed`, which skips ingestion unless `run_date` is
-today, and the silver tasks run anyway (`trigger_rule: none_failed`). Re-running a past
-date re-runs silver only. The DAG has a `force_ingest` param for the rare deliberate case.
+So every DAG starts with `ingest_needed`, which skips ingestion when `run_date` is
+earlier than the run's own date (the date of `dag_run.run_after`, not the clock, so a run
+retried past midnight still ingests), and the silver tasks run anyway
+(`trigger_rule: none_failed`). Asking for a past date re-runs silver only. The DAG has a `force_ingest` param for the rare deliberate case.
 
-More: [orchestration/design.md O5](orchestration/design.md#o5-re-runs-ingestion-only-for-today).
+More: [orchestration/design.md O5](orchestration/design.md#o5-re-runs-ingestion-only-for-the-runs-own-date).
 
 ### 5.3 Single writer
 
@@ -608,7 +618,8 @@ More: [orchestration/design.md O6–O8](orchestration/design.md#o6-step-function
 
 - Lambda `Errors`, a failure alarm per state machine, a log metric filter on
   `BrokenPageError`, and database EMF metrics per failure kind (`PreflightFailed`,
-  `ConnectorXFailed`, `BackendChanged`) plus `NullCursorRows`.
+  `ConnectorXFailed`, `BackendChanged`) plus `NullCursorRows`; API runs emit
+  `FutureCursorRows`.
 - A quiet run leaves no trace in bronze (no rows, no load marker), so monitor runs
   through Lambda and Airflow, not by looking for files.
 

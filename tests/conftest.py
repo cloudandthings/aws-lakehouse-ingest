@@ -59,7 +59,8 @@ def utc(ts: str) -> datetime:
 
 
 class EventsAPI:
-    """GET /events?updated_since=&updated_before=&page=N. `since` exclusive, `before` exclusive.
+    """GET /events?updated_since=&updated_before=&page=N. `since` exclusive (inclusive when
+    `inclusive_since`, as many vendors filter), `before` exclusive.
 
     Records sorted by updatedAt (ascending), `page_size` per page, json_link pagination
     under `pagination.next`. `override[page]` serves exact bytes instead; `fail_on_page`
@@ -72,6 +73,7 @@ class EventsAPI:
         self.override: dict[int, bytes] = {}
         self.fail_on_page: int | None = None
         self.require_auth: str | None = None
+        self.inclusive_since = False
         self.served: list[bytes] = []
         self.queries: list[dict[str, str]] = []
 
@@ -98,7 +100,8 @@ class EventsAPI:
         rows = [
             e
             for e in rows
-            if (since is None or utc(e["updatedAt"]) > since) and (before is None or utc(e["updatedAt"]) < before)
+            if (since is None or utc(e["updatedAt"]) > since or (self.inclusive_since and utc(e["updatedAt"]) == since))
+            and (before is None or utc(e["updatedAt"]) < before)
         ]
         chunk = rows[(page - 1) * self.page_size : page * self.page_size]
         more = page * self.page_size < len(rows) or (page + 1) in self.override

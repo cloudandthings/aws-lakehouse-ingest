@@ -15,7 +15,6 @@ from typing import Any
 
 import dlt
 from dlt.common.schema import Schema
-from dlt.destinations import filesystem
 
 from bronze.common.config import partition_datetime
 from bronze.common.layout import LAYOUT
@@ -25,7 +24,8 @@ from .manifest import finalize, new_snapshot_id, write_manifest
 from .plan import make_plan
 from .preflight import TableReport, preflight, raise_on_findings
 from .query import page_order
-from .source import RunStats, make_engine, make_resource
+from .source import RunStats, make_engine, make_resource, time_limit_stopped
+from .state import bronze_filesystem
 
 log = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ def bronze_destination(cfg: SourceConfig, req: RunRequest):
     layout ambiguous. Bronze table names are validated lowercase identifiers,
     so the warning is turned off.
     """
-    return filesystem(
+    return bronze_filesystem(
         bucket_url=cfg.bucket_url,
         layout=LAYOUT,
         extra_placeholders={"mode": req.mode},
@@ -149,8 +149,9 @@ def run_pipeline(
 
     `max_time_s` is the caller's time budget (the handler derives it from
     Lambda's remaining time); see `time_budget`. `time_limited` in the result
-    says a budget applied to at least one table: callers loop while `is_empty`
-    is false.
+    says a budget applied to at least one table, `cut_short` that a budget
+    actually stopped one: callers loop while `cut_short` is true. A run that was
+    not cut short is drained, whatever its row count (`lag` re-lands its window).
     """
     if req.mode == "validate":
         return validate(cfg, req)
@@ -206,5 +207,6 @@ def run_pipeline(
         "null_cursor_rows": null_cursor_rows(tables, reports, stats),
         "is_empty": not any(rows.values()),
         "time_limited": any(b is not None for b in budgets.values()),
+        "cut_short": bool(stats.cut_short) or any(time_limit_stopped(r) for r in resources),
         "started_at": run_started.isoformat(),
     }

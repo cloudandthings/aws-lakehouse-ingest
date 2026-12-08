@@ -58,6 +58,57 @@ def test_api_full_snapshot_tombstones_missing_keys_and_a_reappearing_key_gets_a_
     assert lake.snapshots() == snapshots
 
 
+def test_rerunning_an_old_full_snapshot_compares_it_with_the_keys_live_at_its_landing_time(lake):
+    # no cursor: every version is dated by landing time, so the order of the runs is the order of history
+    cfg = scd2_config(lake.source_id, cursor=None, hash_exclude=["updated_at"])
+    lake.land(*[rec(i, "2026-11-20T08:00:00Z") for i in (1, 2, 3)])
+    lake.silver(cfg)
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), mode="full")
+    lake.silver(cfg, mode="full")  # D1: EV-3 is deleted
+    d2 = [rec(i, "2026-11-20T08:00:00Z") for i in (1, 2, 3, 4)]
+    lake.land(*d2, partition_date=DAY2, mode="full")
+    lake.silver(cfg, mode="full", partition_date=DAY2)  # D2: EV-3 is back, EV-4 is new
+    before, snapshots = sorted(lake.spark.table(lake.name).collect()), lake.snapshots()
+    assert [r[4] for r in versions(lake) if r[0] == "EV-3"] == [False, True, False]
+
+    lake.silver(cfg, mode="full")  # re-run D1: EV-4 did not exist then, EV-3 was already deleted
+
+    assert lake.snapshots() == snapshots
+    assert sorted(lake.spark.table(lake.name).collect()) == before
+    lake.silver(cfg, mode="full", partition_date=DAY2)  # and D2 again
+    assert lake.snapshots() == snapshots
+
+
+def test_rerunning_an_old_full_snapshot_ignores_a_key_landed_after_it_whose_cursor_is_earlier(lake):
+    # with a cursor, versions are dated by source time: EV-3's predates the snapshot's landing time
+    cfg = scd2_config(lake.source_id)
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), mode="full")
+    lake.silver(cfg, mode="full")
+    lake.land(rec(3, "2026-11-20T09:00:00Z"), partition_date=DAY2)  # a late arrival, after the snapshot
+    lake.silver(cfg, partition_date=DAY2)
+    before, snapshots = sorted(lake.spark.table(lake.name).collect()), lake.snapshots()
+
+    lake.silver(cfg, mode="full")  # re-run D1: EV-3 had not landed when that snapshot was taken
+
+    assert lake.snapshots() == snapshots
+    assert sorted(lake.spark.table(lake.name).collect()) == before
+    assert not any(r[4] for r in versions(lake))
+
+
+def test_the_guard_counts_the_keys_live_at_the_snapshots_landing_time(lake):
+    cfg = scd2_config(lake.source_id, cursor=None, hash_exclude=["updated_at"])
+    lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"), mode="full")
+    lake.silver(cfg, mode="full")
+    lake.land(*[rec(i, "2026-11-20T08:00:00Z") for i in range(1, 7)], partition_date=DAY2, mode="full")
+    lake.silver(cfg, mode="full", partition_date=DAY2)
+    snapshots = lake.snapshots()
+
+    lake.silver(cfg, mode="full")  # 2 keys against the 2 live at D1, not the 6 live now
+
+    assert lake.snapshots() == snapshots
+    assert not any(r[4] for r in versions(lake))
+
+
 def test_a_key_whose_snapshot_record_is_quarantined_is_not_tombstoned(lake):
     lake.land(rec(1, "2026-11-20T08:00:00Z"), rec(2, "2026-11-20T08:00:00Z"))
     lake.silver(scd2_config(lake.source_id))

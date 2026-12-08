@@ -7,55 +7,30 @@ function its input names (docs/orchestration/design.md O16, "Custom ingestion").
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 import pytest
-import yaml
-from asl import StatesFailed, execution_context, run_states
+from asl import StatesFailed, drain_loop, execution_context, ingest_loop_input, run_states
 
-ROOT = Path(__file__).resolve().parents[2]
-TEMPLATE = ROOT / "terraform" / "modules" / "_internal" / "drain_loop" / "templates" / "loop.asl.json.tftpl"
 SHARED = "arn:aws:lambda:eu-west-1:123456789012:function:bronze-api-vendor"
 CUSTOM = "arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"
 MAX_ITERATIONS = 5
 
 
 def loop_machine() -> dict:
-    """The template as the drain_loop module's templatefile renders it for the shared function."""
-    text = TEMPLATE.read_text()
-    assert "%{" not in text
-    for name, value in {
-        "function_name": "bronze-api-vendor",
-        "function_arn": SHARED,
-        "max_loop_iterations": str(MAX_ITERATIONS),
-        "partition": "aws",
-    }.items():
-        text = text.replace("${" + name + "}", value)
-    assert "${" not in text
-    return json.loads(text)
+    """The drain loop as the drain_loop module renders it for the shared function."""
+    return drain_loop("bronze-api-vendor", SHARED, MAX_ITERATIONS)
 
 
 def execution_input(fixture: str, **params) -> dict:
     """A DAG fixture's ingest_loop input as Airflow renders it for an incremental run on 2026-11-30."""
-    [dag] = yaml.safe_load((ROOT / "tests" / "fixtures" / "dags" / f"{fixture}.yaml").read_text()).values()
-    [task] = [t for t in dag["tasks"] if t["task_id"] == "ingest_loop"]
-    rendered = task["state_machine_input"]
-    for template, value in {
-        "{{ params.mode }}": "incremental",
-        "{{ params.window_start | tojson }}": "null",
-        "{{ params.window_end | tojson }}": "null",
-        "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}": params.get("run_date", "2026-11-30"),
-        "{% raw %}": "",
-        "{% endraw %}": "",
-    }.items():
-        rendered = rendered.replace(template, value)
-    assert "{{" not in rendered and "{%" not in rendered
-    return json.loads(rendered)
+    return ingest_loop_input(fixture, **params)
 
 
 class Function:
-    """Lambda as the loop sees it: each invocation lands rows until the source is drained."""
+    """Lambda as the loop sees it: the time budget cuts each invocation short until the source is drained.
+
+    Every invocation lands rows, the drained one too (a `lag` window or an inclusive `since`
+    re-lands the boundary on every run): row counts never decide, `cut_short` does.
+    """
 
     def __init__(self, drained_after: int | None):
         self.drained_after = drained_after
@@ -63,8 +38,8 @@ class Function:
 
     def __call__(self, payload: dict, function_name: str) -> dict:
         self.calls.append((function_name, payload))
-        empty = self.drained_after is not None and len(self.calls) >= self.drained_after
-        return {"load_ids": [] if empty else [f"load-{len(self.calls)}"], "is_empty": empty, "time_limited": not empty}
+        drained = self.drained_after is not None and len(self.calls) >= self.drained_after
+        return {"load_ids": [f"load-{len(self.calls)}"], "time_limited": True, "cut_short": not drained}
 
 
 def test_a_custom_pipelines_loop_drains_its_own_function():
@@ -107,6 +82,15 @@ def test_an_event_without_a_run_date_is_dated_by_the_execution_start():
     run_states(machine, given, function, execution_context("2026-11-30T23:59:59.123Z"))
 
     assert {event["partition_date"] for _, event in function.calls} == {"2026-11-30"}
+
+
+def test_a_run_that_lands_rows_but_was_not_cut_short_ends_the_loop():
+    machine, given = loop_machine(), execution_input("vendor__orders_raw")
+    function = Function(drained_after=1)
+
+    run_states(machine, given, function, execution_context())
+
+    assert len(function.calls) == 1
 
 
 def test_a_function_that_never_drains_fails_the_execution():

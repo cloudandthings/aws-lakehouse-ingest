@@ -9,7 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import sys
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -23,33 +23,44 @@ import tf_configs  # noqa: E402
 from lake_airflow import ingest_needed, ingest_route  # noqa: E402
 
 
-def utc_today() -> date:
-    return datetime.now(UTC).date()
+def test_ingest_runs_for_the_runs_own_date():
+    assert ingest_needed("2026-03-01", run_after="2026-03-01T09:00:00+00:00") is True
 
 
-def test_ingest_runs_for_today_utc():
-    assert ingest_needed(utc_today().isoformat()) is True
+def test_a_run_queued_past_midnight_still_ingests():
+    """run_after 23:59, evaluated at 00:01 the next day: the run's own date decides, not now."""
+    late = "2026-03-01T23:59:00+00:00"
+    assert ingest_needed("2026-03-01", run_after=late) is True
+    assert datetime.now(UTC).date() > date(2026, 3, 1)  # the clock is long past that date
 
 
-def test_ingest_skips_a_past_run_date():
-    assert ingest_needed((utc_today() - timedelta(days=1)).isoformat()) is False
+def test_ingest_skips_an_explicit_earlier_run_date():
+    assert ingest_needed("2026-02-28", run_after="2026-03-01T00:01:00+00:00") is False
 
 
-def test_force_ingest_runs_a_past_run_date():
-    assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=True) is True
+def test_force_ingest_runs_an_earlier_run_date():
+    assert ingest_needed("2026-02-26", run_after="2026-03-01T00:01:00+00:00", force_ingest=True) is True
 
 
 @pytest.mark.parametrize(("rendered", "runs"), [("True", True), ("False", False), ("true", True), ("false", False)])
 def test_force_ingest_rendered_by_jinja(rendered, runs):
     """The main DAG passes `{{ params.force_ingest }}`: Jinja renders the boolean param as text."""
-    assert ingest_needed((utc_today() - timedelta(days=3)).isoformat(), force_ingest=rendered) is runs
+    assert ingest_needed("2026-02-26", run_after="2026-03-01T00:01:00+00:00", force_ingest=rendered) is runs
 
 
-@pytest.mark.parametrize(("run_date", "force_ingest"), [("2026-13-01", False), ("", False), ("2026-11-01", "yes")])
-def test_unreadable_arguments_fail_the_task(run_date, force_ingest):
+@pytest.mark.parametrize(
+    ("run_date", "run_after", "force_ingest"),
+    [
+        ("2026-13-01", "2026-03-01T00:00:00+00:00", False),
+        ("", "2026-03-01T00:00:00+00:00", False),
+        ("2026-11-01", "2026-11-01T00:00:00+00:00", "yes"),
+        ("2026-03-01", "", False),
+    ],
+)
+def test_unreadable_arguments_fail_the_task(run_date, run_after, force_ingest):
     """A typo must fail the run, not silently skip (or force) ingestion."""
     with pytest.raises(ValueError):
-        ingest_needed(run_date, force_ingest=force_ingest)
+        ingest_needed(run_date, run_after=run_after, force_ingest=force_ingest)
 
 
 # --- ingest_route: the choice between the function and the backfill state machine ---------------
@@ -143,6 +154,7 @@ demo__incremental:
       python_callable: lake_airflow.ingest_needed
       op_kwargs:
         run_date: "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+        run_after: "{{ dag_run.run_after.isoformat() }}"
         force_ingest: false
       ignore_downstream_trigger_rules: false
     - task_id: silver__orders
@@ -231,6 +243,43 @@ def test_a_custom_silver_pipeline_dag_loads(with_airflow, tmp_path):
     assert silver.trigger_rule == "none_failed"
     assert silver.script_args["--bronze_root"] == "s3://example-bronze-bucket/bronze"
     assert [a.name for a in silver.outlets] == ["silver.vendor__countries_raw"]
+
+
+# --- No duplicate Glue runs (docs/orchestration/design.md O17) ---------------------------------
+
+
+def assert_waits_out_and_reattaches(task, timeout_min: int):
+    """The Glue task waits its job's whole timeout plus 15 one-minute polls, and a retry reattaches to its run."""
+    assert task.deferrable and task.wait_for_completion
+    assert task.waiter_delay * task.waiter_max_attempts >= timeout_min * 60
+    assert task.waiter_max_attempts == timeout_min + 15
+    assert task.durable is True  # what the operator acts on: a retry looks for the run its first try started
+    assert task.stop_job_run_on_kill is False  # with durable it would stop that run and start another
+
+
+@pytest.mark.airflow
+@pytest.mark.parametrize(
+    ("dag_id", "fixture", "task_id", "timeout_min"),
+    [
+        ("vendor__orders_raw", None, "silver__orders_raw", 60),
+        ("core_banking__transactions", None, "silver__transactions", 120),
+        ("vendor__countries_raw", "vendor__countries_custom", "silver__countries_raw", 60),
+    ],
+)
+def test_a_silver_task_never_starts_a_second_glue_run(with_airflow, tmp_path, dag_id, fixture, task_id, timeout_min):
+    dag, errors = load_pipeline_dag(with_airflow, tmp_path, dag_id, fixture=fixture)
+
+    assert errors == []
+    assert_waits_out_and_reattaches(dag.get_task(task_id), timeout_min)
+
+
+@pytest.mark.airflow
+def test_the_maintenance_task_never_starts_a_second_glue_run(with_airflow, tmp_path):
+    """tests/fixtures/dags/iceberg_maintenance.yaml: what lake_platform renders (its platform.tftest.hcl asserts it)."""
+    dag, errors = load_pipeline_dag(with_airflow, tmp_path, "iceberg_maintenance")
+
+    assert errors == []
+    assert_waits_out_and_reattaches(dag.get_task("iceberg_maintenance"), 240)
 
 
 @pytest.mark.airflow

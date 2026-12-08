@@ -1,5 +1,5 @@
 {
-  "Comment": "Split loading for ${function_name}: invoke while is_empty is false. Input: {\"event\": <incremental Lambda event>}, and {\"function\": <arn>} to drain another function (custom ingestion; the role must allow invoking it), else ${function_name}. Every invocation gets the same partition_date: the event's own, else the UTC date the execution started.",
+  "Comment": "Split loading for ${function_name}: invoke while the run was cut short (cut_short true: its time budget stopped extraction); a run that was not is drained, whatever rows it landed. Input: {\"event\": <incremental Lambda event>}, and {\"function\": <arn>} to drain another function (custom ingestion; the role must allow invoking it), else ${function_name}. Every invocation gets the same partition_date: the event's own, else the UTC date the execution started.",
   "StartAt": "RunDate",
   "States": {
     "RunDate": {
@@ -42,7 +42,7 @@
         "Payload.$": "$.event"
       },
       "ResultSelector": {
-        "is_empty.$": "$.Payload.is_empty",
+        "cut_short.$": "$.Payload.cut_short",
         "time_limited.$": "$.Payload.time_limited",
         "load_ids.$": "$.Payload.load_ids"
       },
@@ -66,7 +66,7 @@
     "Drained": {
       "Type": "Choice",
       "Choices": [
-        { "Variable": "$.result.is_empty", "BooleanEquals": true, "Next": "Done" },
+        { "Variable": "$.result.cut_short", "BooleanEquals": false, "Next": "Done" },
         { "Variable": "$.iteration", "NumericGreaterThanEquals": ${max_loop_iterations}, "Next": "MaxIterationsReached" }
       ],
       "Default": "Again"
@@ -84,7 +84,7 @@
     "MaxIterationsReached": {
       "Type": "Fail",
       "Error": "MaxIterationsReached",
-      "Cause": "Still landing rows after ${max_loop_iterations} runs: raise max_loop_iterations, schedule the group more often, or check for an API that never drains."
+      "Cause": "Still cut short by the time budget after ${max_loop_iterations} runs: raise max_loop_iterations, schedule the pipeline more often, or give the function more time."
     }
   }
 }

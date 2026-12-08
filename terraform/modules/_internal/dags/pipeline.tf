@@ -67,8 +67,8 @@ locals {
   pipeline_sfn_base = merge(local.aws_conn, {
     operator            = local.sfn_operator
     deferrable          = true
-    waiter_delay        = 60
-    waiter_max_attempts = var.airflow.ingest_timeout_min
+    waiter_delay        = local.waiter_delay_s
+    waiter_max_attempts = ceil(var.airflow.ingest_timeout_min * 60 / local.waiter_delay_s)
     pool                = local.p.pool
   })
 
@@ -135,6 +135,15 @@ locals {
     )
     wait_for_completion = true
     deferrable          = true
+    # No duplicate runs (O17): the task waits the run's whole Glue timeout plus a margin, and a
+    # retry reattaches to the run its first try started (durable) instead of starting another.
+    # durable takes effect from Airflow 3.3; below it only the deprecated resume_glue_job_on_retry
+    # does (drop it on 3.3). No stop_job_run_on_kill: with durable it would stop that run and
+    # start a new one.
+    durable                  = true
+    resume_glue_job_on_retry = true
+    waiter_delay             = local.waiter_delay_s
+    waiter_max_attempts      = ceil(local.p.silver.timeout_min * 60 / local.waiter_delay_s) + local.glue_waiter_margin
     # A skipped ingest (a past run_date, O5) still runs silver against that date's bronze.
     trigger_rule = "none_failed"
     # Airflow 3 Asset, for downstream (gold) DAGs.
@@ -151,7 +160,7 @@ locals {
       run_job_kwargs = {
         WorkerType      = try(local.pipeline_silver_glue.worker_type, "G.1X")
         NumberOfWorkers = try(local.pipeline_silver_glue.workers, 2)
-        Timeout         = try(local.pipeline_silver_glue.timeout_min, 60)
+        Timeout         = local.p.silver.timeout_min
       }
     },
     var.airflow.silver_pool == null ? {} : {
@@ -184,7 +193,7 @@ locals {
       __type__    = "airflow.sdk.Param"
       default     = false
       type        = "boolean"
-      description = "Ingest even though run_date is not today (re-landing a past date's full snapshot)."
+      description = "Ingest even though run_date is earlier than the run's own date (re-landing a past date's full snapshot)."
     }
     },
     # Only a pipeline with a drain loop to choose: an extra schedule's conf sets it per run.
@@ -261,7 +270,7 @@ locals {
       tags            = local.pipeline_tags
       params          = local.pipeline_params
       tasks = concat(
-        [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, force_ingest = "{{ params.force_ingest }}" } })],
+        [merge(local.ingest_needed, { op_kwargs = { run_date = local.run_date, run_after = local.run_after, force_ingest = "{{ params.force_ingest }}" } })],
         local.pipeline_routed ? [local.pipeline_route] : [],
         [local.pipeline_ingest],
         local.pipeline_loop ? [local.pipeline_ingest_loop] : [],
