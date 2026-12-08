@@ -130,7 +130,7 @@ tell the difference and do not try: silver reads the table with its data source'
 build nothing for the function and ship no helper, base image or checker, so following
 them is the author's job.
 
-A pipeline declares it with `bronze = { custom = { function_arn, timeout_s, config } }`
+A pipeline declares it with `bronze = { custom = { function_arn, timeout_s, config } }` (or, for an existing state machine, `{ state_machine_arn, timeout_min, config }`: the DAG starts an execution with the same event as its input, deferred, and a succeeded execution is a finished ingestion; draining and retries are the state machine's, so `loop = true` is rejected)
 (see [terraform.md](terraform.md)). Below, `<name>` is the pipeline's `name` (the
 table), `<source_id>` the data source's.
 
@@ -210,4 +210,5 @@ source's drain loop when a schedule loops), and, when a schedule loops, invoke o
 function's execution role, its S3 access to `<bronze_root>/<source_id>/`, its secrets,
 networking and reserved concurrency are the author's. `page_size` and `windows` (the
 paged-snapshot and windowed-backfill state machines) need the standard function and are
-rejected on a custom pipeline.
+rejected on a custom pipeline. For a `state_machine_arn` the grants are `states:StartExecution` on it and
+`states:DescribeExecution` on its executions; its role and everything it calls are the author's.

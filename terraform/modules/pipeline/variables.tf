@@ -70,7 +70,7 @@ variable "bronze" {
   }
 
   validation {
-    condition = try(var.bronze.custom.function_arn, null) == null || try(var.bronze.custom.timeout_s >= 1 && var.bronze.custom.timeout_s <= 900 && floor(var.bronze.custom.timeout_s) == var.bronze.custom.timeout_s, false)
+    condition     = try(var.bronze.custom.function_arn, null) == null || try(var.bronze.custom.timeout_s >= 1 && var.bronze.custom.timeout_s <= 900 && floor(var.bronze.custom.timeout_s) == var.bronze.custom.timeout_s, false)
     error_message = "bronze.custom with function_arn needs timeout_s, your function's timeout in whole seconds (1 to 900): the DAG waits that long, plus a minute, for the invocation."
   }
 
@@ -83,7 +83,7 @@ variable "bronze" {
   }
 
   validation {
-    condition = try(var.bronze.custom.state_machine_arn, null) == null || try(var.bronze.custom.timeout_min >= 1 && var.bronze.custom.timeout_min <= 1440 && floor(var.bronze.custom.timeout_min) == var.bronze.custom.timeout_min, false)
+    condition     = try(var.bronze.custom.state_machine_arn, null) == null || try(var.bronze.custom.timeout_min >= 1 && var.bronze.custom.timeout_min <= 1440 && floor(var.bronze.custom.timeout_min) == var.bronze.custom.timeout_min, false)
     error_message = "bronze.custom with state_machine_arn needs timeout_min, how long the DAG waits for the execution, in whole minutes (1 to 1440)."
   }
 

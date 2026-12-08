@@ -105,19 +105,19 @@ module "dags" {
     bronze             = local.custom_ingest == null ? "standard" : "custom"
     config             = local.custom_ingest == null ? jsonencode(local.bronze_config) : jsonencode(try(local.custom_ingest.config, {}))
     # Without a function, bronze.standard's validation fails the plan: these are never used null.
-    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : try(local.custom_ingest.function_arn, null)
+    function_arn = local.custom_ingest == null ? try(var.data_source.function.arn, null) : try(local.custom_ingest.function_arn, null)
     # A custom state machine replaces the function as the ingest target (O16).
     state_machine_arn = try(local.custom_ingest.state_machine_arn, null)
     timeout_min       = try(local.custom_ingest.timeout_min, null)
-    drain_loop_arn  = try(var.data_source.drain_loop.arn, null)
-    parallel_config = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
-    snapshot_arn    = local.snapshot_arn
-    backfill_arn    = local.backfill_arn
-    pool            = var.data_source.pool.name
-    modes           = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
-    default_mode    = local.incremental ? "incremental" : "full"
-    schedule        = local.schedule
-    extra_schedules = local.extra_schedules
+    drain_loop_arn    = try(var.data_source.drain_loop.arn, null)
+    parallel_config   = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
+    snapshot_arn      = local.snapshot_arn
+    backfill_arn      = local.backfill_arn
+    pool              = var.data_source.pool.name
+    modes             = local.incremental ? ["incremental", "full", "backfill"] : ["full"]
+    default_mode      = local.incremental ? "incremental" : "full"
+    schedule          = local.schedule
+    extra_schedules   = local.extra_schedules
     silver = local.silver_config != null ? {
       config      = jsonencode(local.silver_config)
       job_name    = var.data_source.lake.silver_job_name
