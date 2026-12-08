@@ -78,6 +78,11 @@ output "maintenance_job_name" {
   value       = one(module.maintenance_job[*].name)
 }
 
+output "schedules_enabled" {
+  description = "Whether the generated DAGs (the pipelines' and the maintenance DAG) are created unpaused; false creates them paused (is_paused_upon_creation). A data source given lake = module.<platform> passes it to its pipelines."
+  value       = var.schedules_enabled
+}
+
 output "kms_key_arn" {
   description = "The lake's customer managed key (null: SSE-S3). A data source given lake = module.<platform> grants it to its shared functions."
   value       = var.kms_key_arn

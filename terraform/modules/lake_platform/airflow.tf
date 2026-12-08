@@ -16,8 +16,12 @@ locals {
     "arn:${local.partition}:glue:${local.region}:${local.account_id}:job/${var.name_prefix}-iceberg-maintenance"
   )
 
+  # schedules_enabled = false: created paused (is_paused_upon_creation), O20. Absent otherwise, so an
+  # environment with schedules on renders the same YAML as before the switch existed.
+  maintenance_paused = var.schedules_enabled ? {} : { is_paused_upon_creation = true }
+
   maintenance_dags = {
-    (local.maintenance_dag_id) = {
+    (local.maintenance_dag_id) = merge(local.maintenance_paused, {
       description     = "Weekly Iceberg maintenance of the ${local.database_name} database (compaction, snapshot expiry, orphan files, quarantine retention)."
       schedule        = var.maintenance_schedule
       timezone        = "UTC"
@@ -41,7 +45,7 @@ locals {
         waiter_delay             = local.maintenance_waiter_delay_s
         waiter_max_attempts      = ceil(local.maintenance_timeout_min * 60 / local.maintenance_waiter_delay_s) + local.maintenance_waiter_margin
       })]
-    }
+    })
   }
   maintenance_dag_yaml = local.maintenance_dag ? yamlencode(local.maintenance_dags) : null
   maintenance_dag_key  = "${trimsuffix(var.dag_prefix, "/")}/${local.maintenance_dag_id}.yaml"
