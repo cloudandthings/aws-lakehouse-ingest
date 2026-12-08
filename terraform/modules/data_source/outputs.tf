@@ -162,3 +162,26 @@ output "state_machine_role_trust_principal" {
   description = "Service principal the state machine role's trust policy names (sts:AssumeRole): states.amazonaws.com. Null without a connection."
   value       = local.bronze == null ? null : "states.amazonaws.com"
 }
+
+output "handoff" {
+  description = "Everything the IAM and Airflow repos need for this data source, in one object (docs/handoff.md): function_role and state_machine_role (policy_json, trust_principal; the function role also managed_policy_arns), pool (create it in Airflow, or import its pools.json), airflow_policy_json (for the Airflow role), secret_ids (the secrets that must exist) and security_group_ids (allow them in the database's ingress). Policies are null and the lists empty without a connection."
+  value = {
+    function_role = {
+      policy_json         = try(local.bronze.function_role_policy_json, null)
+      managed_policy_arns = try(local.bronze.function_role_managed_policy_arns, [])
+      trust_principal     = local.bronze == null ? null : "lambda.amazonaws.com"
+    }
+    state_machine_role = {
+      policy_json     = try(local.bronze.state_machine_role_policy_json, null)
+      trust_principal = local.bronze == null ? null : "states.amazonaws.com"
+    }
+    pool = {
+      name             = "ingest__${var.source_id}"
+      slots            = coalesce(var.max_concurrency, -1)
+      include_deferred = true
+    }
+    airflow_policy_json = local.airflow_policy_json
+    secret_ids          = try(local.bronze.grants.secret_ids, [])
+    security_group_ids  = compact([try(local.bronze.security_group_id, null), try(local.bronze.parallel_security_group_id, null)])
+  }
+}

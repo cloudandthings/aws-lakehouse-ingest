@@ -451,3 +451,28 @@ run "state_machine_max_concurrency_is_a_whole_number" {
 
   expect_failures = [var.snapshot_state_machine, var.backfill_state_machine]
 }
+
+run "handoff_holds_what_the_other_repos_need" {
+  command = plan
+
+  assert {
+    condition = (
+      output.handoff.function_role.policy_json == output.function_role_policy_json
+      && output.handoff.function_role.trust_principal == "lambda.amazonaws.com"
+      && jsonencode(output.handoff.function_role.managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"])
+      && output.handoff.state_machine_role.policy_json == output.state_machine_role_policy_json
+      && output.handoff.state_machine_role.trust_principal == "states.amazonaws.com"
+    )
+    error_message = "handoff holds both role policies, their trust principals and the VPC managed policy."
+  }
+
+  assert {
+    condition     = output.handoff.pool == { name = "ingest__core_banking", slots = 2, include_deferred = true } && output.handoff.airflow_policy_json == output.airflow_policy_json
+    error_message = "handoff holds the ingest pool and the Airflow policy JSON."
+  }
+
+  assert {
+    condition     = jsonencode(output.handoff.secret_ids) == jsonencode(["ingest/core_banking"]) && jsonencode(output.handoff.security_group_ids) == jsonencode(["sg-0123456789abcdef0"])
+    error_message = "handoff holds the secret ids to create and the security groups the database must allow."
+  }
+}
