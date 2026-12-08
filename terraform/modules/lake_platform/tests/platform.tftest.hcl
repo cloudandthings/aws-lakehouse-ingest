@@ -677,6 +677,37 @@ run "maintenance_dag" {
 
 }
 
+run "scaffolding_upload" {
+  command = plan
+
+  variables {
+    dag_bucket = "airflow-dags"
+    dag_prefix = "teams/lake/dags/"
+  }
+
+  assert {
+    condition = (
+      { for k, o in aws_s3_object.scaffolding : o.key => o.bucket }
+      == { "teams/lake/dags/lake_dags.py" = "airflow-dags", "teams/lake/dags/lake_airflow.py" = "airflow-dags", "teams/lake/dags/defaults.yml" = "airflow-dags" }
+    )
+    error_message = "The three scaffolding files are uploaded under dag_prefix (a trailing slash does not double)."
+  }
+
+  assert {
+    condition     = aws_s3_object.scaffolding["lake_dags.py"].source_hash == filemd5("../../../deploy/airflow/lake_dags.py")
+    error_message = "A release changes the objects: each is hashed from deploy/airflow/."
+  }
+}
+
+run "scaffolding_not_uploaded_without_dag_bucket" {
+  command = plan
+
+  assert {
+    condition     = length(aws_s3_object.scaffolding) == 0
+    error_message = "Without dag_bucket nothing is uploaded."
+  }
+}
+
 run "maintenance_dag_schedule" {
   command = plan
 

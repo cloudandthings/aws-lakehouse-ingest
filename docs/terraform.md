@@ -128,7 +128,7 @@ just `terraform apply`.
   [deployment.md](deployment.md#permissions-an-existing-role-must-have)).
 - A custom ingestion `package` runs on a role you bring (`bronze.custom.package.role_arn`): grant it the pipeline's `custom_ingest_role_policy_json` output (the example's `custom_ingest_role_policies`).
 - In Airflow:
-  - Deploy `deploy/airflow/` once ([orchestration/airflow.md](orchestration/airflow.md)).
+  - Pass `dag_bucket` to `lake_platform` so it uploads `deploy/airflow/` with each release ([orchestration/airflow.md](orchestration/airflow.md)).
   - Create each output `pools` entry (the slots it gives).
   - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`, and `lake_platform`'s `platform_airflow_policy_json` for the shared silver and maintenance jobs) to the Airflow role.
 - Run a new database pipeline once with `{"mode": "validate"}`.
