@@ -40,7 +40,9 @@ pipeline's own `airflow_policy_json` are separate outputs. The platform has `glu
    function and state machine roles, a custom function's role) with their trust principals, and
    give the deployer the permissions below.
 2. **This repo:** `terraform apply` (`mise run deploy:bootstrap --env <env>` the first time). The
-   roles' ARNs go in as `existing_*_role_arn`.
+   roles' ARNs go in as `existing_*_role_arn`. The client's CI/CD pipeline calls the delivery tasks
+   (`release:build`, `deploy:plan`, `deploy:apply`, `deploy:bootstrap`:
+   [deployment.md](deployment.md#delivery-tasks)).
 3. **IAM repo:** attach the policy JSON outputs to the roles, and the Airflow policies to the Airflow
    role.
 4. **Airflow repo:** sync the DAG prefix, then import the pools.
