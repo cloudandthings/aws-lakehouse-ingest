@@ -6,43 +6,17 @@ from `finalize`, in the same format:
 
     <bucket_url>/<dataset>/_manifests/<name>/<snapshot_id>.json
     {"table": <name>, "snapshot_id": ..., "load_ids": [...], "written_at": <ISO-8601 UTC>}
+
+The format is written by `bronze.common.landing`, which custom ingestion lands through too.
 """
 
 from __future__ import annotations
 
-import json
-import posixpath
-import uuid
-from collections.abc import Iterable
-from datetime import UTC, datetime
-
-import fsspec
+from bronze.common.landing import manifest_url, new_snapshot_id, write_manifest
 
 from .config import ConfigError, RunRequest, SourceConfig
 
-
-def new_snapshot_id(now: datetime) -> str:
-    """Unique and sortable by time: `20261124T093000Z-<8 hex>`."""
-    return f"{now.astimezone(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
-
-
-def manifest_url(bucket_url: str, dataset: str, table: str, snapshot_id: str) -> str:
-    return posixpath.join(bucket_url.rstrip("/"), dataset, "_manifests", table, f"{snapshot_id}.json")
-
-
-def write_manifest(bucket_url: str, dataset: str, table: str, snapshot_id: str, load_ids: Iterable[str]) -> str:
-    """Write the manifest and return its URL."""
-    url = manifest_url(bucket_url, dataset, table, snapshot_id)
-    body = {
-        "table": table,
-        "snapshot_id": snapshot_id,
-        "load_ids": list(load_ids),
-        "written_at": datetime.now(UTC).isoformat(),
-    }
-    fs, path = fsspec.core.url_to_fs(url)
-    fs.makedirs(posixpath.dirname(path), exist_ok=True)  # local filesystems need it; a no-op on object stores
-    fs.pipe_file(path, json.dumps(body, indent=2).encode())
-    return url
+__all__ = ["finalize", "manifest_url", "new_snapshot_id", "write_manifest"]
 
 
 def finalize(cfg: SourceConfig, req: RunRequest) -> dict:

@@ -92,7 +92,10 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
   `test_silver_config.py` (config rules), `test_silver_docs.py` (every config key, write
   mode and maintenance argument is in `docs/silver/`; the maintenance check skips without
   pyspark) and `test_silver_tasks.py` (`silver:package` builds an importable zip,
-  `silver:args`; runs `mise`).
+  `silver:args`; runs `mise`). `tests/silver/test_silver_landing.py` lands api and db rows
+  with the landing writer (`bronze.common.landing`), reads them with `silver.job.main`, and
+  asserts `bronze:check` reports the loads and ignored files silver read or skipped, also on
+  bronze from the db handler; its non-Spark tests run `mise run bronze:check`.
 - orchestration: `tests/orchestration/test_airflow.py`: `ingest_needed` and `ingest_route`
   from `deploy/airflow/`, the checks `scripts/tf_configs.py` runs on rendered configs, and
   (airflow group) a pipeline DAG loaded into a `DagBag`. `test_drain_loop.py` runs the drain
