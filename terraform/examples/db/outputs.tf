@@ -12,6 +12,8 @@ output "configs" {
     inventory__stock_movements_parallel = module.inventory_stock_movements.parallel_bronze_config
     inventory__warehouses               = module.inventory_warehouses.bronze_config
     inventory__warehouses_parallel      = module.inventory_warehouses.parallel_bronze_config
+    inventory__warehouses_keys          = module.inventory_warehouses_keys.bronze_config
+    inventory__warehouses_keys_parallel = module.inventory_warehouses_keys.parallel_bronze_config
   }
 }
 
@@ -21,6 +23,7 @@ output "silver_configs" {
     inventory = {
       stock_movements = module.inventory_stock_movements.silver_config
       warehouses      = module.inventory_warehouses.silver_config
+      warehouses_keys = module.inventory_warehouses_keys.silver_config
     }
   }
 }
@@ -30,6 +33,7 @@ output "dags" {
   value = {
     inventory__stock_movements = module.inventory_stock_movements.dag_yaml
     inventory__warehouses      = module.inventory_warehouses.dag_yaml
+    inventory__warehouses_keys = module.inventory_warehouses_keys.dag_yaml
     iceberg_maintenance        = module.platform.maintenance_dag_yaml
   }
 }
@@ -55,7 +59,7 @@ output "function_security_group_ids" {
 }
 
 output "pools" {
-  description = "Airflow pools to create, name => slots: a data source's ingestions run in its pool (max_concurrency at a time), each pipeline's silver task in its own pool (one at a time)."
+  description = "Airflow pools to create, name => slots: a data source's ingestions run in its pool (max_concurrency at a time), each pipeline's silver task in its own pool (one at a time; a keys pipeline's task takes its target's, so it adds none)."
   value = merge(
     { (module.inventory.pool.name) = module.inventory.pool.slots },
     { for p in [module.inventory_stock_movements, module.inventory_warehouses] : p.silver_pool.name => p.silver_pool.slots if p.silver_pool != null },

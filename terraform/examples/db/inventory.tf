@@ -11,6 +11,8 @@
 #                                 machine); silver appends each event once
 #   pipeline     warehouses       a snapshot table (no cursor): reloaded nightly; silver keeps
 #                                 history (scd2) and cleans the free-text columns
+#   pipeline     warehouses_keys  a keys pipeline: names warehouses as its target and finds the
+#                                 rows the database hard-deletes (weekly keys snapshot, below)
 #
 # The database stores timestamps without a time zone, as Johannesburg wall-clock time.
 #
@@ -241,5 +243,34 @@ module "inventory_warehouses" {
     cron     = "0 1 * * *"
     mode     = "full"                # a full reload; the only mode a snapshot table runs
     timezone = "Africa/Johannesburg" # the schedule's zone; bronze dates stay UTC
+  }
+}
+
+# --- warehouses_keys: finds the rows the source hard-deletes -------------------------------
+# The database deletes rows from warehouses without recording it, and incremental or full runs
+# of warehouses cannot see a row that is simply gone. A keys pipeline can: it names its target,
+# and a schedule, and nothing else (docs/silver/design.md S13).
+#
+#   bronze  a full landing of only the target's key columns (warehouse_id), with the target's
+#           table, schema, where and backend, on the same data source and ingest pool
+#   silver  tombstones every key that is live in silver.inventory__warehouses and missing from
+#           the snapshot, with the target's key cleaning and snapshot_guard; it writes no table
+#           of its own, and its silver task runs in the target's silver pool, so the two never
+#           write the table at once
+#
+# Rules the target must meet (each is a validation on keys_of): a standard db ingestion with a
+# table (no query), shared-job silver in write mode scd2, and no integer cursor. A key that is
+# recreated comes back through the target's own run. data_source, bronze and silver are taken
+# from the target: setting them here is an error.
+module "inventory_warehouses_keys" {
+  source = "../../modules/pipeline"
+
+  keys_of = module.inventory_warehouses
+  name    = "warehouses_keys" # the bronze folder and DAG inventory__warehouses_keys
+
+  # A keys snapshot is a full landing: mode = "full" is the only mode a keys schedule takes.
+  schedule = {
+    cron = "0 3 * * 0" # weekly, before the week's first nightly warehouses run
+    mode = "full"
   }
 }

@@ -527,7 +527,7 @@ references, never values, so it is safe to show in the Airflow UI.
   different mode per cron).
 - **A silver pool per pipeline.** The silver task runs in pool `silver__<source_id>__<name>` with
   1 slot, so one silver table has one writer at a time, which silver S13 (hard deletes from a keys
-  snapshot) relies on: a keys pipeline's silver task will share its target's pool, so two
+  snapshot) relies on: a keys pipeline's silver task shares its target's pool (the `dags` component's `silver.pool`), so two
   pipelines never write one table at once, which `max_active_runs = 1` per DAG cannot prevent.
   The pipeline module outputs it (`silver_pool`: name, slots, description). It is per pipeline,
   not per source (O8's `silver__<source_id>` pool made unrelated tables wait for each other).

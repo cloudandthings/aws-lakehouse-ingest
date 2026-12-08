@@ -5,8 +5,12 @@
 locals {
   # A keys pipeline (keys_of, docs/silver/design.md S13) takes the data source of its target and
   # derives its bronze and silver from the target's; var.data_source is null then.
-  keys_target = try(var.keys_of.keys_target, null)
-  ds          = try(var.keys_of.keys_target.data_source, var.data_source)
+  keys_target = var.keys_of == null ? null : var.keys_of.keys_target
+  # (Not try(): it turns a value with an unknown part, as a data source's function ARN is before apply, wholly unknown.)
+  ds = one(concat(
+    local.keys_target == null ? [] : [local.keys_target.data_source],
+    var.data_source == null ? [] : [var.data_source],
+  ))
 
   source_id = local.ds.source_id
 

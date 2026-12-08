@@ -436,7 +436,7 @@ accepts only `trim`, `case`, `null_if`, `map`.
 
 ### S13. Hard deletes from a keys snapshot, through a keys pipeline
 
-*Proposed 2026-12-08. The silver side (the keys form) is built; the `keys_of` pipeline is not.* A source that hard-deletes rows and records nothing about it
+*Built (decided 2026-12-08): the silver keys form and the pipeline module's `keys_of`.* A source that hard-deletes rows and records nothing about it
 gets its deletes from a **keys pipeline**: its own `pipeline` block that names only its target
 (`keys_of = module.<pipeline>`) and a schedule (typically weekly). Its bronze is a `full` landing
 of the target's table restricted to the source columns behind the target's silver `key`, with the
