@@ -62,3 +62,8 @@ output "role_trust_principal" {
   description = "Service principal the function role's trust policy names (sts:AssumeRole)."
   value       = "lambda.amazonaws.com"
 }
+
+output "function_arn_static" {
+  description = "The function's ARN built from its name, equal to function_arn but known at plan: what the policy documents (a states role's invoke grant) are built from."
+  value       = local.function_arn_static
+}

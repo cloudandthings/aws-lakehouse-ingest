@@ -290,6 +290,11 @@ run "role_policy_outputs_for_the_iam_repo" {
   }
 
   assert {
+    condition     = output.role_policy_json == aws_iam_role_policy.function[0].policy
+    error_message = "role_policy_json is the document attached to the created role."
+  }
+
+  assert {
     condition     = jsonencode(output.role_managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]) && output.role_trust_principal == "lambda.amazonaws.com"
     error_message = "A VPC function's created role also gets the VPC access managed policy: output beside the document, with the trust principal."
   }
@@ -304,7 +309,7 @@ run "role_policy_outputs_with_a_role_brought_in" {
   }
 
   assert {
-    condition     = length(output.role_managed_policy_arns) == 0
+    condition     = output.role_policy_json != null && length(output.role_managed_policy_arns) == 0
     error_message = "A role brought in without a VPC needs no managed policy."
   }
 }

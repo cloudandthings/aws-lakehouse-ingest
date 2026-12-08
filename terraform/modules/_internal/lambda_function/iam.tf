@@ -45,7 +45,7 @@ data "aws_iam_policy_document" "function" {
   statement {
     sid       = "Logs"
     actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-    resources = concat(["${aws_cloudwatch_log_group.this.arn}:*"], local.shared_log_group_arns)
+    resources = concat(["${local.log_group_arn_static}:*"], local.shared_log_group_arns)
   }
 
   dynamic "statement" {

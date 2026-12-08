@@ -201,6 +201,11 @@ run "loop_drains_the_custom_function" {
   }
 
   assert {
+    condition     = output.custom_ingest_drain_loop_policy_json == aws_iam_role_policy.custom_ingest_drain_loop[0].policy
+    error_message = "The output is the document attached to the created role."
+  }
+
+  assert {
     condition = jsondecode(output.airflow_policy_json).Statement == [
       {
         Sid      = "InvokeIngestion"
@@ -239,6 +244,11 @@ run "no_loop_no_drain_loop_grants" {
   }
 
   assert {
+    condition     = output.custom_ingest_drain_loop_policy_json == null
+    error_message = "Nothing loops: no drain-loop grant to output."
+  }
+
+  assert {
     condition = jsondecode(output.airflow_policy_json).Statement == [{
       Sid      = "InvokeIngestion"
       Effect   = "Allow"
@@ -273,6 +283,19 @@ run "a_brought_in_drain_loop_role_gets_nothing_attached" {
   assert {
     condition     = length(aws_iam_role_policy.custom_ingest_drain_loop) == 0
     error_message = "A role brought in (existing_state_machine_role_arn) is the operator's to grant: nothing is attached to it."
+  }
+
+  assert {
+    condition = jsondecode(output.custom_ingest_drain_loop_policy_json) == {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "InvokeCustomIngestion"
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunction"]
+        Resource = ["arn:aws:lambda:eu-west-1:123456789012:function:vendor-orders-ingest"]
+      }]
+    }
+    error_message = "A looping custom pipeline on a brought-in state machine role outputs the invoke grant as policy JSON, for the IAM repo to add to that role."
   }
 }
 
