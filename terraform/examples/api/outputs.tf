@@ -65,8 +65,11 @@ output "functions" {
 }
 
 output "pools" {
-  description = "Airflow pools to create, name => slots: a data source's ingestions run in its pool (max_concurrency at a time)."
-  value       = { (module.shopfront.pool.name) = module.shopfront.pool.slots }
+  description = "Airflow pools to create, name => slots: a data source's ingestions run in its pool (max_concurrency at a time), each pipeline's silver task in its own pool (one at a time)."
+  value = merge(
+    { (module.shopfront.pool.name) = module.shopfront.pool.slots },
+    { for p in [module.shopfront_orders, module.shopfront_products, module.shopfront_customers, module.shopfront_orders_export] : p.silver_pool.name => p.silver_pool.slots if p.silver_pool != null },
+  )
 }
 
 output "airflow_policies" {

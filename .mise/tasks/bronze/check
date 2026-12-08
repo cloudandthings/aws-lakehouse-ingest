@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+#MISE description="Report what silver would read from one bronze {table, partition_date, mode} folder: completed loads, ignored files and why, rows and columns"
+#USAGE arg "<bronze_root>" help="Bronze root, e.g. s3://lake/bronze or file:///tmp/bronze"
+#USAGE arg "<source_id>" help="The data source's source_id (the bronze dataset)"
+#USAGE arg "<table>" help="The pipeline's name (the bronze table)"
+#USAGE arg "<partition_date>" help="YYYY-MM-DD run date"
+#USAGE arg "<mode>" help="incremental | full | backfill"
+#USAGE flag "--kind <kind>" required=#true help="The data source's kind: api | db (a db full load counts only through a manifest)"
+#USAGE flag "--json" help="Print the report as JSON"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+
+args=("$usage_bronze_root" "$usage_source_id" "$usage_table" "$usage_partition_date" "$usage_mode" --kind "$usage_kind")
+[[ "${usage_json:-false}" == "true" ]] && args+=(--json)
+uv run --quiet python -m bronze.common.check "${args[@]}"

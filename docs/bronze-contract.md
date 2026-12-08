@@ -43,6 +43,10 @@ function must land the same; its own rules are in [Custom ingestion](#custom-ing
 Silver must skip any other file: it belongs to an in-flight or failed load and will be
 picked up later.
 
+These rules are `bronze.common.completeness`: silver's readers, the
+[landing writer and `bronze:check`](#landing-writer-and-bronzecheck) all take them from
+there.
+
 ## Append-only, at-least-once
 
 Bronze is **append-only**. Every resource uses `write_disposition="append"`, and there
@@ -126,9 +130,10 @@ its kind cannot handle, and a custom function must land **exactly what the stand
 function of its kind would land** for the same table: the same paths, files, rows,
 completeness markers and manifests. Nothing else may differ. Silver and the DAG cannot
 tell the difference and do not try: silver reads the table with its data source's
-`kind` reader, whoever wrote it. The rules below are the whole contract; the modules
-build nothing for the function and ship no helper, base image or checker, so following
-them is the author's job.
+`kind` reader, whoever wrote it. The rules below are the whole contract. The modules
+build nothing for the function and ship no base image; the
+[landing writer and `bronze:check`](#landing-writer-and-bronzecheck) land a load by these
+rules and show what silver would read of it.
 
 A pipeline declares it with `bronze = { custom = { function_arn, timeout_s, config } }` (or, for an existing state machine, `{ state_machine_arn, timeout_min, config }`: the DAG starts an execution with the same event as its input, deferred, and a succeeded execution is a finished ingestion; draining and retries are the state machine's, so `loop = true` is rejected)
 (see [terraform.md](terraform.md)). Below, `<name>` is the pipeline's `name` (the
@@ -212,3 +217,36 @@ networking and reserved concurrency are the author's. `page_size` and `windows` 
 paged-snapshot and windowed-backfill state machines) need the standard function and are
 rejected on a custom pipeline. For a `state_machine_arn` the grants are `states:StartExecution` on it and
 `states:DescribeExecution` on its executions; its role and everything it calls are the author's.
+
+### Landing writer and `bronze:check`
+
+**The landing writer** (`bronze.common.landing.land`, pyarrow and fsspec only, no dlt)
+lands one load by the rules above: give it the event's `bronze_root`, `source_id`, `table`,
+`mode` and `partition_date`, the data source's `kind`, and the rows as Arrow tables (one
+data file each; a generator is written as it yields). It writes the data files, then the
+`_dlt_loads` entry, then, for a db `full` load, a manifest listing the load, and returns
+the `load_id` for the response's `load_ids`. If the rows raise midway, the load writes no
+entry and no manifest, so silver ignores its files. The writer checks paths and markers,
+not columns: the rows must already be the kind's. A db snapshot made of several loads
+(one per invocation, say) lands each with `manifest=False`, then lists them all with
+`write_manifest(bronze_root, source_id, table, new_snapshot_id(now), load_ids)` once every
+one has landed, as bronze_db's `finalize` does. Packaging it (`src/bronze/common/` copied into the
+function's zip, with pyarrow and fsspec, plus s3fs for S3) is the author's job.
+
+```python
+from bronze.common.landing import land
+
+landed = land(event["bronze_root"], event["source_id"], event["table"], tables,
+              kind="db", mode=event["mode"], partition_date=event["partition_date"])
+return {"load_ids": [landed.load_id], "time_limited": False, "cut_short": False}
+```
+
+**`mise run bronze:check`** reports what silver would read from one
+`{table, partition_date, mode}` folder, with the same completeness rules: the completed
+loads, each ignored file and why (a bad name, no `_dlt_loads` entry, no manifest), the row
+count, and the columns with their Arrow types. Use it to explain a silver run that found
+nothing to do.
+
+```sh
+mise run bronze:check s3://lake/bronze core_banking transactions 2026-11-20 full --kind db   # --json for JSON
+```
