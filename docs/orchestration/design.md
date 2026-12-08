@@ -233,8 +233,8 @@ per pipeline.
 - The repo scaffolds `deploy/airflow/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
   (owner, retries; Terraform names the pools) and the `ingest_needed` and `ingest_route`
   callables (`lake_airflow.py`); `lake_platform` uploads those to `dag_bucket`/`dag_prefix` with each
-  release. The loader puts its own folder on `sys.path`, so the prefix may be a subfolder of a shared
-  DAG folder (the platform's real layout is unknown; this is a default to refactor).
+  release. The loader (and each custom DAG file, which Airflow parses on its own) puts its own folder on
+  `sys.path`, so the prefix may be a subfolder of a shared DAG folder (the platform's real layout is unknown; this is a default to refactor).
 - Terraform outputs an **IAM policy document** for the Airflow role, which lives outside
   this repo: `lambda:InvokeFunction` on the pipeline Lambdas, `states:StartExecution` /
   `DescribeExecution` on its state machines, `glue:StartJobRun` / `GetJobRun` /
@@ -538,10 +538,11 @@ references, never values, so it is safe to show in the Airflow UI.
   and one DAG with a combined timetable (an Airflow DAG has one schedule; its runs cannot carry a
   different mode per cron).
 - **A silver pool per pipeline.** The silver task runs in pool `silver__<source_id>__<name>` with
-  1 slot, so one silver table has one writer at a time, which silver S13 (hard deletes from a keys
+  1 slot and `include_deferred = true` (the task defers its Glue wait; without it a deferred task
+  frees its slot and a second MERGE could start), so one silver table has one writer at a time, which silver S13 (hard deletes from a keys
   snapshot) relies on: a keys pipeline's silver task shares its target's pool (the `dags` component's `silver.pool`), so two
   pipelines never write one table at once, which `max_active_runs = 1` per DAG cannot prevent.
-  The pipeline module outputs it (`silver_pool`: name, slots, description). It is per pipeline,
+  The pipeline module outputs it (`silver_pool`: name, slots, include_deferred, description). It is per pipeline,
   not per source (O8's `silver__<source_id>` pool made unrelated tables wait for each other).
   `airflow.silver_pool` (an optional shared pool) is removed. *Considered:* no pool, leaning on
   `max_active_runs = 1` (it serialises one DAG, not two DAGs writing one table).
@@ -867,18 +868,18 @@ bucket and DAG prefix, VPC, subnets and security groups, secret ARNs, the image 
 pipeline's main and trigger DAGs (and on a custom DAG's arguments, `pipeline_dag_args`). It sets the state
 at creation only; Airflow keeps a DAG's pause state afterwards.
 
-Delivery is mise tasks, which the client's workflows call:
+Delivery is mise tasks, which the client's CI/CD calls:
 
 - `release:build --env`: the deterministic Glue zip (one unversioned path, so a plan changes it
   only when its content changes) and both images, pushed to that environment's ECR, tagged by
-  commit and pinned by digest (O18).
+  commit and pinned by digest (O18). It fails on stale lock files (`lock:check`) rather than
+  regenerating them: a release builds what was committed.
 - `deploy:plan --env`, `deploy:apply --env`; `deploy:bootstrap --env`, the one-off first apply
   that creates the platform before its images exist.
-- Branches: PRs to `master` plan dev and a push to `master` applies dev. `master` reaches
-  `production-release` by PR, which plans prod. release-please runs with
-  `target-branch: production-release` (`simple` strategy, `version.txt`, so `uv.lock` is never
-  touched); **only its "release created" event deploys prod**. Nothing reads the version, and
-  `version.txt` and `CHANGELOG.md` change only on `production-release`.
+- **The branch and release flow is the client's CI/CD, not this repo's.** Their pipelines, in
+  their own repository, decide which branch or release plans and applies which environment and
+  call the tasks above with `--env`. This repo ships no deploy workflow, no release tooling and no
+  version file; its own CI (`.github/workflows/ci.yml`) only tests pull requests and `main`.
 
 *Considered:*
 
@@ -887,10 +888,13 @@ Delivery is mise tasks, which the client's workflows call:
   breaks "one file per source".
 - **A starter root under `terraform/live/`.** Rejected by decision: the client forks this repo,
   so `terraform/` is the root.
-- **Deploying prod on every push to `production-release`.** Rejected: a prod deploy should
-  always be a named release, and a master merge should be reviewable there before it ships.
-- **Version-stamped artifact paths** from the release-please version. Rejected by decision: no
-  build step relies on the release version.
+- **Deploy workflows, release tooling and a branch model in this repo.** Rejected by decision
+  (scope change, 2026-12-08): they are the client's CI/CD, bound to their accounts, credentials and
+  branch rules; the tasks keep every Terraform and ECR step out of those pipelines, so the client
+  can change their flow without changing this repo.
+- **Version-stamped artifact paths.** Rejected by decision: no build step relies on a release
+  version; images are tagged by commit and pinned by digest, and the Glue zip changes only with
+  its content.
 
 *Evidence:* *decision* (the client's release flow and accounts, 2026-12-08 grilling).
 

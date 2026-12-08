@@ -31,8 +31,10 @@ output "inventory_handoff" {
 ```
 
 Per pipeline, `custom_ingest_role_policy_json`, `custom_ingest_drain_loop_policy_json` and the
-pipeline's own `airflow_policy_json` are separate outputs. The platform has `glue_role_policy_json`,
-`maintenance_role_policy_json` and `platform_airflow_policy_json`.
+pipeline's own `airflow_policy_json` are separate outputs. The root (`terraform/outputs.tf`) outputs
+the platform's `glue_role_policy_json` and `glue_role_trust_principal`,
+`maintenance_role_policy_json` and `maintenance_role_trust_principal`, and
+`platform_airflow_policy_json`, beside the ECR repository URLs.
 
 ## Order of work
 

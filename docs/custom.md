@@ -95,7 +95,7 @@ quarantine.
 2. Set `silver = { custom = { script = "...", config = {...} } }` on the pipeline. The optional
    `glue_version`, `worker_type`, `number_of_workers`, `timeout_min`, `connections` and
    `max_concurrency` size the job; each defaults to the lake's Glue default (60 minutes
-   timeout). The DAG waits for `timeout_min`. An `--extra-py-files` in `arguments` is appended
+   timeout), except `max_concurrency`, which defaults to 2 (one table, one writer at a time). The DAG waits for `timeout_min`. An `--extra-py-files` in `arguments` is appended
    after `silver_glue.zip`, never replacing it.
 3. Test it the way [silver tests](testing.md) run `silver.job.main`: land bronze with the
    writer, run your script with the arguments (`mise run silver:args` prints them), read the
@@ -112,7 +112,9 @@ beside it.
 
 1. Copy [`templates/custom/dag.py`](../templates/custom/dag.py). `pipeline_dag_args(SPEC)`
    gives the DAG its id, schedule, params and defaults; `pipeline_tasks(dag, SPEC)` builds the
-   standard tasks and returns them by id, so you can add yours around them.
+   standard tasks and returns them by id, so you can add yours around them. Keep the lines that
+   put the file's own folder on `sys.path` before `import lake_airflow`: Airflow parses each DAG
+   file on its own, and the prefix may be a subfolder of a shared DAG folder.
 2. Set `dag = { custom = "<path to your file>" }` on the pipeline. The DAG id must stay
    `<source_id>__<name>` and the file holds no other DAG; `extra_schedules` are not available
    beside it.

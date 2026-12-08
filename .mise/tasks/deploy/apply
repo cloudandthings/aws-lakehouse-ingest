@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #MISE description="Terraform apply for one environment (init against its backend, then apply with its var file and the image tag)"
-#USAGE flag "--env <env>" help="Environment: terraform/env/<env>.tfvars and <env>.s3.tfbackend"
+#USAGE flag "--env <env>" required=#true help="Environment: terraform/env/<env>.tfvars and <env>.s3.tfbackend"
 #USAGE flag "-t --tag <tag>" help="Image tag the functions run (default <commit date>-<short sha> of HEAD)" env="IMAGE_TAG"
 #USAGE flag "--auto-approve" help="Apply without the confirmation prompt (CI)"
 #USAGE flag "--dry-run" help="Print the commands without running them"

@@ -843,3 +843,37 @@ def test_every_example_dag_loads_from_a_nested_subfolder(with_airflow, tmp_path,
         needed = [t for t in dag.tasks if t.task_id == "ingest_needed"]
         for task in needed:
             assert Path(task.python_callable.__code__.co_filename) == nested / "lake_airflow.py"
+
+
+CUSTOM_DAG_FILES = {
+    "fixture": ROOT / "tests" / "fixtures" / "dags" / "custom_dag.py",
+    "template": ROOT / "templates" / "custom" / "dag.py",
+    "example": ROOT / "terraform" / "examples" / "api" / "dags" / "shopfront__products.py",
+}
+
+
+@pytest.mark.airflow
+@pytest.mark.parametrize("which", sorted(CUSTOM_DAG_FILES))
+def test_a_custom_dag_loads_from_a_nested_subfolder(with_airflow, tmp_path, monkeypatch, which):
+    """A custom DAG file beside the scaffolding two levels down a shared DAG folder, parsed on its own as
+    the DAG processor parses each file (lake_dags.py has not put the folder on sys.path): it must
+    still import lake_airflow, the copy beside it."""
+    from airflow.dag_processing.dagbag import BundleDagBag
+
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if Path(p).resolve() != ROOT / "deploy" / "airflow"])
+    monkeypatch.delitem(sys.modules, "lake_airflow", raising=False)
+    root = tmp_path / "shared_dags"
+    nested = root / "teams" / "lake"
+    nested.mkdir(parents=True)
+    for name in ("lake_airflow.py", "defaults.yml"):
+        (nested / name).write_text((ROOT / "deploy" / "airflow" / name).read_text())
+    dag_file = nested / "vendor__orders_custom.py"
+    dag_file.write_text(CUSTOM_DAG_FILES[which].read_text())
+    (nested / "vendor__orders_custom.json").write_text(
+        (ROOT / "tests" / "fixtures" / "dags" / "vendor__orders_custom.json").read_text())
+
+    bag = BundleDagBag(dag_folder=dag_file, bundle_path=root)
+
+    assert bag.import_errors == {}
+    dag = bag.dags["vendor__orders_custom"]
+    assert Path(dag.get_task("ingest_needed").python_callable.__code__.co_filename) == nested / "lake_airflow.py"

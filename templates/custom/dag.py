@@ -6,11 +6,19 @@ Terraform uploads this file as <dag_prefix>/<source_id>__<name>.py and writes th
 <source_id>__<name>, which `pipeline_dag_args` takes from the spec. The guide is docs/custom.md.
 """
 
+import sys
 from pathlib import Path
 
-import lake_airflow
 from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import DAG
+
+# The DAG prefix may be a subfolder of a shared DAG folder, and Airflow parses this file on its own:
+# put its folder on sys.path so `import lake_airflow` finds the copy beside it.
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import lake_airflow  # noqa: E402
 
 SPEC = Path(__file__).with_suffix(".json")
 

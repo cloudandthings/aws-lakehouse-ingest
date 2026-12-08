@@ -6,11 +6,19 @@ done, so ingest waits for it. Terraform uploads this file as dags/shopfront__pro
 it is called here) and the spec as dags/shopfront__products.json.
 """
 
+import sys
 from pathlib import Path
 
-import lake_airflow
 from airflow.providers.amazon.aws.sensors.s3 import S3KeySensor
 from airflow.sdk import DAG
+
+# The DAG prefix may be a subfolder of a shared DAG folder, and Airflow parses this file on its own:
+# put its folder on sys.path so `import lake_airflow` finds the copy beside it.
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import lake_airflow  # noqa: E402
 
 SPEC = Path(__file__).with_suffix(".json")
 

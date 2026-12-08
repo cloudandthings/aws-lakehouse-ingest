@@ -49,7 +49,13 @@ quarantine writer rather than reimplement them. Its Glue settings (`glue_version
 `timeout_min`, `connections`, `max_concurrency`) are optional on `silver.custom` and default to the
 shared job's (timeout 60 minutes), since a custom job's config is its script's own and cannot
 carry `glue.timeout_min` as the shared job's runs do (S9); the DAG's wait follows `timeout_min`
-(O17). A custom `--extra-py-files` is appended after `silver_glue.zip`, never replacing it.
+(O17). The exception is `max_concurrency`, which defaults to **2**, not the shared job's
+`silver_job_max_concurrent_runs` (20): that value sizes a job every config-driven table runs
+through at once, while a custom job serves one table, whose writes the 1-slot silver pool
+already serialises. 2 allows a run plus one straggler (a Glue run still going after the DAG's
+wait gave up and its retry started); more would only let a stuck table pile up runs. *Considered:*
+carrying the shared value on the `lake` object as the default. Rejected: it couples a one-table
+job's cap to the shared job's fan-out, so raising one would silently raise the other. A custom `--extra-py-files` is appended after `silver_glue.zip`, never replacing it.
 
 Where config stops and a custom job starts is set out in S12.
 
@@ -456,7 +462,7 @@ cleaning, `snapshot_guard`), so the operator cannot make the two disagree.
   never held is ignored; a null key is ignored and counted in the job summary. If the source
   keeps a recreated key's old cursor value, the key stays deleted (documented).
 - **One writer at a time.** Every pipeline's silver task runs in a size-1 Airflow pool
-  `silver__<source_id>__<name>`; a keys pipeline's silver task takes its target's pool. Two MERGE
+  `silver__<source_id>__<name>` that counts deferred tasks (the Glue wait is deferred); a keys pipeline's silver task takes its target's pool. Two MERGE
   commits on one Iceberg table can fail with a `ValidationException` that commit retries
   (S6) do not cover.
 - The load-id comparison of S8 holds across the two pipelines: both pipelines' load ids are

@@ -89,11 +89,12 @@ output "silver_table" {
 }
 
 output "silver_pool" {
-  description = "The Airflow pool the pipeline's silver task runs in (null without silver, and for a keys pipeline, whose task runs in its target's pool): name silver__<source_id>__<name>, slots 1 (one writer per silver table, docs/silver/design.md S13), description. Create it in Airflow with these settings."
+  description = "The Airflow pool the pipeline's silver task runs in (null without silver, and for a keys pipeline, whose task runs in its target's pool): name silver__<source_id>__<name>, slots 1 (one writer per silver table, docs/silver/design.md S13), include_deferred (true: a deferred Glue wait holds its slot), description. Create it in Airflow with these settings."
   value = local.keys_target != null || (local.silver_config == null && local.custom_silver == null) ? null : {
-    name        = local.silver_pool_name
-    slots       = 1
-    description = "Silver writes of ${local.source_id}__${var.name}: one at a time."
+    name             = local.silver_pool_name
+    slots            = 1
+    include_deferred = true
+    description      = "Silver writes of ${local.source_id}__${var.name}: one at a time."
   }
 }
 
