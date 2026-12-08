@@ -11,6 +11,8 @@ Target: Airflow 3.2 with `apache-airflow-providers-amazon` (9.41.0 or later) and
 been loaded into a local `DagBag` only, not run on a real Airflow yet (spike SP2,
 [open-items.md](../open-items.md)).
 
+What the Airflow platform provides once, and does for each new data source, is on [../handoff.md](../handoff.md).
+
 ## Deploying the scaffolding
 
 `lake_platform` uploads the three files in `deploy/airflow/` to `dag_bucket`/`dag_prefix` (default

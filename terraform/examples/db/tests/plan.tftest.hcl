@@ -128,6 +128,11 @@ run "plan" {
   }
 
   assert {
+    condition     = output.inventory_handoff.pool.name == "ingest__inventory" && output.inventory_handoff.airflow_policy_json == output.airflow_policies.inventory
+    error_message = "The example reads handoff: the pool, the pool and the Airflow policy."
+  }
+
+  assert {
     condition     = toset(keys(output.airflow_policies)) == toset(["inventory", "platform"])
     error_message = "Policies: the data source's (function and state machines) and the platform's (shared silver and maintenance jobs)."
   }

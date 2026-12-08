@@ -147,7 +147,9 @@ Airflow with these settings), `lake`, `client` / `connection`, `dag_bucket`, `da
 `tags`. Pass the module itself: `data_source = module.<source_id>`. Also `grants`, `state_machine_role_arn`,
 `security_group_ids` (db: allow them in the database's ingress; the parallel function has its own) and
 `airflow_policy_json`, the policy the Airflow role needs for the data source's shared function and state
-machines (null without a connection).
+machines (null without a connection). `handoff` gathers what the IAM and Airflow repos need for the data
+source (both role policies and trust principals, the pool, the Airflow policy, `secret_ids`,
+`security_group_ids`); see [docs/handoff.md](../docs/handoff.md).
 
 ### `pipeline`
 

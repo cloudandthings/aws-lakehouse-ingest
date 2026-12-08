@@ -456,3 +456,27 @@ run "no_pool_file_without_a_dag_bucket" {
     error_message = "Without a dag_bucket nothing is written."
   }
 }
+
+run "handoff_holds_what_the_other_repos_need" {
+  command = plan
+
+  assert {
+    condition = (
+      output.handoff.function_role.policy_json == output.function_role_policy_json
+      && output.handoff.function_role.trust_principal == "lambda.amazonaws.com"
+      && output.handoff.state_machine_role.policy_json == output.state_machine_role_policy_json
+      && output.handoff.state_machine_role.trust_principal == "states.amazonaws.com"
+    )
+    error_message = "handoff holds both role policies and their trust principals."
+  }
+
+  assert {
+    condition     = output.handoff.pool == { name = "ingest__vendor", slots = 2, include_deferred = true } && output.handoff.airflow_policy_json == output.airflow_policy_json
+    error_message = "handoff holds the ingest pool and the Airflow policy JSON."
+  }
+
+  assert {
+    condition     = jsonencode(output.handoff.secret_ids) == jsonencode(["ingest/vendor", "ingest/vendor-tenant"]) && length(output.handoff.security_group_ids) == 0
+    error_message = "handoff holds the client's secret ids; an api function has no security groups."
+  }
+}

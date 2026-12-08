@@ -89,6 +89,11 @@ output "pools" {
   )
 }
 
+output "shopfront_handoff" {
+  description = "Everything the IAM and Airflow repos need for the shopfront data source in one object (docs/handoff.md): role policies and trust principals, the ingest pool, the Airflow policy, the secret ids that must exist (an api function has no security groups). A new data source adds one output like this."
+  value       = module.shopfront.handoff
+}
+
 output "airflow_policies" {
   description = "IAM policy per data source, per pipeline with a custom Glue job or custom ingestion, and for the platform's Glue jobs (the shared silver job and the maintenance job), to attach to the Airflow role, which lives outside this repo."
   value = {

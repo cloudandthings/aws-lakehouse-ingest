@@ -333,6 +333,8 @@ with the role's trust principal beside it:
 | Package function role (`bronze.custom.package.role_arn`), `pipeline` | `custom_ingest_role_policy_json` | `lambda.amazonaws.com` |
 | Drain loop's grant on a custom function, `pipeline` | `custom_ingest_drain_loop_policy_json`: add it to the state machine role (a created one has it already); null unless a schedule loops | |
 
+Each `data_source` also outputs `handoff`, which gathers its items; the order of work and the deployer's permissions (`iam:PassRole`, the VPC access policy before the first apply) are on [handoff.md](handoff.md).
+
 The IAM repo attaches these to the roles it owns and passes the roles' ARNs back as
 `existing_*_role_arn`. The module output `grants` lists the S3 prefixes, secrets and KMS
 keys the function role's document is derived from. Like the Lambda S3 action set, the
