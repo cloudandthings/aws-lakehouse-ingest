@@ -76,13 +76,12 @@ variable "dag_prefix" {
 }
 
 variable "airflow" {
-  description = "DAG settings. silver_pool: the silver task's pool (default none)."
+  description = "DAG settings."
   type = object({
     start_date             = optional(string, "2026-01-01")
     tags                   = optional(list(string), [])
     ingest_needed_callable = optional(string, "lake_airflow.ingest_needed")
     ingest_route_callable  = optional(string, "lake_airflow.ingest_route")
-    silver_pool            = optional(string)
     ingest_timeout_min     = optional(number, 720)
     aws_conn_id            = optional(string)
   })

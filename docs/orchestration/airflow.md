@@ -35,8 +35,9 @@ For each data source and pipeline also:
   `include_deferred` of the data_source module's `pool` output (the examples output `pools`).
   Every ingestion task of every pipeline of the data source runs in it (a drain loop or a state
   machine holds its slot while deferred), so `max_concurrency` bounds how many run against the
-  source at once. Silver tasks have no pool unless `airflow.silver_pool` names one: a pipeline's
-  `max_active_runs = 1` already serialises its own silver.
+  source at once. Each pipeline with silver also has its own **silver pool**
+  `silver__<source_id>__<name>` (1 slot: one writer per silver table), from the pipeline module's
+  `silver_pool` output (the examples' `pools` output lists them too); create it as well.
 - attach the `airflow_policy_json` outputs (the data source's, and a pipeline's own when it has custom
   ingestion or a custom Glue job) and `lake_platform`'s `platform_airflow_policy_json` (the shared
   silver job every standard silver task runs, and the maintenance job) to the Airflow role

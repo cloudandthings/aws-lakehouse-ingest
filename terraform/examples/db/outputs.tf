@@ -55,8 +55,11 @@ output "function_security_group_ids" {
 }
 
 output "pools" {
-  description = "Airflow pools to create, name => slots: a data source's ingestions run in its pool (max_concurrency at a time)."
-  value       = { (module.inventory.pool.name) = module.inventory.pool.slots }
+  description = "Airflow pools to create, name => slots: a data source's ingestions run in its pool (max_concurrency at a time), each pipeline's silver task in its own pool (one at a time)."
+  value = merge(
+    { (module.inventory.pool.name) = module.inventory.pool.slots },
+    { for p in [module.inventory_stock_movements, module.inventory_warehouses] : p.silver_pool.name => p.silver_pool.slots if p.silver_pool != null },
+  )
 }
 
 output "airflow_policies" {

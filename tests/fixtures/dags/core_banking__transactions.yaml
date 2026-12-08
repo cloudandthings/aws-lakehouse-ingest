@@ -172,6 +172,7 @@
     - "__type__": "airflow.sdk.Asset"
       "name": "silver.core_banking__transactions"
       "uri": "iceberg://glue_catalog/silver/core_banking__transactions"
+    "pool": "silver__core_banking__transactions"
     "resume_glue_job_on_retry": true
     "run_job_kwargs":
       "NumberOfWorkers": 4
