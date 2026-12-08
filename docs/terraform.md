@@ -107,6 +107,7 @@ just `terraform apply`.
 |---|---|
 | Add a table | Add a `pipeline` block for it (bronze, silver, schedule); apply |
 | Change when something runs | Edit the pipeline's `schedule` or `extra_schedules`; apply |
+| Size or time a custom silver job | Set `silver.custom`'s optional `glue_version`, `worker_type`, `number_of_workers`, `timeout_min`, `connections` or `max_concurrency` (defaults: the lake's Glue defaults, 60 minutes, 2 runs); the DAG waits for `timeout_min`. A `--extra-py-files` in its `arguments` is appended after `silver_glue.zip` |
 | Change silver columns | Edit the pipeline's `silver`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
 | Add a data source | Add a `<source_id>.tf` file with its `data_source` block and its pipelines; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
 | Reset a table's cursor | Use a new pipeline `name` ([deployment.md](deployment.md#operations)); never delete bronze objects |

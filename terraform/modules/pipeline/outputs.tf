@@ -73,7 +73,7 @@ output "silver_pool" {
 }
 
 output "silver_job" {
-  description = "The pipeline's custom silver Glue job (null unless silver.custom): name, arn, role_arn, script_location, default_arguments, max_retries and max_concurrent_runs."
+  description = "The pipeline's custom silver Glue job (null unless silver.custom): name, arn, role_arn, script_location, default_arguments, max_retries, max_concurrent_runs, glue_version, worker_type, number_of_workers, timeout (minutes) and connections."
   value = one([for j in module.custom_silver_job : {
     name                = j.name
     arn                 = j.arn
@@ -82,6 +82,11 @@ output "silver_job" {
     default_arguments   = j.default_arguments
     max_retries         = j.max_retries
     max_concurrent_runs = j.max_concurrent_runs
+    glue_version        = j.glue_version
+    worker_type         = j.worker_type
+    number_of_workers   = j.number_of_workers
+    timeout             = j.timeout
+    connections         = tolist(j.connections)
   }])
 }
 

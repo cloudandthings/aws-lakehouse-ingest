@@ -576,9 +576,10 @@ the variable it is about (O14):
 - **`silver.config`'s `source_id`, `table` and `kind` are filled in** from the data source and the
   pipeline's `name`; given, they must match. They are fixed by where the pipeline sits, so writing
   them could only disagree.
-- **A custom silver job's timeout is 60 minutes**, carried over from the per-source custom job
-  (and the shared job's definition). The shared job's runs override it per config
-  (`glue.timeout_min`, S9); a custom job's runs do not, since its config is the script's own.
+- **A custom silver job's timeout is `silver.custom.timeout_min`**, default 60 minutes (the
+  shared job's definition). The shared job's runs override it per config (`glue.timeout_min`, S9);
+  a custom job's config is the script's own, so its timeout is a `silver.custom` attribute, and
+  the DAG's wait is derived from it as for the shared job.
 
 #### Custom ingestion: a supplied function, state machine or zip
 
