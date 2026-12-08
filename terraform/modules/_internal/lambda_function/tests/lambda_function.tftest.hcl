@@ -281,3 +281,30 @@ run "zip_needs_hash_handler_runtime" {
 
   expect_failures = [var.zip_path]
 }
+
+run "role_policy_outputs_for_the_iam_repo" {
+  command = plan
+
+  variables {
+    vpc_config = { subnet_ids = ["subnet-1"], security_group_ids = ["sg-1"] }
+  }
+
+  assert {
+    condition     = jsonencode(output.role_managed_policy_arns) == jsonencode(["arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"]) && output.role_trust_principal == "lambda.amazonaws.com"
+    error_message = "A VPC function's created role also gets the VPC access managed policy: output beside the document, with the trust principal."
+  }
+}
+
+run "role_policy_outputs_with_a_role_brought_in" {
+  command = plan
+
+  variables {
+    create_function_role       = false
+    existing_function_role_arn = "arn:aws:iam::123456789012:role/platform/bronze-fn"
+  }
+
+  assert {
+    condition     = length(output.role_managed_policy_arns) == 0
+    error_message = "A role brought in without a VPC needs no managed policy."
+  }
+}

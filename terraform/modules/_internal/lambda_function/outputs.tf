@@ -47,3 +47,18 @@ output "reserved_concurrency" {
   description = "The function's reserved concurrency (null: unreserved)."
   value       = aws_lambda_function.this.reserved_concurrent_executions == -1 ? null : aws_lambda_function.this.reserved_concurrent_executions
 }
+
+output "role_policy_json" {
+  description = "The policy document of the function's role (logs, the data prefixes, secrets, keys), the same one a created role has attached, output whether or not the role is created."
+  value       = data.aws_iam_policy_document.function.json
+}
+
+output "role_managed_policy_arns" {
+  description = "Managed policies a created role gets beside the document (the VPC access policy for a VPC function), for the IAM repo to attach to a role it manages."
+  value       = var.vpc_config != null ? ["arn:${local.partition}:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"] : []
+}
+
+output "role_trust_principal" {
+  description = "Service principal the function role's trust policy names (sts:AssumeRole)."
+  value       = "lambda.amazonaws.com"
+}
