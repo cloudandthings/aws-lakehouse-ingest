@@ -25,7 +25,7 @@ beside them. Terraform then:
 | DAGs | `<source_id>__<name>` (main), `<source_id>__<name>__<key>` per extra schedule |
 | DAG file | `dags/<source_id>__<name>.yaml` |
 | Airflow pool | `ingest__<source_id>` (`max_concurrency` slots: ingestions at once against the data source) |
-| Airflow silver pool | `silver__<source_id>__<name>` (1 slot: one silver writer per table; the pipeline's `silver_pool` output) |
+| Airflow silver pool | `silver__<source_id>__<name>` (1 slot: one silver writer per table; the pipeline's `silver_pool` output; a keys pipeline's task uses its target's) |
 | dlt pipeline name | `<source_id>__<name>` (derived) |
 | Lambda | `bronze-api-<source_id>` / `bronze-db-<source_id>` (underscores become dashes); a custom `package` deploys `ingest-<source_id>-<name>` |
 
@@ -107,6 +107,7 @@ just `terraform apply`.
 | Change | What to do |
 |---|---|
 | Add a table | Add a `pipeline` block for it (bronze, silver, schedule); apply |
+| Find rows a source hard-deletes | Add a keys pipeline for the table: a `pipeline` block with `name`, `keys_of = module.<pipeline>` and a `full` schedule (weekly); apply ([below](#a-keys-pipeline-hard-deletes)) |
 | Change when something runs | Edit the pipeline's `schedule` or `extra_schedules`; apply |
 | Size or time a custom silver job | Set `silver.custom`'s optional `glue_version`, `worker_type`, `number_of_workers`, `timeout_min`, `connections` or `max_concurrency` (defaults: the lake's Glue defaults, 60 minutes, 2 runs); the DAG waits for `timeout_min`. A `--extra-py-files` in its `arguments` is appended after `silver_glue.zip` |
 | Change silver columns | Edit the pipeline's `silver`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
@@ -114,6 +115,40 @@ just `terraform apply`.
 | Add a data source | Add a `<source_id>.tf` file with its `data_source` block and its pipelines; apply; then do the [after-apply](#after-apply-outside-terraform) steps for it |
 | Reset a table's cursor | Use a new pipeline `name` ([deployment.md](deployment.md#operations)); never delete bronze objects |
 | New code version | Build and push an image with a new tag; apply with that tag |
+
+## A keys pipeline: hard deletes
+
+A source that deletes rows and records nothing about it leaves no trace for incremental or full
+runs: the row just stops appearing. A **keys pipeline** finds those rows by comparing a cheap
+snapshot of the table's keys with silver ([silver/design.md S13](silver/design.md#s13-hard-deletes-from-a-keys-snapshot-through-a-keys-pipeline)).
+It is a `pipeline` block that names its target and a schedule, and nothing else:
+
+```hcl
+module "inventory_warehouses_keys" {
+  source   = "../../modules/pipeline"
+  keys_of  = module.inventory_warehouses
+  name     = "warehouses_keys"
+  schedule = { cron = "0 3 * * 0", mode = "full" }
+}
+```
+
+Everything else is derived from the target, so the two cannot disagree:
+
+- **Data source and ingest pool**: the target's.
+- **Bronze**: a standard db table entry with the target's `table`, `schema`, `where`, `backend` and
+  `primary_key`, and `columns` set to the source columns behind the target's silver `key`. It has no
+  cursor, so every run is a `full` landing of the keys.
+- **Silver**: the [keys form](silver/configuration.md#the-keys-form-deletes_of) (`deletes_of` is the
+  target): the target's key columns with their cleaning, and its `snapshot_guard`. It tombstones every
+  key live in the target's silver table and missing from the snapshot. It creates no table of its own.
+- **Silver pool**: the silver task runs in the target's pool `silver__<source_id>__<target>`, so the two
+  pipelines never write that table at once. The keys pipeline's own `silver_pool` output is null.
+
+`data_source`, `bronze` and `silver` beside `keys_of` are errors. The target must be a standard db
+ingestion with a table (not a `query`, not `bronze.custom`), with shared-job silver in write mode `scd2`
+(not `silver.custom`), and without an integer cursor; each rule is a validation on `keys_of` that names
+the reason. Its schedules and `extra_schedules` accept only mode `full`, with no `page_size`, `windows`
+or `loop`. A key that is recreated comes back through the target's own incremental run.
 
 ## Checking without AWS
 

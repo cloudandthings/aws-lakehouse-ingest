@@ -80,7 +80,7 @@ run "plan" {
   }
 
   assert {
-    condition     = toset(keys(output.dags)) == toset(["inventory__stock_movements", "inventory__warehouses", "iceberg_maintenance"])
+    condition     = toset(keys(output.dags)) == toset(["inventory__stock_movements", "inventory__warehouses", "inventory__warehouses_keys", "iceberg_maintenance"])
     error_message = "One DAG file per table, plus the platform's maintenance DAG."
   }
 
@@ -105,6 +105,21 @@ run "plan" {
   assert {
     condition     = jsondecode(output.silver_configs.inventory.warehouses).source_id == "inventory" && jsondecode(output.silver_configs.inventory.warehouses).kind == "db"
     error_message = "source_id, table and kind are filled into each silver config."
+  }
+
+  assert {
+    condition = (
+      jsondecode(output.silver_configs.inventory.warehouses_keys).deletes_of == "warehouses"
+      && jsondecode(output.silver_configs.inventory.warehouses_keys).key == ["warehouse_id"]
+      && jsondecode(output.configs.inventory__warehouses_keys).tables[0].columns == ["warehouse_id"]
+      && !contains(keys(jsondecode(output.configs.inventory__warehouses_keys).tables[0]), "cursor")
+    )
+    error_message = "The keys pipeline derives its bronze (the target's table, only its key column, no cursor) and its silver (the keys form over the target) from warehouses."
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dags.inventory__warehouses_keys).inventory__warehouses_keys.tasks : t.pool if t.task_id == "silver__warehouses_keys"] == ["silver__inventory__warehouses"]
+    error_message = "The keys pipeline's silver task runs in its target's silver pool."
   }
 
   assert {
