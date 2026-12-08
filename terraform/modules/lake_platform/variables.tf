@@ -146,6 +146,12 @@ variable "airflow" {
   default = {}
 }
 
+variable "schedules_enabled" {
+  description = "false creates every generated DAG (the maintenance DAG here, the pipelines' through the lake output) paused (is_paused_upon_creation): for dev, where nothing should run on a schedule until someone unpauses it. It only sets the state at creation; Airflow keeps a DAG's later pause state."
+  type        = bool
+  default     = true
+}
+
 variable "glue_artifacts_dir" {
   description = "Directory holding `mise run silver:package` output (silver_glue.zip, silver_job.py, maintenance_job.py), uploaded to <artifacts_prefix>/glue/. Required while a job is on. Relative paths resolve against the directory Terraform runs in: prefer path.root-based or absolute paths."
   type        = string

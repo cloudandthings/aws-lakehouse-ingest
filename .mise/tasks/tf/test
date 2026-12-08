@@ -8,7 +8,7 @@ status=0
 shopt -s nullglob
 # modules/*/ also matches modules/_internal/ itself, which holds only folders: a directory
 # without .tf files is not a module, so skip it.
-for dir in terraform/modules/*/ terraform/modules/_internal/*/ terraform/examples/*/; do
+for dir in terraform/ terraform/modules/*/ terraform/modules/_internal/*/ terraform/examples/*/; do
   tf_files=("$dir"*.tf)
   (( ${#tf_files[@]} )) || continue
   [[ -d "${dir}tests" ]] || continue

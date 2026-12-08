@@ -92,7 +92,7 @@ one for a work tree with uncommitted changes (`--tag` names such a build). A tag
 repository is not rebuilt: the repositories are immutable-tagged, so it can only be the image
 pushed before. The examples look the tag up with `data "aws_ecr_image"` and run the function on
 `<repository>@<digest>`; the first-run order and later deploys are in
-[terraform/README.md](../terraform/README.md#deploying-an-example), and the decision in
+[terraform/README.md](../terraform/README.md#deploying), and the decision in
 [orchestration/design.md](orchestration/design.md) O18.
 
 The credentials need `ecr:GetAuthorizationToken` and, on the repository,
@@ -191,14 +191,15 @@ and Airflow DAGs. `terraform/examples/` deploys the sample data sources and pipe
 `terraform/modules/lake_platform` holds what they share ([Lake platform](#lake-platform)). See
 [terraform/README.md](../terraform/README.md).
 
-A root module built from an example must set `region` (no default: it is where the lake data
-lives, so choose it for the client's data residency, e.g. POPIA) and fill in the S3 backend in
-`versions.tf` (placeholders make `terraform init` fail until then). See
+`terraform/` is the one root module for every environment: the platform, one file per data source, and
+`env/<env>.tfvars` plus `env/<env>.s3.tfbackend` per environment. `region` has no default (it is where
+the lake data lives, so choose it for the client's data residency, e.g. POPIA), and the backend files
+carry placeholders that make `terraform init` fail until they are filled in. See
 [terraform.md](terraform.md#environments-and-state).
 
 ## Lake platform
 
-`terraform/modules/lake_platform` is instantiated once per environment. It holds what every
+`terraform/modules/lake_platform` is instantiated once, in the root, so once per environment state. It holds what every
 pipeline shares: one **lake bucket** with three prefixes, the ECR repositories, the Glue
 database `silver`, the Glue role(s), the shared silver and `iceberg_maintenance` Glue
 jobs, and the weekly maintenance DAG ([orchestration/airflow.md](orchestration/airflow.md#the-maintenance-dag)).
