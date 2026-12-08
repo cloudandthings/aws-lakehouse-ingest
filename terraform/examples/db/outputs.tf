@@ -1,5 +1,5 @@
 # STEP 3 — what to look at after `terraform plan`, before anything is applied, and what to
-# hand to the people who run Airflow and the database.
+# hand to the people who run Airflow and the database (see the *_handoff output, docs/handoff.md).
 #
 # configs, silver_configs and dags are exactly what the runtimes will receive.
 # `mise run tf:configs` validates them with the Python code (config.py) and loads the DAGs
@@ -64,6 +64,11 @@ output "pools" {
     { (module.inventory.pool.name) = module.inventory.pool.slots },
     { for p in [module.inventory_stock_movements, module.inventory_warehouses] : p.silver_pool.name => p.silver_pool.slots if p.silver_pool != null },
   )
+}
+
+output "inventory_handoff" {
+  description = "Everything the IAM and Airflow repos need for the inventory data source in one object (docs/handoff.md): role policies and trust principals, the ingest pool, the Airflow policy, the secret ids that must exist, the security groups the database must allow. A new data source adds one output like this."
+  value       = module.inventory.handoff
 }
 
 output "airflow_policies" {

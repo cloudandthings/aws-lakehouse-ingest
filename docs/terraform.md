@@ -133,6 +133,9 @@ just `terraform apply`.
   - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`, and `lake_platform`'s `platform_airflow_policy_json` for the shared silver and maintenance jobs) to the Airflow role.
 - Run a new database pipeline once with `{"mode": "validate"}`.
 
+The IAM and Airflow repos are told what to do from each data source's `handoff` output and the
+order of work on [handoff.md](handoff.md).
+
 ## Day-to-day changes
 
 | Change | What to do |
