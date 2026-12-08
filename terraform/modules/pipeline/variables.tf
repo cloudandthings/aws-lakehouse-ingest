@@ -76,7 +76,7 @@ variable "bronze" {
 }
 
 variable "silver" {
-  description = "The table's silver, or null (bronze only): exactly one of config (the silver config document, docs/silver/configuration.md; runs on the lake's shared silver job; source_id, table and kind are filled in, and if given must match) or custom ({ script, arguments, role_arn, max_retries, config }: the pipeline's own Glue job silver-<source_id>-<name> running your script, docs/silver/design.md S1; arguments are extra Glue job arguments, role_arn defaults to the lake's Glue role, config is any object the script gets base64 in --pipeline_config). Typed any so an unknown attribute fails rather than being dropped."
+  description = "The table's silver, or null (bronze only): exactly one of config (the silver config document, docs/silver/configuration.md; runs on the lake's shared silver job; source_id, table and kind are filled in, and if given must match) or custom ({ script, arguments, role_arn, max_retries, config, glue_version, worker_type, number_of_workers, timeout_min, connections, max_concurrency }: the pipeline's own Glue job silver-<source_id>-<name> running your script, docs/silver/design.md S1; arguments are extra Glue job arguments, role_arn defaults to the lake's Glue role, config is any object the script gets base64 in --pipeline_config; glue_version, worker_type, number_of_workers and connections default to the lake's Glue job defaults, timeout_min to 60 (whole minutes, 1 to 2880: the DAG waits that long for the run), max_concurrency (concurrent runs the job allows) to 2; a --extra-py-files in arguments is appended after silver_glue.zip, comma-separated). Typed any so an unknown attribute fails rather than being dropped."
   type        = any
   default     = null
 
@@ -93,9 +93,9 @@ variable "silver" {
   validation {
     condition = try(var.silver.custom, null) == null || (
       can(keys(var.silver.custom))
-      && length(setsubtract(try(keys(var.silver.custom), []), ["script", "arguments", "role_arn", "max_retries", "config"])) == 0
+      && length(setsubtract(try(keys(var.silver.custom), []), ["script", "arguments", "role_arn", "max_retries", "config", "glue_version", "worker_type", "number_of_workers", "timeout_min", "connections", "max_concurrency"])) == 0
     )
-    error_message = "silver.custom's attributes are script, arguments, role_arn, max_retries and config."
+    error_message = "silver.custom's attributes are script, arguments, role_arn, max_retries, config, glue_version, worker_type, number_of_workers, timeout_min, connections and max_concurrency."
   }
 
   validation {
@@ -125,6 +125,11 @@ variable "silver" {
 
   # The DAG task waits the run's whole timeout (docs/orchestration/design.md O17); Glue's own
   # default and maximum is 2880 minutes (48 hours).
+  validation {
+    condition     = try(var.silver.custom.timeout_min, null) == null || try(var.silver.custom.timeout_min >= 1 && var.silver.custom.timeout_min <= 2880 && floor(var.silver.custom.timeout_min) == var.silver.custom.timeout_min, false)
+    error_message = "silver.custom.timeout_min is whole minutes, 1 to 2880 (48 hours): the silver task waits that long for the run."
+  }
+
   validation {
     condition     = try(var.silver.config.glue.timeout_min, null) == null || try(var.silver.config.glue.timeout_min >= 1 && var.silver.config.glue.timeout_min <= 2880 && floor(var.silver.config.glue.timeout_min) == var.silver.config.glue.timeout_min, false)
     error_message = "silver.config.glue.timeout_min is whole minutes, 1 to 2880 (48 hours): the silver task waits that long for the run."
