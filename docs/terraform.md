@@ -51,6 +51,13 @@ run already active queues the next):
 The main DAG's params (`mode`, window, `run_date`, `force_ingest`, `loop`, `page_size`, `windows`)
 serve backfills, ad-hoc full reloads and re-runs as manual runs of the same DAG.
 
+To add tasks of your own (a sensor, an approval gate), give the pipeline a **custom DAG**:
+`dag = { custom = "${path.module}/dags/<source_id>__<name>.py" }`. Terraform uploads your Python
+file instead of the generated YAML, with the pipeline's spec beside it, and
+`lake_airflow.pipeline_tasks` rebuilds the steps above from the spec so you only add yours
+([orchestration/airflow.md](orchestration/airflow.md#a-custom-dag); the api example's `products`
+does it).
+
 Airflow is the only scheduler: nothing else runs a source on a schedule
 ([orchestration O7](orchestration/design.md#o7-who-triggers-runs-airflow-only)).
 
@@ -109,6 +116,7 @@ just `terraform apply`.
 | Add a table | Add a `pipeline` block for it (bronze, silver, schedule); apply |
 | Find rows a source hard-deletes | Add a keys pipeline for the table: a `pipeline` block with `name`, `keys_of = module.<pipeline>` and a `full` schedule (weekly); apply ([below](#a-keys-pipeline-hard-deletes)) |
 | Change when something runs | Edit the pipeline's `schedule` or `extra_schedules`; apply |
+| Add a task to a pipeline's DAG | Give the pipeline `dag = { custom = ... }`, a Python file around the standard tasks ([orchestration/airflow.md](orchestration/airflow.md#a-custom-dag)); `mise run tf:configs`; apply |
 | Size or time a custom silver job | Set `silver.custom`'s optional `glue_version`, `worker_type`, `number_of_workers`, `timeout_min`, `connections` or `max_concurrency` (defaults: the lake's Glue defaults, 60 minutes, 2 runs); the DAG waits for `timeout_min`. A `--extra-py-files` in its `arguments` is appended after `silver_glue.zip` |
 | Change silver columns | Edit the pipeline's `silver`; apply. The next silver run uses it ([silver/configuration.md](silver/configuration.md) covers schema evolution) |
 | Ingest with your own code | Set `bronze = { custom = { ... } }`: `function_arn` (a Lambda you deploy), `state_machine_arn` (a state machine you deploy, with `timeout_min`), or `package = { zip_path, zip_sha256, handler, runtime, role_arn, memory_mb?, architecture?, environment?, vpc? }` (the pipeline deploys the zip as `ingest-<source_id>-<name>`); `timeout_s` at most 900. The `refunds_export` pipeline in [terraform/examples/api](../terraform/examples/api/shopfront.tf) shows a package; the contract is [bronze-contract.md](bronze-contract.md#custom-ingestion) |
@@ -158,7 +166,7 @@ None of these need AWS credentials:
 mise run tf            # everything below
 mise run tf:test       # plans every module and example against a mocked AWS provider, with assertions
 mise run tf:configs    # renders each example, validates configs with the real config.py,
-                       # and loads the DAG YAML into a local Airflow DagBag
+                       # and loads the DAG YAML and custom DAGs into a local Airflow DagBag
 mise run tf:lint       # tflint
 ```
 

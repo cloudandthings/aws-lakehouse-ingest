@@ -433,6 +433,11 @@ run "dag_file_with_state_machines" {
   }
 
   assert {
+    condition     = jsondecode(output.dag_spec) == jsondecode(file("../../../tests/fixtures/dags/core_banking__transactions.json"))
+    error_message = "Its spec is the one the DagBag test rebuilds the standard tasks from (lake_airflow.pipeline_tasks) and compares with the YAML's main DAG."
+  }
+
+  assert {
     condition     = yamldecode(output.dag_yaml).core_banking__transactions__weekly_full.tasks[0].conf == { mode = "full", loop = false, page_size = 500000 }
     error_message = "The weekly trigger starts the main DAG with a full run and page_size: a paged snapshot."
   }
@@ -547,6 +552,11 @@ run "a_keys_pipeline_derives_its_bronze_and_silver" {
   assert {
     condition     = [for t in yamldecode(output.dag_yaml).core_banking__transactions_keys.tasks : t.pool if t.task_id == "silver__transactions_keys"] == ["silver__core_banking__transactions"]
     error_message = "The keys pipeline's silver task runs in its target's silver pool."
+  }
+
+  assert {
+    condition     = jsondecode(output.dag_spec).pools.silver == "silver__core_banking__transactions" && jsondecode(output.dag_spec).asset.name == "silver.core_banking__transactions"
+    error_message = "Its spec (a custom DAG's input) names the target's silver pool and Asset, as its silver task does."
   }
 
   assert {

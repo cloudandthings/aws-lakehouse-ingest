@@ -40,7 +40,7 @@ output "silver_jobs" {
 }
 
 output "dags" {
-  description = "Rendered dag-factory YAML per DAG file (also written to dag_bucket), plus the platform's maintenance DAG."
+  description = "Rendered dag-factory YAML per DAG file (also written to dag_bucket), plus the platform's maintenance DAG. Null for a pipeline with a custom DAG (custom_dags)."
   value = {
     shopfront__orders         = module.shopfront_orders.dag_yaml
     shopfront__products       = module.shopfront_products.dag_yaml
@@ -56,6 +56,13 @@ output "custom_ingest_role_policies" {
   description = "IAM policy (JSON) per pipeline that deploys custom ingestion from a zip, for the role you passed as its package.role_arn: grant it in your IAM repo (nothing is attached here)."
   value = {
     shopfront__refunds_export = module.shopfront_refunds_export.custom_ingest_role_policy_json
+  }
+}
+
+output "custom_dags" {
+  description = "Custom DAG files (also written to dag_bucket) with the spec each reads: `mise run tf:configs` loads them into a DagBag and checks each DAG id is <source_id>__<name>."
+  value = {
+    shopfront__products = { dag = module.shopfront_products.dag_custom, spec = module.shopfront_products.dag_spec }
   }
 }
 

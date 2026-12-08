@@ -84,6 +84,15 @@ run "plan" {
   }
 
   assert {
+    condition = (
+      output.dags.shopfront__products == null
+      && output.custom_dags.shopfront__products.dag == file("dags/shopfront__products.py")
+      && jsondecode(output.custom_dags.shopfront__products.spec).dag_id == "shopfront__products"
+    )
+    error_message = "products runs its own DAG file, with the spec it reads, instead of the generated YAML."
+  }
+
+  assert {
     condition     = keys(yamldecode(output.dags.shopfront__orders)) == ["shopfront__orders"] && yamldecode(output.dags.shopfront__orders).shopfront__orders.schedule == "*/15 * * * *"
     error_message = "orders has its own main DAG on its own schedule."
   }

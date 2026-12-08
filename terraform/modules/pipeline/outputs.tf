@@ -49,13 +49,38 @@ output "dag_ids" {
 }
 
 output "dag_yaml" {
-  description = "The pipeline's DAG file (dag-factory YAML), as written to dag_key. Validate before apply (tf:configs loads it into a DagBag)."
+  description = "The pipeline's DAG file (dag-factory YAML), as written to dag_key; null with dag.custom. Validate before apply (tf:configs loads it into a DagBag)."
   value       = module.dags.dag_yaml
 }
 
 output "dag_key" {
-  description = "S3 key of the pipeline's DAG file in dag_bucket: <dag_prefix>/<source_id>__<name>.yaml (written only with a dag_bucket; destroying the pipeline deletes it)."
+  description = "S3 key of the pipeline's DAG file in dag_bucket: <dag_prefix>/<source_id>__<name>.yaml, or .py with dag.custom (written only with a dag_bucket; destroying the pipeline deletes it)."
   value       = module.dags.dag_key
+}
+
+output "dag_s3_uri" {
+  description = "Where the DAG file was written (null without a dag_bucket)."
+  value       = module.dags.dag_s3_uri
+}
+
+output "dag_custom" {
+  description = "The custom DAG file's content, as uploaded to dag_key (null without dag.custom). tf:configs loads it, with dag_spec, into a DagBag."
+  value       = local.custom_dag == null ? null : file(local.custom_dag)
+}
+
+output "dag_spec" {
+  description = "The pipeline's spec (JSON, docs/orchestration/design.md O19): its main DAG's settings and params, its tasks (as dag-factory task entries: the ingest event and targets, the route, the silver job and its arguments, the waits), its ingest and silver pools and its asset. The generated YAML is built from it; with dag.custom it is written beside the DAG file for lake_airflow.pipeline_tasks."
+  value       = module.dags.spec_json
+}
+
+output "dag_spec_key" {
+  description = "S3 key of the spec beside a custom DAG: <dag_prefix>/<source_id>__<name>.json (null without dag.custom)."
+  value       = module.dags.spec_key
+}
+
+output "dag_spec_s3_uri" {
+  description = "Where the spec was written (null without dag.custom or a dag_bucket)."
+  value       = module.dags.spec_s3_uri
 }
 
 output "silver_table" {

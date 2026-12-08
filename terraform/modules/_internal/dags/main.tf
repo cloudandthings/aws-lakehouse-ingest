@@ -48,17 +48,43 @@ locals {
     description = "Run date YYYY-MM-DD (default: the UTC date of the run). Ingestion runs only for today (UTC); a past date re-runs silver for that date's bronze."
   }
 
-  dags     = local.pipeline_dags
-  dag_yaml = yamlencode(local.dags)
-  dag_key  = local.pipeline_dag_key
+  # A custom DAG (O19) replaces the YAML: the operator's file, and the spec beside it.
+  custom_dag = var.custom_dag != null
+  dag_yaml   = local.custom_dag ? null : yamlencode(local.pipeline_dags)
+  dag_stem   = "${trimsuffix(var.dag_prefix, "/")}/${local.pipeline_dag_id}"
+  dag_key    = "${local.dag_stem}.${local.custom_dag ? "py" : "yaml"}"
+  spec_json  = jsonencode(local.pipeline_spec)
+  spec_key   = local.custom_dag ? "${local.dag_stem}.json" : null
 }
 
 resource "aws_s3_object" "dag" {
-  count = var.dag_bucket != null ? 1 : 0
+  count = var.dag_bucket != null && !local.custom_dag ? 1 : 0
 
   bucket       = var.dag_bucket
   key          = local.dag_key
   content      = local.dag_yaml
   content_type = "application/yaml"
+  tags         = var.tags
+}
+
+resource "aws_s3_object" "custom_dag" {
+  count = var.dag_bucket != null && local.custom_dag ? 1 : 0
+
+  bucket       = var.dag_bucket
+  key          = local.dag_key
+  source       = var.custom_dag
+  source_hash  = filemd5(var.custom_dag)
+  content_type = "text/x-python"
+  tags         = var.tags
+}
+
+# What the custom DAG reads (lake_airflow.pipeline_tasks): Path(__file__).with_suffix(".json").
+resource "aws_s3_object" "spec" {
+  count = var.dag_bucket != null && local.custom_dag ? 1 : 0
+
+  bucket       = var.dag_bucket
+  key          = local.spec_key
+  content      = local.spec_json
+  content_type = "application/json"
   tags         = var.tags
 }

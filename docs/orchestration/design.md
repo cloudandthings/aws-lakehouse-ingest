@@ -534,7 +534,8 @@ references, never values, so it is safe to show in the Airflow UI.
   `airflow.silver_pool` (an optional shared pool) is removed. *Considered:* no pool, leaning on
   `max_active_runs = 1` (it serialises one DAG, not two DAGs writing one table).
 - **One DAG file per pipeline**, `<dag_prefix>/<source_id>__<name>.yaml`, holding the main DAG and
-  its trigger DAGs (this replaces O10's `dags/<src>.yaml`). Destroying a pipeline deletes its
+  its trigger DAGs (this replaces O10's `dags/<src>.yaml`), or a custom DAG's
+  `<source_id>__<name>.py` and its spec `<source_id>__<name>.json` ([O19](#o19-a-custom-dag-the-operators-python-file-fed-the-standard-spec)). Destroying a pipeline deletes its
   file. *Considered:* one file per data source. Rejected: adding or removing a pipeline would
   rewrite a file the data source's other pipelines live in.
 - Tags: `source:<source_id>`, `source_system:<source_system_name>`, `kind:<kind>`,
@@ -786,22 +787,57 @@ environments. See O20.
 
 ### O19. A custom DAG: the operator's Python file, fed the standard spec
 
-*Proposed 2026-12-08, not built.* A pipeline may set `dag = { custom = "<path to a .py file>" }`.
-Terraform uploads that file to `dag_bucket`/`dag_prefix` instead of the generated YAML, and
-writes `<source_id>__<name>.json` beside it: everything the standard DAG would use (the ingest
-event, the targets, the silver job name and arguments, the pools, the timeouts, the asset).
-`lake_airflow.pipeline_tasks(dag, spec_path)` rebuilds the standard tasks from that file, so the
-author adds tasks around them instead of rewriting them. Everything else about the pipeline
-stays standard: its functions, silver job, pools and policies. The DAG id must stay
-`<source_id>__<name>`, and `tf:configs` checks it.
+**Status:** decided 2026-12-08 (grilling), built: `dag` on the `pipeline` module
+(`_internal/dags/main.tf`), the spec (`pipeline_spec` in `_internal/dags/pipeline.tf`),
+`lake_airflow.pipeline_dag_args` and `pipeline_tasks` (`deploy/airflow/lake_airflow.py`), and the id
+check in `tf:configs` (`scripts/tf_configs.py`). The api example's `products` pipeline runs one. Loaded
+into a local `DagBag` only, like every DAG here.
 
-*Considered:* extra dag-factory tasks declared in HCL and spliced in before or after ingest and
-silver. Rejected: limited to what dag-factory can express, and awkward to write in HCL; a
-Python file plus the standard tasks covers sensors, approval gates and anything else. A
-hand-written DAG in the prefix with no spec (the previous last resort) loses the pools, policy
-and config Terraform renders.
+A pipeline may set `dag = { custom = "<path to a .py file>" }`. Terraform uploads that file to
+`dag_bucket` as `<dag_prefix>/<source_id>__<name>.py` (whatever its local name) instead of the
+generated YAML, and writes `<source_id>__<name>.json` beside it: the pipeline's **spec**, everything
+the standard main DAG is built from. Everything else about the pipeline stays standard: its
+functions, silver job, pools and policies. The DAG id must stay `<source_id>__<name>`, and
+`tf:configs` fails when the file defines any other DAG, or more than one.
 
-*Evidence:* *decision* (2026-12-08 grilling).
+**One set of rendered data.** The spec is a Terraform object (`dag_spec` output): `dag_id`,
+`source_id`, `name`; `dag` (start date, schedule, timezone, catchup, `max_active_runs`, description,
+tags and params); `pools` (ingest, silver); `asset`; and `tasks`, the main DAG's task entries as
+dag-factory reads them (`operator`, `dependencies`, the operator's arguments, `{"__type__": ...}`
+objects). These hold the ingest event template and its target (the function, the drain loop, a db
+state machine or a custom one), the route's arguments, the silver job name and script arguments,
+the pools, and the waits and timeouts. The generated YAML's main DAG is `dag` plus `tasks`, so the
+two cannot disagree; `lake_airflow.pipeline_tasks(dag, spec_path)` builds the same entries the way
+dag-factory does (import the operator, build `__type__` objects, resolve `python_callable`, wire
+`dependencies`) inside the author's DAG and returns the tasks by id, and
+`pipeline_dag_args(spec_path)` gives `DAG(...)` the spec's settings plus `defaults.yml`'s
+`default_args`. The DagBag test (`tests/orchestration/test_airflow.py`) loads a custom DAG built
+this way from the spec fixtures the pipeline tftests assert, and compares every task's operator,
+arguments, pool and upstream tasks, and the DAG's settings, with the generated DAG's.
+
+**No extra schedules.** `extra_schedules` is rejected beside `dag.custom`: its trigger DAGs live in
+the YAML the custom file replaces, and the custom file holds one DAG.
+
+*Considered:*
+
+- **Extra dag-factory tasks declared in HCL**, spliced in before or after ingest and silver.
+  Rejected: limited to what dag-factory can express, and awkward to write in HCL; a Python file
+  plus the standard tasks covers sensors, approval gates and anything else.
+- **A hand-written DAG in the prefix with no spec** (the previous last resort). Rejected: it loses
+  the pools, policy and config Terraform renders.
+- **A semantic spec** (`ingest: { target, event, timeout }`, `silver: { job, args, wait }`), with
+  Terraform rendering YAML from it and `lake_airflow` building operators from it in Python. Rejected:
+  every task would be implemented twice, and each change to a task (a new ingest target, a new
+  wait) would have to be mirrored in Python or the custom DAG would drift from the generated one.
+  The task entries are what both already consume.
+- **`pipeline_tasks` calling dag-factory itself** (`DagBuilder.make_task`). Rejected: the builder
+  is a dozen lines over the notation, and dag-factory's internals are not its public interface.
+- **Trigger DAGs for extra schedules in the custom file**, or a YAML holding only them. Rejected for
+  now: the id check would have to admit `<source_id>__<name>__<key>`, and a custom DAG can schedule
+  itself. Revisit if a custom-DAG pipeline needs a second schedule.
+
+*Evidence:* *decision* (2026-12-08 grilling); *prototyped*: the DagBag tests above, Airflow 3.2 and
+dag-factory 1.1.0, local `DagBag` only.
 
 ### O20. One Terraform root, one file per data source, environments as var files
 

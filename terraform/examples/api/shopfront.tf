@@ -7,7 +7,8 @@
 #   pipeline     orders         incremental, sorted oldest first: every 15 minutes through the
 #                               drain loop; silver keeps history (scd2) and cleans messy values
 #   pipeline     products       a snapshot endpoint: reloaded in full daily; silver keeps the
-#                               latest (scd1)
+#                               latest (scd1); its DAG is our own Python file
+#                               (dags/shopfront__products.py), around the standard tasks
 #   pipeline     customers      a snapshot endpoint, reloaded daily; its silver runs on its own
 #                               custom Glue job (glue/shopfront_customers.py)
 #   pipeline     orders_export  custom ingestion: a signed export endpoint the shared function
@@ -30,7 +31,8 @@
 #     invoke it
 #   - for refunds_export, the function ingest-shopfront-refunds_export from its zip (log group,
 #     error alarm), and the IAM policy its role needs as an output (nothing is attached to it)
-#   - its DAG file dags/shopfront__<table>.yaml in dag_bucket
+#   - its DAG file dags/shopfront__<table>.yaml in dag_bucket (for products, the custom DAG
+#     dags/shopfront__products.py and its spec dags/shopfront__products.json instead)
 #
 # Nothing here is read from anywhere else: to add a table, add a pipeline block.
 #
@@ -203,6 +205,13 @@ module "shopfront_products" {
     mode     = "full"                # a full reload; the only mode a snapshot resource runs
     timezone = "Africa/Johannesburg" # the schedule's zone; bronze dates stay UTC
   }
+
+  # A custom DAG instead of the generated YAML (docs/orchestration/airflow.md "A custom DAG"):
+  # the file rebuilds the standard tasks from the spec Terraform writes beside it and waits for
+  # the catalog to be published before ingesting. Its DAG id must stay shopfront__products;
+  # `mise run tf:configs` checks it. Everything else (function, silver, pools, policy) is as for
+  # any pipeline.
+  dag = { custom = "${path.module}/dags/shopfront__products.py" }
 }
 
 # --- customers: a snapshot with a custom silver job ---------------------------------------

@@ -7,6 +7,9 @@ Input: the `terraform test -json -verbose` output of each example's tests/plan.t
 - `silver_configs`: every silver config through `silver.config.SilverConfig.from_dict`
 - `dags`: every DAG YAML, with the deploy/airflow/ scaffolding, into an Airflow `DagBag`: no import
   errors, and every DAG the YAML declares was built (dag-factory only logs one it cannot build)
+- `custom_dags` (optional): `{<source_id>__<name>: {dag, spec}}`, each custom DAG file with its spec
+  beside it, into the same `DagBag`: no import errors, and the file defines exactly one DAG,
+  `<source_id>__<name>` (docs/orchestration/design.md O19)
 
 Needs the airflow uv group (Airflow 3, dag-factory). Uses its own AIRFLOW_HOME, never ~/airflow.
 """
@@ -53,6 +56,7 @@ def _counts(outputs: dict[str, Any]) -> str:
 
     silver = sum(len(tables or {}) for tables in outputs["silver_configs"].values())
     dags = sum(len([k for k in yaml.safe_load(t) if k not in NOT_DAGS]) for t in outputs["dags"].values() if t)
+    dags += len(outputs.get("custom_dags") or {})
     return f"{len(outputs['configs'])} bronze configs, {silver} silver configs, {dags} DAGs"
 
 
@@ -89,8 +93,9 @@ def check_outputs(outputs: dict[str, Any], dags_folder: Path) -> list[str]:
         for table, text in (tables or {}).items():
             errors += _check(f"silver_configs.{source}.{table}", text, SilverConfig.from_dict)
     dag_yamls = {name: text for name, text in (outputs.get("dags") or {}).items() if text is not None}
-    if dag_yamls:
-        errors += load_dags(dag_yamls, dags_folder)[1]
+    custom_dags = outputs.get("custom_dags") or {}
+    if dag_yamls or custom_dags:
+        errors += load_dags(dag_yamls, dags_folder, custom_dags)[1]
     return errors
 
 
@@ -102,10 +107,15 @@ def _check(where: str, text: str, validate) -> list[str]:
     return []
 
 
-def load_dags(dag_yamls: dict[str, str], dags_folder: Path) -> tuple[dict[str, Any], list[str]]:
-    """Deploy the scaffolding and `{name: yaml}` as `<name>.yaml` into `dags_folder`, load it as Airflow does.
+def load_dags(
+    dag_yamls: dict[str, str], dags_folder: Path, custom_dags: dict[str, dict[str, str]] | None = None
+) -> tuple[dict[str, Any], list[str]]:
+    """Deploy the scaffolding, `{name: yaml}` as `<name>.yaml` and `{name: {dag, spec}}` (custom DAGs,
+    docs/orchestration/design.md O19) as `<name>.py` and `<name>.json` into `dags_folder`, and load
+    it as Airflow does.
 
-    Returns the DAGs by id and one error per import error or DAG the YAML declares but nobody built.
+    Returns the DAGs by id and one error per import error, per DAG a YAML declares but nobody built,
+    and per custom DAG file that does not define exactly one DAG, `<name>` (its `<source_id>__<name>`).
     """
     import yaml
     from airflow.dag_processing.dagbag import BundleDagBag
@@ -118,6 +128,9 @@ def load_dags(dag_yamls: dict[str, str], dags_folder: Path) -> tuple[dict[str, A
     for name, text in dag_yamls.items():
         (dags_folder / f"{name}.yaml").write_text(text)
         declared |= {dag_id: name for dag_id in yaml.safe_load(text) or {} if dag_id not in NOT_DAGS}
+    for name, files in (custom_dags or {}).items():
+        (dags_folder / f"{name}.py").write_text(files["dag"])
+        (dags_folder / f"{name}.json").write_text(files["spec"])
 
     failures = _Failures()
     logging.getLogger().addHandler(failures)
@@ -131,6 +144,12 @@ def load_dags(dag_yamls: dict[str, str], dags_folder: Path) -> tuple[dict[str, A
         if dag_id not in bag.dags:
             why = failures.by_file.get(str(dags_folder / f"{name}.yaml"), "see the log above")
             errors.append(f"{name}.yaml: DAG {dag_id} was not built: {why}")
+    for name in custom_dags or {}:
+        path = str((dags_folder / f"{name}.py").absolute())
+        ids = sorted(d for d, dag in bag.dags.items() if str(Path(dag.fileloc).absolute()) == path)
+        if ids != [name]:
+            found = f"DAG {', '.join(ids)}" if ids else "no DAG"
+            errors.append(f"{name}.py: defines {found}; a custom DAG defines exactly one DAG, {name}")
     return dict(bag.dags), errors
 
 

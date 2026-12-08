@@ -75,6 +75,12 @@ variable "dag_bucket" {
   default     = null
 }
 
+variable "custom_dag" {
+  description = "Path of a custom DAG file (docs/orchestration/design.md O19), validated by the caller: uploaded as <dag_prefix>/<source_id>__<name>.py in place of the YAML, with the spec beside it as <source_id>__<name>.json. Null: the generated YAML."
+  type        = string
+  default     = null
+}
+
 variable "dag_prefix" {
   description = "Key prefix of the DAG YAML: <dag_prefix>/<source_id>__<name>.yaml."
   type        = string
