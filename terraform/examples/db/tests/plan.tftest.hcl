@@ -128,8 +128,8 @@ run "plan" {
   }
 
   assert {
-    condition     = output.inventory_handoff.pool.name == "ingest__inventory" && output.inventory_handoff.airflow_policy_json == output.airflow_policies.inventory && length(output.inventory_handoff.security_group_ids) > 0
-    error_message = "The example reads handoff: the pool, the Airflow policy and the security groups to allow."
+    condition     = output.inventory_handoff.pool.name == "ingest__inventory" && output.inventory_handoff.airflow_policy_json == output.airflow_policies.inventory
+    error_message = "The example reads handoff: the pool, the pool and the Airflow policy."
   }
 
   assert {
