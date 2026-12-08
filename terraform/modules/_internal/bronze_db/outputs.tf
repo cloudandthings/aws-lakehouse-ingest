@@ -116,3 +116,18 @@ output "backfill_state_machine_arn" {
   description = "Windowed-backfill state machine ARN, on the parallel function (null unless backfill_state_machine)."
   value       = try(aws_sfn_state_machine.backfill[0].arn, null)
 }
+
+output "function_role_policy_json" {
+  description = "Policy document of the function role: the one a created role has attached, output whether or not the role is created."
+  value       = module.function.role_policy_json
+}
+
+output "function_role_managed_policy_arns" {
+  description = "Managed policies a created function role gets beside the document (the VPC access policy for a VPC function)."
+  value       = module.function.role_managed_policy_arns
+}
+
+output "state_machine_role_policy_json" {
+  description = "Policy document of the states role: the one a created role has attached, output whether or not the role is created."
+  value       = module.states_role.role_policy_json
+}

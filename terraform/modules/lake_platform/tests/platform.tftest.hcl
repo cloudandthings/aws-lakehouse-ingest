@@ -40,6 +40,19 @@ override_resource {
   values          = { arn = "arn:aws:iam::123456789012:role/test-iceberg-maintenance" }
 }
 
+# Distinct documents, so a test can tell which one an output or a created role carries.
+override_data {
+  target          = data.aws_iam_policy_document.glue["silver"]
+  override_during = plan
+  values          = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"SilverDoc\"}]}" }
+}
+
+override_data {
+  target          = data.aws_iam_policy_document.glue["maintenance"]
+  override_during = plan
+  values          = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"MaintenanceDoc\"}]}" }
+}
+
 variables {
   # Roles are off by default; these tests exercise the created-role path.
   create_glue_role = true
@@ -718,5 +731,44 @@ run "maintenance_dag_off" {
   assert {
     condition     = output.maintenance_dag_yaml == null && length(module.maintenance_job) == 1
     error_message = "The DAG can be turned off on its own; the job stays."
+  }
+}
+
+# --- Policy outputs: the IAM repo attaches what a created role would get ---------------------
+
+run "policy_outputs_are_the_created_roles_documents" {
+  command = plan
+
+  variables {
+    create_maintenance_role = true
+  }
+
+  assert {
+    condition     = output.glue_role_policy_json == aws_iam_role_policy.glue["silver"].policy && strcontains(output.glue_role_policy_json, "SilverDoc")
+    error_message = "glue_role_policy_json is the policy attached to the created silver role."
+  }
+
+  assert {
+    condition     = output.maintenance_role_policy_json == aws_iam_role_policy.glue["maintenance"].policy && strcontains(output.maintenance_role_policy_json, "MaintenanceDoc")
+    error_message = "maintenance_role_policy_json is the policy attached to the created maintenance role."
+  }
+
+  assert {
+    condition     = output.glue_role_trust_principal == "glue.amazonaws.com" && output.maintenance_role_trust_principal == "glue.amazonaws.com"
+    error_message = "Both Glue roles are trusted by the Glue service principal."
+  }
+}
+
+run "policy_outputs_with_roles_brought_in" {
+  command = plan
+
+  variables {
+    create_glue_role       = false
+    existing_glue_role_arn = "arn:aws:iam::123456789012:role/shared-glue"
+  }
+
+  assert {
+    condition     = length(aws_iam_role_policy.glue) == 0 && strcontains(output.glue_role_policy_json, "SilverDoc") && strcontains(output.maintenance_role_policy_json, "MaintenanceDoc")
+    error_message = "With roles brought in nothing is attached, and the policy outputs are what the IAM repo attaches to them."
   }
 }

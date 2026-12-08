@@ -132,3 +132,23 @@ output "platform_airflow_policy_json" {
   description = "IAM policy for the Airflow role: run the shared silver job and the maintenance job, one statement for each that exists (null when neither does)."
   value       = local.platform_airflow_policy_json
 }
+
+output "glue_role_policy_json" {
+  description = "IAM policy (JSON) of the silver Glue role: exactly the document a created role gets (reads bronze/ and artifacts/, writes silver/, the Glue catalog, logs, metrics, the lake key), output whether or not the role is created, for the IAM repo to attach to a role it manages."
+  value       = data.aws_iam_policy_document.glue["silver"].json
+}
+
+output "glue_role_trust_principal" {
+  description = "Service principal the silver Glue role's trust policy names (sts:AssumeRole)."
+  value       = "glue.amazonaws.com"
+}
+
+output "maintenance_role_policy_json" {
+  description = "IAM policy (JSON) of a separate iceberg_maintenance role: exactly the document create_maintenance_role gives it (as the Glue role's, without reading bronze/), output whether or not that role is created."
+  value       = data.aws_iam_policy_document.glue["maintenance"].json
+}
+
+output "maintenance_role_trust_principal" {
+  description = "Service principal the maintenance Glue role's trust policy names (sts:AssumeRole)."
+  value       = "glue.amazonaws.com"
+}

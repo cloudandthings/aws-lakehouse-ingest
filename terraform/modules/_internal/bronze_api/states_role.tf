@@ -8,7 +8,7 @@ module "states_role" {
   name              = "${local.function_name}-states"
   create            = var.roles.create_state_machine_role
   existing_role_arn = var.roles.existing_state_machine_role_arn
-  function_arns     = [module.function.function_arn]
+  function_arns     = [module.function.function_arn_static]
   tags              = var.tags
 }
 

@@ -20,14 +20,11 @@ locals {
   )
 }
 
-# Only on a role the data source created: one brought in (existing_state_machine_role_arn) is
-# the operator's to grant, as for every role brought in.
-resource "aws_iam_role_policy" "custom_ingest_drain_loop" {
-  count = local.custom_ingest_loops && local.custom_function_arn != null && try(local.ds.drain_loop.role_name, null) != null ? 1 : 0
-
-  name = "invoke-${local.source_id}__${var.name}"
-  role = local.ds.drain_loop.role_name
-  policy = jsonencode({
+locals {
+  # The drain loop's grant to invoke the custom function (I2): the document a created role gets,
+  # and, always, the custom_ingest_drain_loop_policy_json output, which is how a role brought in
+  # (existing_state_machine_role_arn: the operator's to grant) receives it.
+  custom_ingest_drain_loop_policy = local.custom_ingest_loops && local.custom_function_arn != null ? jsonencode({
     Version = "2012-10-17"
     Statement = [{
       Sid      = "InvokeCustomIngestion"
@@ -35,7 +32,16 @@ resource "aws_iam_role_policy" "custom_ingest_drain_loop" {
       Action   = ["lambda:InvokeFunction"]
       Resource = [local.custom_function_arn]
     }]
-  })
+  }) : null
+}
+
+# Only on a role the data source created: one brought in gets nothing attached.
+resource "aws_iam_role_policy" "custom_ingest_drain_loop" {
+  count = local.custom_ingest_drain_loop_policy != null && try(local.ds.drain_loop.role_name, null) != null ? 1 : 0
+
+  name   = "invoke-${local.source_id}__${var.name}"
+  role   = local.ds.drain_loop.role_name
+  policy = local.custom_ingest_drain_loop_policy
 }
 
 # --- package: ingest-<source_id>-<name>, deployed from the operator's zip ----------------------

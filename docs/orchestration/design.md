@@ -239,6 +239,16 @@ per pipeline.
   this repo: `lambda:InvokeFunction` on the pipeline Lambdas, `states:StartExecution` /
   `DescribeExecution` on its state machines, `glue:StartJobRun` / `GetJobRun` /
   `GetJobRuns` / `GetJob` / `BatchStopJobRun` on its jobs.
+- **Policy outputs for every role the repo consumes** (client-fit): `data_source` outputs
+  `function_role_policy_json` and `state_machine_role_policy_json`, `lake_platform` outputs
+  `glue_role_policy_json` and `maintenance_role_policy_json`, each with its trust principal. A
+  created role has exactly that document attached (one data block feeds both), so a test of the
+  output covers the created-role path. The documents read no managed resource: the log group
+  and function ARNs in them are built from the function name (`function_arn_static`), because a
+  data source that reads a resource pending creation is deferred to apply, which would make
+  the output unknown at plan (and every pipeline test, which takes the whole `data_source`
+  object, fail with "unknown value"). Alternative: reading the resources' own `arn`, rejected
+  for that reason.
 
 ### O11. `lake_platform`: every component optional
 

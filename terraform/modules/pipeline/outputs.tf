@@ -146,3 +146,8 @@ output "custom_ingest_function" {
     log_group_name = f.log_group_name
   }])
 }
+
+output "custom_ingest_drain_loop_policy_json" {
+  description = "IAM policy (JSON): lambda:InvokeFunction on the custom ingestion function, for the data source's state machine role, which the drain loop runs under. Output whether or not that role was created (a created one has it attached already; one brought in, existing_state_machine_role_arn, needs it added by the IAM repo). Null unless a schedule loops (bronze.custom with loop = true, on the pipeline's schedule or an extra one)."
+  value       = local.custom_ingest_drain_loop_policy
+}

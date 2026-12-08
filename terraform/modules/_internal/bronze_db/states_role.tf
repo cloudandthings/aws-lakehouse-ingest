@@ -9,8 +9,8 @@ module "states_role" {
   create            = var.roles.create_state_machine_role
   existing_role_arn = var.roles.existing_state_machine_role_arn
   function_arns = concat(
-    [module.function.function_arn],
-    module.parallel[*].function_arn,
+    [module.function.function_arn_static],
+    module.parallel[*].function_arn_static,
   )
   tags = var.tags
 }
