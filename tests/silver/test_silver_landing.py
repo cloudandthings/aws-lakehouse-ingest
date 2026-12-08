@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import subprocess
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pyarrow as pa
 import pytest
@@ -17,6 +20,7 @@ import pytest
 from bronze.api.envelope import RECORD_SCHEMA
 from bronze.common import check, landing
 
+ROOT = Path(__file__).resolve().parents[2]
 DAY = "2026-11-20"
 SPARK = pytest.mark.spark
 
@@ -215,3 +219,30 @@ def test_check_agrees_with_silver_on_bronze_from_the_standard_db_function(spark,
     full = check.check(root, source, "transactions", DAY, "full", kind="db")
     assert (full.loads, full.rows) == ([], 0) and {i.reason for i in full.ignored} == {check.NO_MANIFEST}
     assert lake.silver(silver_config(source, table="transactions"), mode="full")["rows"] == 0
+
+
+def test_bronze_check_task_reports_loads_and_ignored_files(bucket):
+    """`mise run bronze:check` on writer output, no Spark: an api incremental load and one that failed midway."""
+    root = bucket.as_uri()
+    good = landing.land(root, "crm", "events", api_rows("EV-1", "EV-2"), kind="api", mode="incremental",
+                        partition_date=DAY)  # fmt: skip
+    with pytest.raises(ConnectionError):
+        landing.land(root, "crm", "events", failing(api_rows("EV-3")), kind="api", mode="incremental",
+                     partition_date=DAY)  # fmt: skip
+
+    def task(*args: str) -> subprocess.CompletedProcess:
+        env = {**os.environ, "MISE_PROJECT_ROOT": str(ROOT)}
+        cmd = ["mise", "run", "bronze:check", root, "crm", "events", DAY, *args]
+        return subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True)
+
+    r = task("incremental", "--kind", "api", "--json")
+    assert r.returncode == 0, r.stderr
+    report = json.loads(r.stdout)
+    assert report["loads"] == [good.load_id] and report["rows"] == 2
+    assert [i["reason"] for i in report["ignored"]] == [check.NO_ENTRY]
+
+    text = task("incremental", "--kind", "api")
+    assert text.returncode == 0, text.stderr
+    assert good.load_id in text.stdout and check.NO_ENTRY in text.stdout and "rows silver reads: 2" in text.stdout
+
+    assert "no folder" in task("backfill", "--kind", "api").stdout
