@@ -112,7 +112,9 @@ beside it.
 
 1. Copy [`templates/custom/dag.py`](../templates/custom/dag.py). `pipeline_dag_args(SPEC)`
    gives the DAG its id, schedule, params and defaults; `pipeline_tasks(dag, SPEC)` builds the
-   standard tasks and returns them by id, so you can add yours around them.
+   standard tasks and returns them by id, so you can add yours around them. Keep the lines that
+   put the file's own folder on `sys.path` before `import lake_airflow`: Airflow parses each DAG
+   file on its own, and the prefix may be a subfolder of a shared DAG folder.
 2. Set `dag = { custom = "<path to your file>" }` on the pipeline. The DAG id must stay
    `<source_id>__<name>` and the file holds no other DAG; `extra_schedules` are not available
    beside it.

@@ -24,7 +24,8 @@ Give the same `dag_bucket` and `dag_prefix` to `lake_platform` and every pipelin
 the DAG folder your Airflow syncs (for example `teams/lake/dags`). Airflow puts only the top DAG folder
 on `sys.path`, so the default callables (`lake_airflow.ingest_needed`) would not import from there:
 `lake_dags.py` adds its own folder to `sys.path` when it loads, and the callables resolve from the same
-copy that ships with the YAML. The alternative, a dotted `airflow.*_callable` value that includes the
+copy that ships with the YAML. Airflow parses each DAG file on its own, so a custom DAG file does the
+same before `import lake_airflow` ([A custom DAG](#a-custom-dag)). The alternative, a dotted `airflow.*_callable` value that includes the
 subfolder, was not taken: it would need every pipeline module to know the layout. The platform's real
 layout is unknown; this is a default you may refactor (for example to a package installed on the
 workers, with `airflow.ingest_needed_callable` and `airflow.ingest_route_callable` set to its path).
@@ -143,10 +144,17 @@ Build the standard tasks from the spec and add yours around them
 (`terraform/examples/api/dags/shopfront__products.py` is a worked example):
 
 ```python
+import sys
 from pathlib import Path
 
-import lake_airflow
 from airflow.sdk import DAG
+
+# The prefix may be a subfolder of a shared DAG folder: find the lake_airflow.py beside this file.
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import lake_airflow  # noqa: E402
 
 SPEC = Path(__file__).with_suffix(".json")  # the spec Terraform writes beside this file
 
