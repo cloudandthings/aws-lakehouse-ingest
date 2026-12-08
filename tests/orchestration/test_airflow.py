@@ -779,3 +779,14 @@ def test_main_fails_on_an_invalid_config(tmp_path, capsys):
 def test_main_fails_without_a_passing_plan(tmp_path, rendered, status):
     """A failed terraform test, or one without the `plan` run, has nothing trustworthy to validate."""
     assert tf_configs.main([str(terraform_test_json(tmp_path / "x.jsonl", rendered, status))]) == 1
+
+
+@pytest.mark.airflow
+def test_the_template_custom_dag_loads_with_a_spec(with_airflow, tmp_path):
+    """templates/custom/dag.py, loaded as a pipeline's DAG file beside a sample spec."""
+    template = (ROOT / "templates" / "custom" / "dag.py").read_text()
+    dag, errors = load_custom_dag(with_airflow, tmp_path, "vendor__orders_custom", text=template)
+
+    assert errors == []
+    assert {"ingest_needed", "ingest", "silver__orders_custom"} <= set(dag.task_ids)
+    assert dag.get_task("ingest").upstream_task_ids
