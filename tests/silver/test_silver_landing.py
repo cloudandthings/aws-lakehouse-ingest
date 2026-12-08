@@ -15,7 +15,7 @@ import pyarrow as pa
 import pytest
 
 from bronze.api.envelope import RECORD_SCHEMA
-from bronze.common import landing
+from bronze.common import check, landing
 
 DAY = "2026-11-20"
 SPARK = pytest.mark.spark
@@ -79,6 +79,19 @@ class Silver:
             ]
         )  # fmt: skip
 
+    def check(self, table: str, mode: str = "incremental") -> check.Report:
+        kind = "db" if table == "transactions" else "api"
+        return check.check(self.root, self.source_id, table, DAY, mode, kind=kind)
+
+    def agrees(self, table: str, mode: str, summary: dict) -> check.Report:
+        """bronze:check reports what silver read: the same row count and the loads silver's rows came from."""
+        report = self.check(table, mode)
+        assert report.rows == summary["rows"]
+        name = f"glue_catalog.silver.{self.source_id}__{table}"
+        read = {r[0] for r in self.spark.table(name).select("_bronze_load_id").distinct().collect()}
+        assert set(report.loads) == read
+        return report
+
     def ids(self, table: str) -> list:
         return sorted(r["id"] for r in self.spark.table(f"glue_catalog.silver.{self.source_id}__{table}").collect())
 
@@ -89,16 +102,22 @@ def silver(request, spark, iceberg_warehouse, bucket):
 
 
 @SPARK
-def test_api_rows_landed_by_the_writer_are_read_by_silver(silver):
+def test_api_rows_landed_by_the_writer_are_read_by_silver(silver, bucket):
     landing.land(silver.root, silver.source_id, "events", api_rows("EV-1", "EV-2"), kind="api", mode="incremental",
                  partition_date=DAY)  # fmt: skip
     landing.land(silver.root, silver.source_id, "events", [api_rows("EV-3"), api_rows("EV-4")], kind="api",
                  mode="incremental", partition_date=DAY)  # fmt: skip
+    folder = next((bucket / silver.source_id / "events").rglob("mode=incremental"))
+    (folder / "notes.parquet").write_bytes((next(folder.glob("*.parquet"))).read_bytes())  # not a data file name
 
     summary = silver.run(API_SILVER)
 
     assert summary["rows"] == 4
     assert silver.ids("events") == ["EV-1", "EV-2", "EV-3", "EV-4"]
+    report = silver.agrees("events", "incremental", summary)
+    assert len(report.loads) == 2 and len(report.files) == 3
+    assert [(i.file.rsplit("/", 1)[1], i.reason) for i in report.ignored] == [("notes.parquet", check.BAD_NAME)]
+    assert [name for name, _ in report.columns] == RECORD_SCHEMA.names
 
 
 def db_rows(*ids: int) -> pa.Table:
@@ -140,8 +159,15 @@ def test_db_incremental_rows_are_read_and_a_failed_load_is_skipped(silver, bucke
         land_db(silver, failing(db_rows(3)))  # its file lands, its _dlt_loads entry never does
     assert len(list((bucket / silver.source_id / "transactions").rglob("*.parquet"))) == 2
 
-    assert silver.run(DB_SILVER)["rows"] == 2
+    summary = silver.run(DB_SILVER)
+
+    assert summary["rows"] == 2
     assert silver.ids("transactions") == [1, 2]
+    report = silver.agrees("transactions", "incremental", summary)
+    assert [i.reason for i in report.ignored] == [check.NO_ENTRY]
+    assert report.columns == [
+        ("TransactionId", "int64"), ("UpdatedAt", "timestamp[us]"), ("_extracted_at", "timestamp[us, tz=UTC]")
+    ]
 
 
 @SPARK
@@ -153,7 +179,39 @@ def test_db_full_load_is_read_through_its_manifest_and_skipped_without_one(silve
     manifests.rename(stash)  # completed by _dlt_loads, but no manifest lists it: an incomplete snapshot
 
     assert silver.run(DB_SILVER, mode="full")["rows"] == 0
+    report = silver.check("transactions", "full")
+    assert (report.loads, report.rows) == ([], 0)
+    assert [i.reason for i in report.ignored] == [check.NO_MANIFEST] * 2
 
     stash.rename(manifests)
-    assert silver.run(DB_SILVER, mode="full")["rows"] == 3
+    summary = silver.run(DB_SILVER, mode="full")
+    assert summary["rows"] == 3
     assert silver.ids("transactions") == [1, 2, 3]
+    assert silver.agrees("transactions", "full", summary).loads == [landed.load_id]
+
+
+@SPARK
+def test_check_agrees_with_silver_on_bronze_from_the_standard_db_function(spark, iceberg_warehouse, bucket, tmp_path,
+                                                                          monkeypatch):  # fmt: skip
+    from test_silver_glue_db import DbLake, silver_config
+
+    lake = DbLake(spark, bucket, iceberg_warehouse, tmp_path, monkeypatch, "pyarrow", "check_standard_db")
+    root, source = bucket.as_uri(), lake.source_id
+    lake.db.insert((1, "2026-11-20 08:00:00", "JHB", 100), (2, "2026-11-20 09:00:00", "CPT", 200))
+    first = lake.land()["load_ids"]
+    lake.db.insert((3, "2026-11-20 10:00:00", "DBN", 300))
+    second = lake.land()["load_ids"]
+    lake.land(mode="full")
+    lake.manifests.rename(tmp_path / "stash")  # the snapshot is incomplete until a manifest lists it
+
+    incremental = check.check(root, source, "transactions", DAY, "incremental", kind="db")
+    assert incremental.loads == sorted(first + second, key=float) and incremental.ignored == []
+    assert ("TransactionId", "int64") in incremental.columns and incremental.columns[-1][0] == "_extracted_at"
+    summary = lake.silver(silver_config(source))
+    assert summary["rows"] == incremental.rows == 3
+    read = {r[0] for r in spark.table(lake.name()).select("_bronze_load_id").distinct().collect()}
+    assert read == set(incremental.loads)
+
+    full = check.check(root, source, "transactions", DAY, "full", kind="db")
+    assert (full.loads, full.rows) == ([], 0) and {i.reason for i in full.ignored} == {check.NO_MANIFEST}
+    assert lake.silver(silver_config(source, table="transactions"), mode="full")["rows"] == 0
