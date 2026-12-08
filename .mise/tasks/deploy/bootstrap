@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+#MISE description="First apply of a new environment: the platform alone, then the images, then everything else"
+#USAGE flag "--env <env>" help="Environment: terraform/env/<env>.tfvars and <env>.s3.tfbackend"
+#USAGE flag "-t --tag <tag>" help="Image tag (default <commit date>-<short sha> of HEAD)" env="IMAGE_TAG"
+#USAGE flag "--auto-approve" help="Apply without the confirmation prompts (CI)"
+#USAGE flag "--dry-run" help="Print the commands without running them"
+set -euo pipefail
+cd "$MISE_PROJECT_ROOT"
+source scripts/delivery.sh
+
+# A function needs its image in ECR before it can be created, and the registries are made by the
+# platform: so the first apply is the platform alone, then the images, then everything.
+check_env
+tag="$(image_tag)"
+approve=()
+dry=()
+[[ "${usage_dry_run:-false}" == "true" ]] && dry=(--dry-run)
+[[ "${usage_auto_approve:-false}" == "true" ]] && approve=(--auto-approve)
+
+run mise run silver:package
+tf_init
+platform=("${TF[@]}" apply -input=false "-var-file=env/$usage_env.tfvars" "-var=image_tag=$tag" -target=module.platform)
+((${#approve[@]})) && platform+=(-auto-approve)
+run "${platform[@]}"
+run mise run release:build --env "$usage_env" --tag "$tag" ${dry[@]+"${dry[@]}"}
+run mise run deploy:apply --env "$usage_env" --tag "$tag" ${approve[@]+"${approve[@]}"} ${dry[@]+"${dry[@]}"}
