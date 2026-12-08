@@ -11,7 +11,7 @@ locals {
 # Only on a role the data source created: one brought in (existing_state_machine_role_arn) is
 # the operator's to grant, as for every role brought in.
 resource "aws_iam_role_policy" "custom_ingest_drain_loop" {
-  count = local.custom_ingest_loops && try(var.data_source.drain_loop.role_name, null) != null ? 1 : 0
+  count = local.custom_ingest_loops && try(local.custom_ingest.function_arn, null) != null && try(var.data_source.drain_loop.role_name, null) != null ? 1 : 0
 
   name = "invoke-${local.source_id}__${var.name}"
   role = var.data_source.drain_loop.role_name

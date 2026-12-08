@@ -469,6 +469,163 @@ run "custom_extra_loop_needs_the_data_sources_drain_loop" {
   expect_failures = [var.extra_schedules]
 }
 
+# --- bronze.custom.state_machine_arn: the operator's own state machine -----------------------
+
+run "custom_state_machine_ingest" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = { custom = {
+      state_machine_arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:orders-ingest"
+      timeout_min       = 120
+      config            = { tenant = "acme" }
+    } }
+    schedule = { cron = "0 * * * *", mode = "incremental" }
+  }
+
+  assert {
+    condition     = [for t in yamldecode(output.dag_yaml).vendor__orders_raw.tasks : t.task_id] == ["ingest_needed", "ingest", "silver__orders_raw"]
+    error_message = "A state-machine pipeline's DAG is shaped like any other: ingest_needed -> ingest -> silver."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].operator == "airflow.providers.amazon.aws.operators.step_function.StepFunctionStartExecutionOperator"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].state_machine_arn == "arn:aws:states:eu-west-1:123456789012:stateMachine:orders-ingest"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].pool == "ingest__vendor"
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].deferrable == true
+    )
+    error_message = "ingest starts the operator's state machine, deferred, in the data source's ingest pool."
+  }
+
+  assert {
+    condition = (
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].waiter_delay == 60
+      && yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].waiter_max_attempts == 120
+    )
+    error_message = "The wait is timeout_min = 120 minutes of one-minute polls."
+  }
+
+  assert {
+    condition = jsondecode(replace(replace(replace(replace(
+      yamldecode(output.dag_yaml).vendor__orders_raw.tasks[1].state_machine_input,
+      "{{ params.window_start | tojson }}", "null"), "{{ params.window_end | tojson }}", "null"),
+      "{% raw %}", ""), "{% endraw %}", "")) == {
+      source_id      = "vendor"
+      table          = "orders_raw"
+      bronze_root    = "s3://example-bronze-bucket/bronze"
+      mode           = "{{ params.mode }}"
+      window_start   = null
+      window_end     = null
+      partition_date = "{{ (params.run_date or dag_run.run_after.strftime('%Y-%m-%d')) }}"
+      config         = { tenant = "acme" }
+    }
+    error_message = "The execution input is the standard custom event."
+  }
+
+  assert {
+    condition = jsondecode(output.airflow_policy_json).Statement == [
+      {
+        Sid      = "StartIngestion"
+        Effect   = "Allow"
+        Action   = ["states:StartExecution"]
+        Resource = ["arn:aws:states:eu-west-1:123456789012:stateMachine:orders-ingest"]
+      },
+      {
+        Sid      = "WatchIngestion"
+        Effect   = "Allow"
+        Action   = ["states:DescribeExecution"]
+        Resource = ["arn:aws:states:eu-west-1:123456789012:execution:orders-ingest:*"]
+      },
+    ]
+    error_message = "The Airflow policy gets StartExecution on the ARN and DescribeExecution on its executions, and no lambda:InvokeFunction."
+  }
+}
+
+run "custom_state_machine_rejects_loop" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = { custom = {
+      state_machine_arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:orders-ingest"
+      timeout_min       = 120
+    } }
+    schedule = { cron = "*/15 * * * *", mode = "incremental", loop = true }
+  }
+
+  expect_failures = [var.schedule]
+}
+
+run "custom_state_machine_rejects_an_extra_schedules_loop" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = { custom = {
+      state_machine_arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:orders-ingest"
+      timeout_min       = 120
+    } }
+    extra_schedules = { often = { cron = "*/15 * * * *", mode = "incremental", loop = true } }
+  }
+
+  expect_failures = [var.extra_schedules]
+}
+
+run "custom_state_machine_rejects_timeout_s" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = { custom = {
+      state_machine_arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:orders-ingest"
+      timeout_min       = 120
+      timeout_s         = 600
+    } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_state_machine_needs_timeout_min" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { state_machine_arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:orders-ingest" } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_state_machine_is_a_state_machine_arn" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze      = { custom = { state_machine_arn = "orders-ingest", timeout_min = 120 } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
+run "custom_function_arn_and_state_machine_arn_are_exclusive" {
+  command = plan
+
+  variables {
+    data_source = run.data_source
+    bronze = { custom = {
+      function_arn      = "arn:aws:lambda:eu-west-1:123456789012:function:mine"
+      timeout_s         = 600
+      state_machine_arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:orders-ingest"
+      timeout_min       = 120
+    } }
+  }
+
+  expect_failures = [var.bronze]
+}
+
 # --- The DAG file tests/orchestration/test_airflow.py loads into a DagBag ----------------------
 
 run "dag_file_custom" {

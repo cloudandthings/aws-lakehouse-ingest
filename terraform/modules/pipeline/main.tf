@@ -105,7 +105,10 @@ module "dags" {
     bronze             = local.custom_ingest == null ? "standard" : "custom"
     config             = local.custom_ingest == null ? jsonencode(local.bronze_config) : jsonencode(try(local.custom_ingest.config, {}))
     # Without a function, bronze.standard's validation fails the plan: these are never used null.
-    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : local.custom_ingest.function_arn
+    function_arn    = local.custom_ingest == null ? try(var.data_source.function.arn, null) : try(local.custom_ingest.function_arn, null)
+    # A custom state machine replaces the function as the ingest target (O16).
+    state_machine_arn = try(local.custom_ingest.state_machine_arn, null)
+    timeout_min       = try(local.custom_ingest.timeout_min, null)
     drain_loop_arn  = try(var.data_source.drain_loop.arn, null)
     parallel_config = local.parallel_bronze_config == null ? null : jsonencode(local.parallel_bronze_config)
     snapshot_arn    = local.snapshot_arn
@@ -128,7 +131,7 @@ module "dags" {
     } : null
   }
 
-  lambda_timeout_s = local.custom_ingest == null ? try(var.data_source.function.timeout_s, 900) : local.custom_ingest.timeout_s
+  lambda_timeout_s = local.custom_ingest == null ? try(var.data_source.function.timeout_s, 900) : try(local.custom_ingest.timeout_s, 900)
   dag_bucket       = local.dag_bucket
   dag_prefix       = local.dag_prefix
   airflow          = local.airflow
