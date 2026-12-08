@@ -49,7 +49,13 @@ quarantine writer rather than reimplement them. Its Glue settings (`glue_version
 `timeout_min`, `connections`, `max_concurrency`) are optional on `silver.custom` and default to the
 shared job's (timeout 60 minutes), since a custom job's config is its script's own and cannot
 carry `glue.timeout_min` as the shared job's runs do (S9); the DAG's wait follows `timeout_min`
-(O17). A custom `--extra-py-files` is appended after `silver_glue.zip`, never replacing it.
+(O17). The exception is `max_concurrency`, which defaults to **2**, not the shared job's
+`silver_job_max_concurrent_runs` (20): that value sizes a job every config-driven table runs
+through at once, while a custom job serves one table, whose writes the 1-slot silver pool
+already serialises. 2 allows a run plus one straggler (a Glue run still going after the DAG's
+wait gave up and its retry started); more would only let a stuck table pile up runs. *Considered:*
+carrying the shared value on the `lake` object as the default. Rejected: it couples a one-table
+job's cap to the shared job's fan-out, so raising one would silently raise the other. A custom `--extra-py-files` is appended after `silver_glue.zip`, never replacing it.
 
 Where config stops and a custom job starts is set out in S12.
 

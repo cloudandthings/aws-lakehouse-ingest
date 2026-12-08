@@ -95,7 +95,7 @@ quarantine.
 2. Set `silver = { custom = { script = "...", config = {...} } }` on the pipeline. The optional
    `glue_version`, `worker_type`, `number_of_workers`, `timeout_min`, `connections` and
    `max_concurrency` size the job; each defaults to the lake's Glue default (60 minutes
-   timeout). The DAG waits for `timeout_min`. An `--extra-py-files` in `arguments` is appended
+   timeout), except `max_concurrency`, which defaults to 2 (one table, one writer at a time). The DAG waits for `timeout_min`. An `--extra-py-files` in `arguments` is appended
    after `silver_glue.zip`, never replacing it.
 3. Test it the way [silver tests](testing.md) run `silver.job.main`: land bronze with the
    writer, run your script with the arguments (`mise run silver:args` prints them), read the
