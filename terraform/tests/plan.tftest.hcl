@@ -30,7 +30,7 @@ variables {
   name_prefix            = "test"
   existing_glue_role_arn = "arn:aws:iam::123456789012:role/glue"
   dag_bucket             = "airflow-dags"
-  glue_artifacts_dir     = "./modules/lake_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
+  glue_artifacts_dir     = "./modules/lakehouse_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
 }
 
 run "schedules_enabled_by_default" {

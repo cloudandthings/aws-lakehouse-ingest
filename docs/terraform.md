@@ -64,7 +64,7 @@ Airflow is the only scheduler: nothing else runs a source on a schedule
 ## Environments and state
 
 `terraform/` is the one root module, for every environment ([orchestration O20](orchestration/design.md#o20-one-terraform-root-one-file-per-data-source-environments-as-var-files)):
-`versions.tf`, `providers.tf`, `backend.tf`, `variables.tf`, `platform.tf` (the `lake_platform`
+`versions.tf`, `providers.tf`, `backend.tf`, `variables.tf`, `platform.tf` (the `lakehouse_platform`
 block) and, as you add them, one `<data source>.tf` per data source holding its `data_source` and
 `pipeline` blocks. It ships with the platform and no data sources; `modules/` and `examples/`
 are subfolders the root does not load. An environment is two files, not a folder:
@@ -130,9 +130,9 @@ the platform:
   [deployment.md](deployment.md#permissions-an-existing-role-must-have)).
 - A custom ingestion `package` runs on a role you bring (`bronze.custom.package.role_arn`): grant it the pipeline's `custom_ingest_role_policy_json` output (the example's `custom_ingest_role_policies`).
 - In Airflow:
-  - Pass `dag_bucket` to `lake_platform` so it uploads `src/orchestration/` with each release ([orchestration/airflow.md](orchestration/airflow.md)).
+  - Pass `dag_bucket` to `lakehouse_platform` so it uploads `src/orchestration/` with each release ([orchestration/airflow.md](orchestration/airflow.md)).
   - Create each output `pools` entry (the slots it gives).
-  - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`, and `lake_platform`'s `platform_airflow_policy_json` for the shared silver and maintenance jobs) to the Airflow role.
+  - Attach each `airflow_policies` entry (a `data_source`'s or `pipeline`'s `airflow_policy_json`, and `lakehouse_platform`'s `platform_airflow_policy_json` for the shared silver and maintenance jobs) to the Airflow role.
 - Run a new database pipeline once with `{"mode": "validate"}`.
 
 The IAM and Airflow repos are told what to do from each data source's `handoff` output and the

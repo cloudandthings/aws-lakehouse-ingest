@@ -9,7 +9,7 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 
 # Each example's tests/plan.tftest.hcl plans the whole example; -verbose puts the planned
-# outputs into the JSON stream (test_plan), which scripts/tf_configs.py reads. tf:validate
+# outputs into the JSON stream (test_plan), which .mise/helpers/tf_configs.py reads. tf:validate
 # has run init; a failed test makes tf_configs.py fail.
 files=()
 for dir in terraform/examples/*/; do
@@ -20,4 +20,4 @@ for dir in terraform/examples/*/; do
   files+=("$out/$example.jsonl")
 done
 
-uv run --group airflow python scripts/tf_configs.py "${files[@]}"
+uv run --group airflow python .mise/helpers/tf_configs.py "${files[@]}"

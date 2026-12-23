@@ -15,7 +15,7 @@ locals {
     existing_state_machine_role_arn = var.existing_state_machine_role_arn
   }
 
-  # The lake's key (lake_platform's kms_key_arn) is granted without being listed; kms_key_arns
+  # The lake's key (lakehouse_platform's kms_key_arn) is granted without being listed; kms_key_arns
   # adds the others. A key in both is granted once.
   kms_key_arns = distinct([for k in concat([var.lake.kms_key_arn], var.kms_key_arns) : k if k != null])
 }

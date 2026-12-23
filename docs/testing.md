@@ -19,7 +19,7 @@ backends.
 | Split benchmark | `mise run bench` |
 | Terraform (modules, `modules/_internal/*` and examples): format, validate, `terraform test` against a mocked AWS provider, tflint, and `tf:configs` (needs the registry, no AWS credentials) | `mise run tf`, or one of `tf:fmt` (`--fix` rewrites), `tf:validate`, `tf:test`, `tf:lint` |
 | The examples' rendered configs through `config.py`, their DAG YAML and custom DAGs into an Airflow `DagBag` (installs the airflow group; part of `tf`) | `mise run tf:configs` |
-| Airflow scaffolding: the `airflow`-marked `DagBag` tests (installs the airflow group). The plain-Python tests in the same file (`ingest_needed`, `ingest_route`, `scripts/tf_configs.py`) run in `test` and `test:unit` | `mise run test:airflow` |
+| Airflow scaffolding: the `airflow`-marked `DagBag` tests (installs the airflow group). The plain-Python tests in the same file (`ingest_needed`, `ingest_route`, `.mise/helpers/tf_configs.py`) run in `test` and `test:unit` | `mise run test:airflow` |
 
 
 SQL Server needs Rosetta on arm64; Db2 runs on x86_64 only (see [db integration harness](#db-integration-harness)).
@@ -37,7 +37,7 @@ same command:
 | Spark (silver) tests | `mise run test:spark` |
 | Airflow scaffolding tests | `mise run test:airflow` |
 | Terraform | `mise run tf` |
-| bronze_api image | `mise run docker:build --api` on an arm64 runner (no smoke test: `scripts/smoke_image.py` serves the fake API on 127.0.0.1, which a container on a Linux host can't reach; run `mise run docker:smoke --api` locally) |
+| bronze_api image | `mise run docker:build --api` on an arm64 runner (no smoke test: `.mise/helpers/smoke_image.py` serves the fake API on 127.0.0.1, which a container on a Linux host can't reach; run `mise run docker:smoke --api` locally) |
 | bronze_db image | `mise run docker:smoke --db` |
 
 `UV_LOCKED=1` makes every `uv run`/`uv sync` fail on a stale `uv.lock`. The integration suite
@@ -98,7 +98,7 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
   asserts `bronze:check` reports the loads and ignored files silver read or skipped, also on
   bronze from the db handler; its non-Spark tests run `mise run bronze:check`.
 - orchestration: `tests/orchestration/test_airflow.py`: `ingest_needed` and `ingest_route`
-  from `src/orchestration/`, the checks `scripts/tf_configs.py` runs on rendered configs, and
+  from `src/orchestration/`, the checks `.mise/helpers/tf_configs.py` runs on rendered configs, and
   (airflow group) a pipeline DAG loaded into a `DagBag`. `test_drain_loop.py` runs the drain
   loop's template (`terraform/modules/_internal/drain_loop/templates/loop.asl.json.tftpl`) on the
   execution input the DAG fixtures send, standard and custom ingestion, through the ASL

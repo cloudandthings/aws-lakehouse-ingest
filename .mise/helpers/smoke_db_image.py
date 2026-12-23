@@ -8,7 +8,7 @@
    and checks that Parquet lands.
 
     mise run docker:smoke --db
-    uv run python scripts/smoke_db_image.py bronze-db:test
+    uv run python .mise/helpers/smoke_db_image.py bronze-db:test
 """
 
 from __future__ import annotations
@@ -104,7 +104,7 @@ def seed(path: Path) -> None:
 
 def run_handler(image: str) -> None:
     # inside the project, not $TMPDIR: Docker Desktop does not share macOS /var/folders by default
-    (root := Path(__file__).parents[1] / ".smoke").mkdir(exist_ok=True)
+    (root := Path(__file__).parents[2] / ".smoke").mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="db-run-", dir=root))
     for d in ("bronze", "config", "data"):
         (work / d).mkdir()

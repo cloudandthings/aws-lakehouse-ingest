@@ -107,7 +107,7 @@ def test_iam_roles_are_gated_by_a_create_input():
     """IAM roles are off by default (the IAM repo owns them): every aws_iam_role a module declares
     is created only through a create input. Its count or for_each must read a `var.create*`
     input, directly (lambda_function's create_function_role, states_role's create) or through a
-    local built from them (lake_platform's glue_roles, from create_glue_role and
+    local built from them (lakehouse_platform's glue_roles, from create_glue_role and
     create_maintenance_role)."""
     roles = 0
     for f in (TF / "modules").rglob("*.tf"):

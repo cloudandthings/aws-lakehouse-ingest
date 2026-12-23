@@ -68,7 +68,7 @@ module "shopfront" {
   kind   = "api"                                        # a REST API source (or "db")
 
   source_id = "shopfront"
-  lake      = module.platform                           # lake_platform, once per environment
+  lake      = module.platform                           # lakehouse_platform, once per environment
   function  = { image_uri = "${module.platform.api_repository_url}:${var.image_tag}" }
   client = {                                            # shared by every table
     base_url  = var.shopfront_base_url                  # per-environment values are variables
@@ -141,9 +141,9 @@ Built and tested locally; **not yet run in a real AWS account**.
 |---|---|
 | `src/bronze/api` (library + Lambda handler) | Tested against an in-process fake API, local filesystem as the bucket |
 | `src/bronze/db` (library + Lambda handler) | Tested end to end on SQLite on both backends; integration suite passed on Postgres, MySQL, SQL Server, Oracle and Db2 in docker-compose, in-process and through the image (exceptions in [open items](docs/open-items.md)) |
-| `src/images/bronze-api/Dockerfile`, `src/images/bronze-db/Dockerfile` | Built and smoke-tested through the Lambda Runtime Interface Emulator (`scripts/smoke_image.py`, `scripts/smoke_db_image.py`) |
+| `src/images/bronze-api/Dockerfile`, `src/images/bronze-db/Dockerfile` | Built and smoke-tested through the Lambda Runtime Interface Emulator (`.mise/helpers/smoke_image.py`, `.mise/helpers/smoke_db_image.py`) |
 | `src/silver`: api and db readers, `scd2` (history), `scd1` and `append` into Iceberg v2, deletes, quarantine, schema evolution, maintenance job | Tested locally with pyspark 4.1.1 and a local Iceberg 1.11.0 Hadoop catalog, on bronze written by the `bronze_api` and `bronze_db` handlers |
-| `terraform/` (lake platform, data source and pipeline modules) and `src/orchestration/` (DAG loader, `ingest_needed`) | Planned against a mocked AWS provider and loaded into a local Airflow `DagBag` only; never applied to a real account or run in Airflow |
+| `terraform/` (lakehouse platform, data source and pipeline modules) and `src/orchestration/` (DAG loader, `ingest_needed`) | Planned against a mocked AWS provider and loaded into a local Airflow `DagBag` only; never applied to a real account or run in Airflow |
 | Kerberos database auth | **Placeholder**: parses, fails at run start ([docs/db/kerberos.md](docs/db/kerberos.md)) |
 | Real S3, real Lambda, Glue 6.0 in af-south-1, Iceberg MERGE on Glue, memory on real data | **Not yet validated**: see [open items](docs/open-items.md) (spikes SP1 and SP2) |
 
@@ -196,13 +196,13 @@ src/                Python code, one package per lakehouse layer
   orchestration/    DAG loader (lake_dags.py), callables (lake_airflow.py), defaults.yml for the DAGs folder
   images/           one folder per Lambda image (bronze-api/, bronze-db/): Dockerfile + pinned, hashed requirements.lock
 templates/          starting points for custom ingestion, silver and DAGs (docs/custom.md)
-terraform/          deployment modules + examples (lake platform, data sources and pipelines for api and db)
-scripts/            image smoke tests (smoke_image.py, smoke_db_image.py), bench_split.py, tf_configs.py
+terraform/          deployment modules + examples (lakehouse platform, data sources and pipelines for api and db)
 tests/              pytest: api/, db/, silver/, orchestration/, repo/ (docs, terraform), integration/ (Docker);
                     shared fixtures (fake API, Spark) in conftest.py; fixtures/configs/: sample configs
                     (api, db, silver) the tests use, not deployment config
 docs/               all other documentation; start at docs/README.md
 .mise/tasks/        mise tasks (bash): setup, lint, check, bench, lock/*, test/*, docker/*, silver/*, tf/*, dev/*
+.mise/helpers/      what the tasks run or source, not tasks themselves: image smoke tests, tf_configs.py, bench_split.py, delivery.sh
 .github/            CI workflow (mise tasks only) and Dependabot for Actions
 ```
 

@@ -30,7 +30,7 @@ variable "source_system_name" {
 }
 
 variable "lake" {
-  description = "The lake_platform module's outputs (pass the module: lake = module.platform). Passed on to the data source's pipelines."
+  description = "The lakehouse_platform module's outputs (pass the module: lake = module.platform). Passed on to the data source's pipelines."
   type = object({
     bucket                      = string
     bronze_root                 = string

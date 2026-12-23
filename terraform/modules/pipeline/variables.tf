@@ -258,7 +258,7 @@ variable "silver" {
 
   validation {
     condition     = try(var.silver.config, null) == null || try(var.data_source.lake.silver_job_name, null) != null
-    error_message = "silver.config runs on the lake's shared silver job: it needs lake.silver_job_name (lake_platform create_silver_job = true)."
+    error_message = "silver.config runs on the lake's shared silver job: it needs lake.silver_job_name (lakehouse_platform create_silver_job = true)."
   }
 }
 

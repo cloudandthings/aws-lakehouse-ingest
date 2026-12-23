@@ -3,4 +3,4 @@
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 
-uv run python scripts/bench_split.py
+uv run python .mise/helpers/bench_split.py

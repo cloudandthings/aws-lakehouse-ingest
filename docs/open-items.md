@@ -194,7 +194,7 @@ SCD2 tables keep no `_is_current` flag; they rely on `WHERE _valid_to IS NULL` p
 partition of `years(_valid_to)` ([S5](silver/design.md#s5-scd2-by-default-idempotent-by-construction),
 [S6](silver/design.md#s6-iceberg-v2-one-database-one-bucket)). Neither is proven on AWS.
 
-**Needs.** An AWS account with af-south-1 enabled; permission to apply `lake_platform` and one
+**Needs.** An AWS account with af-south-1 enabled; permission to apply `lakehouse_platform` and one
 pipeline module; Athena in af-south-1.
 
 **Steps.**
@@ -229,7 +229,7 @@ pipeline module; Athena in af-south-1.
 | All pass | Mark the SP1 rows in [silver/design.md](silver/design.md) facts *integration*; settle item 5's view option |
 | Glue 6.0 missing in af-south-1 | S2's fallback: Glue 5.1 (Spark 3.5); the api reader parses with `from_json` against a schema built from the config instead of VARIANT. New work, plus the repo's Python/pyspark pins |
 | `IS NULL` does not prune (Spark or Athena) | Add a stored `_is_current` and partition by it (S5, "Alternatives kept for later") |
-| `MERGE INTO` fails on v2 | Check the job's `--conf` (Iceberg extensions, `glue_catalog`) from `lake_platform`; a real failure reopens S6 |
+| `MERGE INTO` fails on v2 | Check the job's `--conf` (Iceberg extensions, `glue_catalog`) from `lakehouse_platform`; a real failure reopens S6 |
 
 ### SP2: Airflow 3
 

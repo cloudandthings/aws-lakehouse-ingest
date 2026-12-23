@@ -13,7 +13,7 @@ variable "kind" {
 }
 
 variable "lake" {
-  description = "lake_platform outputs the silver task passes to the Glue job (pass the module's lake object)."
+  description = "lakehouse_platform outputs the silver task passes to the Glue job (pass the module's lake object)."
   type = object({
     bronze_root = string
     warehouse   = string

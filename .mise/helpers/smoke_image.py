@@ -4,7 +4,7 @@ Starts the fake API on the host, runs the image with bronze and config mounted
 as local folders, invokes the function like Lambda would, and checks bronze.
 
     docker build -f src/images/bronze-api/Dockerfile --platform linux/arm64 -t bronze-api:test .
-    uv run python scripts/smoke_image.py bronze-api:test
+    uv run python .mise/helpers/smoke_image.py bronze-api:test
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 
-sys.path.insert(0, str(Path(__file__).parents[1] / "tests"))
+sys.path.insert(0, str(Path(__file__).parents[2] / "tests"))
 from conftest import EventsAPI, event, serve
 
 PORT = 9123
@@ -37,7 +37,7 @@ def invoke(payload: dict) -> tuple[int, dict]:
 
 def main(image: str) -> None:
     # inside the project, not $TMPDIR: Docker Desktop does not share macOS /var/folders by default
-    (root := Path(__file__).parents[1] / ".smoke").mkdir(exist_ok=True)
+    (root := Path(__file__).parents[2] / ".smoke").mkdir(exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="run-", dir=root))
     (work / "bronze").mkdir()
     (work / "config").mkdir()

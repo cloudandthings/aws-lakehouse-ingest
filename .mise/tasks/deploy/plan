@@ -5,7 +5,7 @@
 #USAGE flag "--dry-run" help="Print the commands without running them"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
-source scripts/delivery.sh
+source .mise/helpers/delivery.sh
 
 check_env
 tag="$(image_tag)"

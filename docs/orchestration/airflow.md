@@ -15,10 +15,10 @@ What the Airflow platform provides once, and does for each new data source, is o
 
 ## Deploying the scaffolding
 
-`lake_platform` uploads the three files in `src/orchestration/` to `dag_bucket`/`dag_prefix` (default
+`lakehouse_platform` uploads the three files in `src/orchestration/` to `dag_bucket`/`dag_prefix` (default
 `dags`) when given `dag_bucket`, beside the `<dag_prefix>/<source_id>__<name>.yaml` files the pipeline
 modules write, so the scaffolding ships with each release (`airflow_scaffolding_dir` points elsewhere).
-Give the same `dag_bucket` and `dag_prefix` to `lake_platform` and every pipeline module.
+Give the same `dag_bucket` and `dag_prefix` to `lakehouse_platform` and every pipeline module.
 
 **A subfolder of a shared DAG folder works.** `dag_prefix` may be a subfolder, even a nested one, of
 the DAG folder your Airflow syncs (for example `teams/lake/dags`). Airflow puts only the top DAG folder
@@ -66,7 +66,7 @@ For each data source and pipeline also:
   import that once. Importing is an upsert: re-run it after a `max_concurrency` change. Import
   before unpausing a DAG: a task whose pool does not exist waits without an error.
 - attach the `airflow_policy_json` outputs (the data source's, and a pipeline's own when it has custom
-  ingestion or a custom Glue job) and `lake_platform`'s `platform_airflow_policy_json` (the shared
+  ingestion or a custom Glue job) and `lakehouse_platform`'s `platform_airflow_policy_json` (the shared
   silver job every standard silver task runs, and the maintenance job) to the Airflow role
   ([terraform/README.md](../../terraform/README.md#the-airflow-role)).
 
@@ -184,7 +184,7 @@ with DAG(**lake_airflow.pipeline_dag_args(SPEC)) as dag:
 
 ## The maintenance DAG
 
-`lake_platform` renders one more DAG, `iceberg_maintenance`: weekly (`maintenance_schedule`,
+`lakehouse_platform` renders one more DAG, `iceberg_maintenance`: weekly (`maintenance_schedule`,
 default Sunday 03:00 UTC), one `GlueJobOperator` running the maintenance job on the `silver`
 database ([../silver/maintenance.md](../silver/maintenance.md)), with `maintenance_arguments`
 added to its arguments. With the platform's `dag_bucket` its YAML is written to

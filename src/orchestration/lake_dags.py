@@ -1,6 +1,6 @@
 """Airflow DAG loader: builds every pipeline DAG from the dag-factory YAML in this folder.
 
-`lake_platform` uploads it to `dag_bucket`/`dag_prefix` with `defaults.yml` and `lake_airflow.py`, next
+`lakehouse_platform` uploads it to `dag_bucket`/`dag_prefix` with `defaults.yml` and `lake_airflow.py`, next
 to the `<source_id>__<name>.yaml` files the `pipeline` Terraform module writes (docs/orchestration/airflow.md).
 The prefix may be a subfolder of a shared DAGs folder: this folder is put on `sys.path` so the
 `lake_airflow.*` callables import wherever it sits. Only `*.yaml` files are DAG
