@@ -17,7 +17,7 @@ output "source_system_name" {
 }
 
 output "lake" {
-  description = "The lake_platform outputs, as passed in."
+  description = "The lakehouse_platform outputs, as passed in."
   value       = var.lake
 }
 

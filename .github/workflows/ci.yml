@@ -149,7 +149,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
 
   image-api:
-    # Build only, no smoke test: scripts/smoke_image.py serves the fake API on 127.0.0.1,
+    # Build only, no smoke test: .mise/helpers/smoke_image.py serves the fake API on 127.0.0.1,
     # which a container on a Linux host cannot reach through host-gateway (it works on
     # Docker Desktop). Run `mise run docker:smoke --api` locally. Native arm64 runner, the
     # image's Lambda architecture.

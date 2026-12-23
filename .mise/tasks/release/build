@@ -5,7 +5,7 @@
 #USAGE flag "--dry-run" help="Print the commands without running them"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
-source scripts/delivery.sh
+source .mise/helpers/delivery.sh
 
 # docs/orchestration/design.md O18 (revised): each environment builds and pushes its own images
 # into its own registry, from the commit it deploys; there is no cross-account pull or copy.

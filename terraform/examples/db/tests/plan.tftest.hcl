@@ -49,7 +49,7 @@ variables {
   subnet_ids         = ["subnet-1"]
   db_cidr_blocks     = ["10.0.0.10/32"]
   dag_bucket         = "airflow-dags"
-  glue_artifacts_dir = "../../modules/lake_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
+  glue_artifacts_dir = "../../modules/lakehouse_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
 }
 
 run "plan" {

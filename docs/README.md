@@ -14,7 +14,7 @@ There are three kinds of document:
 - **Design docs** (`api/design.md`, `db/design.md`, `db/engines.md`) explain why it is
   built this way, what else was considered, and the evidence. Read them before changing
   behaviour. `silver/design.md` explains the built `silver_glue`; `orchestration/design.md` explains the built
-  Airflow orchestration, Step Functions and lake platform.
+  Airflow orchestration, Step Functions and lakehouse platform.
 - **Background** (`background/`) is the earlier feasibility study. It is kept for
   history and is not maintained.
 
@@ -28,7 +28,7 @@ docs/
   deployment.md           running on Lambda (both packages)
   terraform.md            how the Terraform fits together (start here for deployment)
   silver/                 config-driven silver on Glue: configuration.md, scd2.md, maintenance.md, design.md
-  orchestration/          Airflow (airflow.md: scaffolding, params, re-runs), run dates, Step Functions, lake platform (design.md)
+  orchestration/          Airflow (airflow.md: scaffolding, params, re-runs), run dates, Step Functions, lakehouse platform (design.md)
   custom.md               the escape hatches: custom ingestion, custom silver, custom DAG, with templates
   testing.md              tests, test configs, the db integration harness
   open-items.md           what has not been validated yet, and the readiness review's open findings
@@ -74,7 +74,7 @@ docs/
 | [bronze-contract.md](bronze-contract.md) | S3 paths, completeness (`_dlt_loads`, manifests), append-only and at-least-once delivery, deduplication, state identity, API row schema, database row rules |
 | [terraform.md](terraform.md) | Orientation to `terraform/`: the module layers, what a data source and a pipeline become, rendered documents, names, environments, deploying, day-to-day changes. Worked examples: `terraform/examples/api/`, `terraform/examples/db/` |
 | [handoff.md](handoff.md) | What the IAM and Airflow repos provide, once and for each new data source and pipeline: the `handoff` output, the order of work, the deployer's permissions |
-| [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lake platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |
+| [deployment.md](deployment.md) | Function settings, environment variables, the two images, memory sizing, orchestration, alarms, Terraform, the lakehouse platform (components, bucket lifecycle rules, permissions of existing roles), day-to-day operations |
 | [silver/configuration.md](silver/configuration.md) | The silver Glue job `silver_glue`: job arguments, every config key, expressions, quarantine, schema evolution |
 | [silver/scd2.md](silver/scd2.md) | What a run writes: write modes, `scd2` columns and history, deletes and tombstones |
 | [testing.md](testing.md) | Test commands, the test configs, what the tests cover, the docker-compose integration harness |
@@ -84,10 +84,10 @@ docs/
 
 | Document | Contents |
 |---|---|
-| [orchestration/airflow.md](orchestration/airflow.md) | The `src/orchestration/` scaffolding `lake_platform` uploads (loader, `defaults.yml`, `ingest_needed`), DAG params, re-runs, pools, Assets, `mise run tf:configs` |
+| [orchestration/airflow.md](orchestration/airflow.md) | The `src/orchestration/` scaffolding `lakehouse_platform` uploads (loader, `defaults.yml`, `ingest_needed`), DAG params, re-runs, pools, Assets, `mise run tf:configs` |
 | [silver/maintenance.md](silver/maintenance.md) | The `iceberg_maintenance` Glue job: arguments, per-table steps, retention overrides |
 | [silver/design.md](silver/design.md) | Shared config-driven Glue job and custom jobs, config keys, SCD2 (`_valid_from`/`_valid_to`, tombstones, late arrivals), Iceberg layout, quarantine, maintenance job, column cleaning (S12), spike SP1 |
-| [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, the config in the event, one pipeline per table, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lake_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
+| [orchestration/design.md](orchestration/design.md) | Terraform as source of truth, the config in the event, one pipeline per table, bronze `year/month/day/mode` layout and `partition_date`, re-runs, Step Functions for multi-invocation ingestion, generated dag-factory DAGs, `lakehouse_platform` with optional components, bucket lifecycle rules per prefix, alarms, build order |
 
 **REST API sources (`bronze_api`)**
 

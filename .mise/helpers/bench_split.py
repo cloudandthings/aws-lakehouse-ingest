@@ -1,6 +1,6 @@
 """Cost of the verbatim split vs the JSON parse RESTClient already does per page.
 
-    uv run python scripts/bench_split.py
+    uv run python .mise/helpers/bench_split.py
 
 Run it on the target hardware (e.g. inside the Lambda image) before sizing.
 Reference (Apple M2, ~1 KB nested records): split ~11 µs/record, about 2x the

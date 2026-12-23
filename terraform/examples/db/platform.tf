@@ -3,7 +3,7 @@
 # state per environment through env/<env>.tfvars). Read the files in this order; each explains what it does.
 #
 #   versions.tf, variables.tf   step 0: provider and the inputs that differ per environment
-#   platform.tf                 step 1: the shared lake platform (this file)
+#   platform.tf                 step 1: the shared lakehouse platform (this file)
 #   inventory.tf                step 2: the data source and one pipeline per table
 #   outputs.tf                  step 3: what to inspect after `terraform plan` and hand over
 #   tests/plan.tftest.hcl       an offline plan of all of it (mocked AWS)
@@ -15,9 +15,9 @@
 # A function needs its image in ECR before it can be created, so the first apply is two-phase:
 # the platform alone, then `mise run docker:push`, then everything (terraform/README.md).
 
-# STEP 1 — the lake platform: created ONCE per root (the terraform/ root: once per environment), shared by every source.
+# STEP 1 — the lakehouse platform: created ONCE per root (the terraform/ root: once per environment), shared by every source.
 #
-# module "platform" creates (terraform/README.md "The lake platform"):
+# module "platform" creates (terraform/README.md "The lakehouse platform"):
 #   - the lake bucket, with prefixes bronze/, silver/, artifacts/
 #   - two ECR repositories: one for the bronze_api image, one for bronze_db
 #   - the Glue database `silver` and a Glue role
@@ -30,7 +30,7 @@
 # (terraform/README.md "Several sources, one platform").
 
 module "platform" {
-  source = "../../modules/lake_platform"
+  source = "../../modules/lakehouse_platform"
 
   # Roles are off by default. Created here so the example applies on its own; production
   # passes existing ARNs from the IAM repo (existing_*_role_arn, docs/deployment.md).

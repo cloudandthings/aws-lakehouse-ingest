@@ -25,7 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 SCAFFOLDING = ROOT / "src" / "orchestration"
 # dag-factory's top-level keys that are not DAGs
 NOT_DAGS = ("default", "task_groups")

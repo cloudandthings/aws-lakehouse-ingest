@@ -165,7 +165,7 @@ key + cursor, never updated).
 - Tables are Iceberg **format v2** (Athena cannot read v3).
 - One Glue database `silver`; tables are named `<source_id>__<table>`.
 - Data lives under the lake bucket's `silver/` prefix (see
-  [orchestration O11](../orchestration/design.md#o11-lake_platform-every-component-optional)).
+  [orchestration O11](../orchestration/design.md#o11-lakehouse_platform-every-component-optional)).
 - SCD2 tables are partitioned by **`years(_valid_to)`** (or `months`, `history_partition`),
   followed by the config's `partition_by`. Every current row has a null `_valid_to` and so
   sits in the null partition; `WHERE _valid_to IS NULL` reads that partition only, and
@@ -241,7 +241,7 @@ the two within seconds; accepted and documented.
 | `--pipeline_config` | base64 of the table's silver config JSON, rendered by Terraform into the DAG YAML |
 | `--mode` | `incremental`, `full` or `backfill` |
 | `--partition_date` | `YYYY-MM-DD`, the pipeline run date |
-| `--bronze_root`, `--warehouse` | From `lake_platform` outputs |
+| `--bronze_root`, `--warehouse` | From `lakehouse_platform` outputs |
 
 A Terraform `validation` on the `silver` variable of the `pipeline` module keeps
 each rendered config well under the 260 KB argument limit (at most 100,000 bytes of base64).
@@ -286,7 +286,7 @@ It is not serialised against silver writes: Iceberg's conflict handling (partial
 commit retries) covers the overlap.
 
 This repo schedules it for `silver` only. Gold lives in another repo, which can run the
-same job with `--database gold` (the job name and role are `lake_platform` outputs).
+same job with `--database gold` (the job name and role are `lakehouse_platform` outputs).
 
 ### S12. Column cleaning
 

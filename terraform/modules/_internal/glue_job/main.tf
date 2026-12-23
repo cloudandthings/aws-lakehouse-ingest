@@ -1,4 +1,4 @@
-# Building block: one Glue job with this repo's defaults, taken from the lake (lake_platform's
+# Building block: one Glue job with this repo's defaults, taken from the lake (lakehouse_platform's
 # glue_job_defaults and common_arguments), so a Glue version bump or a new shared argument
 # reaches every job. Run sizing per table comes from the DAG's run_job_kwargs.
 

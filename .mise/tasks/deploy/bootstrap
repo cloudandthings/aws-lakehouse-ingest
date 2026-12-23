@@ -6,7 +6,7 @@
 #USAGE flag "--dry-run" help="Print the commands without running them"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
-source scripts/delivery.sh
+source .mise/helpers/delivery.sh
 
 # A function needs its image in ECR before it can be created, and the registries are made by the
 # platform: so the first apply is the platform alone, then the images, then everything.

@@ -17,7 +17,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src" / "orchestration"))
 
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / ".mise" / "helpers"))
 
 import tf_configs  # noqa: E402
 from lake_airflow import ingest_needed, ingest_route  # noqa: E402
@@ -275,7 +275,7 @@ def test_a_silver_task_never_starts_a_second_glue_run(with_airflow, tmp_path, da
 
 @pytest.mark.airflow
 def test_the_maintenance_task_never_starts_a_second_glue_run(with_airflow, tmp_path):
-    """tests/fixtures/dags/iceberg_maintenance.yaml: what lake_platform renders (its platform.tftest.hcl asserts it)."""
+    """tests/fixtures/dags/iceberg_maintenance.yaml: what lakehouse_platform renders (see platform.tftest.hcl)."""
     dag, errors = load_pipeline_dag(with_airflow, tmp_path, "iceberg_maintenance")
 
     assert errors == []

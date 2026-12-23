@@ -326,7 +326,7 @@ the key.
 End to end, 100k records to local Parquet: **2.7 s** for the record envelope
 vs **7.1 s** for dlt's standard normaliser (4 tables). The split costs about two
 parses, but skipping normalisation more than pays for it.
-`scripts/bench_split.py` (`mise run bench`) reproduces the split numbers on any machine.
+`.mise/helpers/bench_split.py` (`mise run bench`) reproduces the split numbers on any machine.
 
 ## 7. dlt gotchas found along the way
 
@@ -381,4 +381,4 @@ parses, but skipping normalisation more than pays for it.
 | `tests/api/test_api_modes.py` | Cold-start restore, mixed offsets, updates re-land, layout path, zstd, row metadata, backfill stateless + bounded + dated by the run date, backfill without an upper bound keeps exactly the window, full mode, snapshot endpoints, split loading converges, time limit ignored when unsorted, epoch cursors, auth from a secret ref, query API key redacted from `url`, `tables` runs only the named resources |
 | `tests/api/test_api_handler_and_config.py` | Config from `CONFIG_URI`, `CONFIG_JSON` first, inline backfill, `partition_date` in the path, `BrokenPageError` surfaced as itself, `FutureCursorRows` EMF metric and `max_future_s`, unsafe `source_id`s, strict config and event validation |
 | `tests/silver/test_silver_glue.py` | Bronze from the handler through `silver.job.main` into Iceberg: completeness filter (incomplete load excluded), typed columns, offset-aware timestamps, rescued cast failures, unknown keys, Spark's NaN rejection and bronze errors kept out of silver, scd1 newer cursor wins, append, idempotent re-runs, missing partition |
-| `scripts/smoke_image.py` | The built Lambda image via the emulator: incremental, quiet rerun with state from bronze, broken page → `BrokenPageError` + quarantine |
+| `.mise/helpers/smoke_image.py` | The built Lambda image via the emulator: incremental, quiet rerun with state from bronze, broken page → `BrokenPageError` + quarantine |

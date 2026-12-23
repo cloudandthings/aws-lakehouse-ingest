@@ -30,9 +30,9 @@ fi
 if [[ "${usage_db:-false}" == "true" ]]; then
   tag="${usage_tag:-bronze-db:test}"
   mise run docker:build --db --tag "$tag"
-  uv run python scripts/smoke_db_image.py "$tag"
+  uv run python .mise/helpers/smoke_db_image.py "$tag"
 else
   tag="${usage_tag:-bronze-api:test}"
   mise run docker:build --api --tag "$tag"
-  uv run python scripts/smoke_image.py "$tag"
+  uv run python .mise/helpers/smoke_image.py "$tag"
 fi

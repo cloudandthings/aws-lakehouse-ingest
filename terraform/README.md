@@ -7,7 +7,7 @@ been planned against a mocked AWS provider only; like the rest of the project, t
 
 ```
 modules/
-  lake_platform/       once per root (so per environment): lake bucket (bronze/, silver/, artifacts/), ECR repositories,
+  lakehouse_platform/  once per root (so per environment): lake bucket (bronze/, silver/, artifacts/), ECR repositories,
                        Glue database silver, Glue role(s), shared silver and iceberg_maintenance jobs,
                        weekly maintenance DAG
   data_source/         once per access path to a source system (kind api or db): its connection, the shared
@@ -36,9 +36,9 @@ examples/              one data source file each (an api and a db), commented st
 Author a source with `data_source` and one `pipeline` per table; the `_internal/` components
 are what they are built from. Airflow is the only scheduler (docs/orchestration/design.md O7).
 
-## The lake platform
+## The lakehouse platform
 
-`lake_platform` is instantiated once per environment and its outputs feed the data sources
+`lakehouse_platform` is instantiated once per environment and its outputs feed the data sources
 (`bronze_root` is where every source lands; `warehouse`, `database_name`, the job names
 and role ARNs are for silver; `glue_job_defaults` and `common_arguments` are what every Glue
 job built from the lake shares, through the `_internal/glue_job` building block). Each component is **created or brought in**: a
@@ -94,7 +94,7 @@ module "shopfront" {
   kind   = "api"                                     # or "db" (then connection and db = { vpc_id, subnet_ids, ... })
 
   source_id = "shopfront"                            # ^[a-z][a-z0-9_]*$, no "__"
-  lake      = module.platform                        # lake_platform outputs
+  lake      = module.platform                        # lakehouse_platform outputs
   function  = { image_uri = local.bronze_api_image_uri } # <repository>@<digest>, see "Deploying"
   client = {                                         # the client of the bronze config (docs/api/configuration.md)
     base_url  = var.shopfront_base_url               # what differs per environment is a variable
@@ -130,7 +130,7 @@ functions, bronze datasets and silver tables.
 | `source_id` | The bronze dataset folder `<bronze_root>/<source_id>/`, the function `bronze-<kind>-<source_id>`, the pool `ingest__<source_id>` and the prefix of its pipelines' names `<source_id>__<name>`. `^[a-z][a-z0-9_]*$` with no `__` |
 | `kind` | `api` (bronze_api) or `db` (bronze_db). Explicit, never inferred; it decides which of `client` / `connection`, and `db`, applies |
 | `source_system_name` | Optional, default `source_id`. Tags only (`source_system:<name>`) |
-| `lake` | `module.platform` (the `lake_platform` outputs), passed on to the pipelines. Its `kms_key_arn` (optional) is granted to the function role (`kms:Decrypt`, `kms:GenerateDataKey`) |
+| `lake` | `module.platform` (the `lakehouse_platform` outputs), passed on to the pipelines. Its `kms_key_arn` (optional) is granted to the function role (`kms:Decrypt`, `kms:GenerateDataKey`) |
 | `client` | api only, optional: the bronze config's client (`base_url`, `paginator`, optional `auth`, `headers`; values may be `{"env"}` / `{"secret_id"}` references). Set, it builds the shared function and drain loop. Without it only custom-ingestion pipelines may use the data source |
 | `connection` | db only, optional: the bronze config's connection fields (`dialect`, `host`, `port`, `database`, ... [docs/db/configuration.md](../docs/db/configuration.md)). Same as `client`: without it nothing is built |
 | `function` | Required with a `client` or `connection`: `image_uri`, `function_name`, `architecture` (api, `arm64`), `memory_mb` (1536 api, 1024 db), `timeout_s`, `ephemeral_storage_mb`, `safety_margin_s`, `log_level`, `log_retention_days`, `max_loop_iterations` ([defaults below](#what-a-data-source-encodes)) |
@@ -199,7 +199,7 @@ DagBag time: no cross-module validation exists.
 
 ### Several data sources, one platform
 
-The root has one `lake_platform`, a `data_source` block per access path and a `pipeline` block per
+The root has one `lakehouse_platform`, a `data_source` block per access path and a `pipeline` block per
 table, all taking `lake = module.platform` (through their data source). The same files serve every
 environment; `env/<env>.tfvars` and `env/<env>.s3.tfbackend` choose which one a run is for
 ([docs/terraform.md](../docs/terraform.md#environments-and-state)):
@@ -207,7 +207,7 @@ environment; `env/<env>.tfvars` and `env/<env>.s3.tfbackend` choose which one a 
 ```
 terraform/
   versions.tf, providers.tf, backend.tf, variables.tf
-  platform.tf          module "platform" (lake_platform)
+  platform.tf          module "platform" (lakehouse_platform)
   shopfront.tf         module "shopfront" (data_source, kind api) and its pipelines
   inventory.tf         module "inventory" (data_source, kind db) and its pipelines
   outputs.tf           configs, silver_configs, dags, pools, airflow_policies
@@ -258,7 +258,7 @@ for the shared function and state machines: `lambda:InvokeFunction` on the funct
 on the drain loop and, for db, the snapshot and backfill state machines, and `states:DescribeExecution` on
 their executions. A pipeline's `airflow_policy_json` covers what is its own: a custom function (or `states:StartExecution` on a custom state machine and `states:DescribeExecution` on its executions), and a custom
 Glue job (`glue:StartJobRun`, `GetJobRun`, `GetJobRuns`, `GetJob`, `BatchStopJobRun`, what `GlueJobOperator`
-calls). The lake's shared silver job is the platform's to grant: `lake_platform`'s
+calls). The lake's shared silver job is the platform's to grant: `lakehouse_platform`'s
 `platform_airflow_policy_json` (with the maintenance job). The parallel function is never in a policy:
 only its state machines invoke it.
 
@@ -394,7 +394,7 @@ After the first apply, outside Terraform:
 - **Secrets:** create the secrets the config references (api: `ingest/shopfront` with
   `api_token`; db: `ingest/inventory` with `host`, `username`, `password`).
 - **Airflow:** create each output `pools` entry (the slots it gives), attach each `airflow_policies` entry to
-  the Airflow role, and pass `dag_bucket` to `lake_platform`, which uploads `src/orchestration/`
+  the Airflow role, and pass `dag_bucket` to `lakehouse_platform`, which uploads `src/orchestration/`
   ([docs/orchestration/airflow.md](../docs/orchestration/airflow.md)).
 - **Database check** (db): before the first scheduled run, invoke the function with
   `{"mode": "validate"}` ([docs/db/preflight.md](../docs/db/preflight.md)).

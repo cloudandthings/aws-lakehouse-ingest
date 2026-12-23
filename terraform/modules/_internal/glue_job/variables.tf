@@ -1,5 +1,5 @@
 variable "lake" {
-  description = "lake_platform outputs used here (pass the module: lake = module.platform): the shared job arguments, the Glue job defaults and the security configuration."
+  description = "lakehouse_platform outputs used here (pass the module: lake = module.platform): the shared job arguments, the Glue job defaults and the security configuration."
   type = object({
     common_arguments = map(string)
     glue_job_defaults = object({

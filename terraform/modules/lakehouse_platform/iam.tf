@@ -1,7 +1,7 @@
 # Glue roles: one for the silver and maintenance jobs by default, separable with
 # create_maintenance_role / existing_maintenance_role_arn. A role this module creates gets
 # exactly what its job needs; an existing role is used as is (nothing attached; the *_role_policy_json
-# outputs are what the IAM repo attaches to it): docs/deployment.md "Lake platform" lists what it must allow.
+# outputs are what the IAM repo attaches to it): docs/deployment.md "Lakehouse platform" lists what it must allow.
 
 locals {
   # Created roles. The shared role also reads bronze (silver job); a separate maintenance

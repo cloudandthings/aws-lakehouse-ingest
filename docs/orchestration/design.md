@@ -1,4 +1,4 @@
-# Design: orchestration, run dates and the lake platform
+# Design: orchestration, run dates and the lakehouse platform
 
 **Status:** built, not yet applied to a real account or Airflow (spikes SP1 and SP2 are open:
 [../open-items.md](../open-items.md)). The operator docs ([airflow.md](airflow.md),
@@ -232,7 +232,7 @@ per pipeline.
   S3 sync picks it up) and also outputs the rendered YAML.
 - The repo scaffolds `src/orchestration/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
   (owner, retries; Terraform names the pools) and the `ingest_needed` and `ingest_route`
-  callables (`lake_airflow.py`); `lake_platform` uploads those to `dag_bucket`/`dag_prefix` with each
+  callables (`lake_airflow.py`); `lakehouse_platform` uploads those to `dag_bucket`/`dag_prefix` with each
   release. The loader (and each custom DAG file, which Airflow parses on its own) puts its own folder on
   `sys.path`, so the prefix may be a subfolder of a shared DAG folder (the platform's real layout is unknown; this is a default to refactor).
 - Terraform outputs an **IAM policy document** for the Airflow role, which lives outside
@@ -240,7 +240,7 @@ per pipeline.
   `DescribeExecution` on its state machines, `glue:StartJobRun` / `GetJobRun` /
   `GetJobRuns` / `GetJob` / `BatchStopJobRun` on its jobs.
 - **Policy outputs for every role the repo consumes** (client-fit): `data_source` outputs
-  `function_role_policy_json` and `state_machine_role_policy_json`, `lake_platform` outputs
+  `function_role_policy_json` and `state_machine_role_policy_json`, `lakehouse_platform` outputs
   `glue_role_policy_json` and `maintenance_role_policy_json`, each with its trust principal. A
   created role has exactly that document attached (one data block feeds both), so a test of the
   output covers the created-role path. The documents read no managed resource: the log group
@@ -250,9 +250,9 @@ per pipeline.
   object, fail with "unknown value"). Alternative: reading the resources' own `arn`, rejected
   for that reason.
 
-### O11. `lake_platform`: every component optional
+### O11. `lakehouse_platform`: every component optional
 
-`bronze_platform` becomes **`lake_platform`**, instantiated **once per environment**; the
+`bronze_platform` becomes **`lakehouse_platform`** (named `lake_platform` until 2026-12-23), instantiated **once per environment**; the
 pipeline modules take its outputs. Every component is either created or brought in:
 
 - An explicit **`create_<x>` flag** plus an **`existing_<x>_name`/`_arn`** variable, with
@@ -277,7 +277,7 @@ rules, no gold database or permissions.
 not create and outputs no policy for it; the permissions each role needs are documented
 in the operator docs. Roles the module creates get exactly what they need. An optional
 `kms_key_arn` adds `kms:Decrypt`/`kms:GenerateDataKey` to created roles and a Glue
-security configuration that uses the key. `lake_platform` outputs the key, so it reaches every
+security configuration that uses the key. `lakehouse_platform` outputs the key, so it reaches every
 data source through `lake` and their created function roles get it too, without being listed in
 `kms_key_arns` (which stays for other keys, such as a secrets key).
 
@@ -356,13 +356,13 @@ function (reserved concurrency 1 and the drain loop), one dlt state (`pipeline_n
 `dataset_name`, `bucket_url`), schedule groups that span tables, one DAG file, one
 `<src>__manual` DAG and one pool.
 
-### O15. Two public modules: `lake_platform` and `pipeline`
+### O15. Two public modules: `lakehouse_platform` and `pipeline`
 
 **Superseded in part by [O16](#o16-one-pipeline-per-table-grouped-by-data-source)**: three
-public modules, `lake_platform`, `data_source` (one per data source, with the `kind`) and
+public modules, `lakehouse_platform`, `data_source` (one per data source, with the `kind`) and
 `pipeline` (one per table). The `_internal/` rule and the IAM role rule stay.
 
-`terraform/modules/` exposes `lake_platform` (once per environment) and `pipeline` (once per
+`terraform/modules/` exposes `lakehouse_platform` (once per environment) and `pipeline` (once per
 source, `kind = "api" | "db"`). Everything else lives in `_internal/`: components (one concern
 of a source: bronze Lambda side, silver, DAGs) and building blocks (one AWS resource family
 with this repo's defaults: `lambda_function`, `drain_loop`, `states_role`, `glue_job`).
@@ -400,7 +400,7 @@ modules now match.
 
 | Module | One per | Owns |
 |---|---|---|
-| `lake_platform` | lake | unchanged (O11) |
+| `lakehouse_platform` | lake | unchanged (O11) |
 | `data_source` (new) | data source | `kind`, `source_system_name`, the optional connection and its secrets, networking (db), the shared bronze function and its state machines, the ingest pool, DAG delivery and Airflow defaults |
 | `pipeline` (reworked) | table | one bronze ingestion (standard or custom), zero or one silver (standard or custom), a schedule plus optional extra schedules, one main DAG |
 
@@ -691,7 +691,7 @@ the shared silver reader consumes, so its format is fixed.
 ### O17. A Glue task waits out its run and never starts a second one
 
 **Status:** decided 2026-12-07, built: the silver tasks (`_internal/dags/pipeline.tf`) and the
-maintenance task (`lake_platform/airflow.tf`). Readiness review finding B5.
+maintenance task (`lakehouse_platform/airflow.tf`). Readiness review finding B5.
 
 **The failure.** The deferrable `GlueJobOperator` waits `waiter_delay` × `waiter_max_attempts`,
 by default 60 s × 75 (75 minutes). Only the ingest tasks set their own wait. The maintenance job's
@@ -738,7 +738,7 @@ runs of one table race their Iceberg commits.
 ### O18. Images are pushed outside Terraform and pinned by digest
 
 **Status:** decided 2026-12-08, built: `mise run docker:push` (`.mise/tasks/docker/push`), the
-`lake_platform` outputs `api_repository_name` / `db_repository_name`, and the examples'
+`lakehouse_platform` outputs `api_repository_name` / `db_repository_name`, and the examples'
 `data "aws_ecr_image"` lookups (`terraform/examples/*/platform.tf`). Not yet run against a real
 registry.
 
@@ -803,7 +803,7 @@ environments. See O20.
 **Status:** decided 2026-12-08 (grilling), built: `dag` on the `pipeline` module
 (`_internal/dags/main.tf`), the spec (`pipeline_spec` in `_internal/dags/pipeline.tf`),
 `lake_airflow.pipeline_dag_args` and `pipeline_tasks` (`src/orchestration/lake_airflow.py`), and the id
-check in `tf:configs` (`scripts/tf_configs.py`). The api example's `products` pipeline runs one. Loaded
+check in `tf:configs` (`.mise/helpers/tf_configs.py`). The api example's `products` pipeline runs one. Loaded
 into a local `DagBag` only, like every DAG here.
 
 A pipeline may set `dag = { custom = "<path to a .py file>" }`. Terraform uploads that file to
@@ -856,14 +856,14 @@ dag-factory 1.1.0, local `DagBag` only.
 
 *Decided 2026-12-08, built: the root, `schedules_enabled` and the delivery tasks (`.mise/tasks/release/build`, `.mise/tasks/deploy/*`).* `terraform/` itself is the root module: `versions.tf`,
 `providers.tf`, `backend.tf` (a partial `s3` backend), `variables.tf`, `platform.tf` (the
-`lake_platform` block) and one `<data source>.tf` per data source, holding its `data_source` and
+`lakehouse_platform` block) and one `<data source>.tf` per data source, holding its `data_source` and
 `pipeline` blocks (O14, O16). It ships with the platform and no data sources; `modules/` and
 `examples/` stay subfolders, which the root does not load. Each environment is
 `env/<env>.tfvars` plus `env/<env>.s3.tfbackend`, so every source file exists once. Only these
 vary per environment: account and region (provider `assume_role`), the brought-in role ARNs, the
 bucket and DAG prefix, VPC, subnets and security groups, secret ARNs, the image digests, and
 `schedules_enabled` (paused DAGs, for dev). Schedules, pipelines and silver configs do not.
-`schedules_enabled` is a `lake_platform` input, passed to every pipeline through the `lake` object
+`schedules_enabled` is a `lakehouse_platform` input, passed to every pipeline through the `lake` object
 (`lake.schedules_enabled`): false sets `is_paused_upon_creation` on the maintenance DAG and on each
 pipeline's main and trigger DAGs (and on a custom DAG's arguments, `pipeline_dag_args`). It sets the state
 at creation only; Airflow keeps a DAG's pause state afterwards.
@@ -905,7 +905,7 @@ Delivery is mise tasks, which the client's CI/CD calls:
 3. `CONFIG_JSON` (O1)
 4. `silver_glue` ([silver design](../silver/design.md)), then SP1
 5. Maintenance job
-6. Terraform: `lake_platform`, the windowed-backfill state machine, the pipeline module
+6. Terraform: `lakehouse_platform`, the windowed-backfill state machine, the pipeline module
    (first built as `pipeline_api` / `pipeline_db`, now the single `pipeline`, O15)
 7. Airflow scaffolding, SP2
 8. One pipeline per table (O16): the `data_source` module, then `pipeline` with standard bronze

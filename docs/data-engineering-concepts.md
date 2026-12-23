@@ -90,7 +90,7 @@ catalog on top, so many engines can read the same data.
   Nothing runs between runs.
 
 More: [silver/design.md S6](silver/design.md#s6-iceberg-v2-one-database-one-bucket),
-[deployment.md](deployment.md#lake-platform).
+[deployment.md](deployment.md#lakehouse-platform).
 
 ### 1.4 Config-driven pipelines with an escape hatch
 

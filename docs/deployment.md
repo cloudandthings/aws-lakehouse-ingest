@@ -149,7 +149,7 @@ real table has **not** been measured yet.
   role's policy ([terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline)). The data source's
   Airflow pool `ingest__<source_id>` bounds how many ingestions run against it at once.
   Ingestion runs unless `run_date` is earlier than the run's own date (`run_after`); an earlier `run_date` re-runs silver only.
-  `lake_platform` uploads the `src/orchestration/` scaffolding to `dag_bucket` ([orchestration/airflow.md](orchestration/airflow.md)).
+  `lakehouse_platform` uploads the `src/orchestration/` scaffolding to `dag_bucket` ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** each pipeline's DAG ingests its table. Every data source has a drain-loop
   state machine; a pipeline whose schedule has `loop = true` (split loading) starts it, and it
   loops while a run's `cut_short` is true (until a run is drained). It fixes the run date once (the event's
@@ -211,7 +211,7 @@ security group and the paged-snapshot and windowed-backfill state machines. It i
 `terraform/modules/_internal/bronze_api` and `terraform/modules/_internal/bronze_db`, which encode
 this section. `terraform/modules/pipeline` authors one table of it: its bronze ingestion, silver config
 and Airflow DAGs. `terraform/examples/` deploys the sample data sources and pipelines.
-`terraform/modules/lake_platform` holds what they share ([Lake platform](#lake-platform)). See
+`terraform/modules/lakehouse_platform` holds what they share ([Lakehouse platform](#lakehouse-platform)). See
 [terraform/README.md](../terraform/README.md).
 
 `terraform/` is the one root module for every environment: the platform, one file per data source, and
@@ -220,9 +220,9 @@ the lake data lives, so choose it for the client's data residency, e.g. POPIA), 
 carry placeholders that make `terraform init` fail until they are filled in. See
 [terraform.md](terraform.md#environments-and-state).
 
-## Lake platform
+## Lakehouse platform
 
-`terraform/modules/lake_platform` is instantiated once, in the root, so once per environment state. It holds what every
+`terraform/modules/lakehouse_platform` is instantiated once, in the root, so once per environment state. It holds what every
 pipeline shares: one **lake bucket** with three prefixes, the ECR repositories, the Glue
 database `silver`, the Glue role(s), the shared silver and `iceberg_maintenance` Glue
 jobs, and the weekly maintenance DAG ([orchestration/airflow.md](orchestration/airflow.md#the-maintenance-dag)).
@@ -326,8 +326,8 @@ with the role's trust principal beside it:
 
 | Role | Policy output | Trust principal |
 |---|---|---|
-| Glue role (silver job, and maintenance unless separated), `lake_platform` | `glue_role_policy_json` | `glue_role_trust_principal` (`glue.amazonaws.com`) |
-| Maintenance role (when separate), `lake_platform` | `maintenance_role_policy_json` (no `bronze/*` access) | `maintenance_role_trust_principal` |
+| Glue role (silver job, and maintenance unless separated), `lakehouse_platform` | `glue_role_policy_json` | `glue_role_trust_principal` (`glue.amazonaws.com`) |
+| Maintenance role (when separate), `lakehouse_platform` | `maintenance_role_policy_json` (no `bronze/*` access) | `maintenance_role_trust_principal` |
 | Function role, `data_source` | `function_role_policy_json`, plus `function_role_managed_policy_arns` (the AWS VPC access policy, db only) | `function_role_trust_principal` (`lambda.amazonaws.com`) |
 | State machine role, `data_source` | `state_machine_role_policy_json` | `state_machine_role_trust_principal` (`states.amazonaws.com`) |
 | Package function role (`bronze.custom.package.role_arn`), `pipeline` | `custom_ingest_role_policy_json` | `lambda.amazonaws.com` |
@@ -352,7 +352,7 @@ pipelines' DAGs start (the windowed-backfill one included) and `states:DescribeE
 their executions. A `pipeline` module's `airflow_policy_json` covers only what is its own: a
 custom function, and a custom silver Glue job (`glue:StartJobRun`, `GetJobRun`,
 `GetJobRuns`, `GetJob`, `BatchStopJobRun`). It does not cover the shared silver job:
-`lake_platform` outputs `platform_airflow_policy_json`, the same Glue actions on the shared
+`lakehouse_platform` outputs `platform_airflow_policy_json`, the same Glue actions on the shared
 silver job (every standard silver task) and on the maintenance job, one statement for each
 that exists.
 

@@ -46,7 +46,7 @@ variables {
   name_prefix        = "test"
   image_tag          = "v1"
   dag_bucket         = "airflow-dags"
-  glue_artifacts_dir = "../../modules/lake_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
+  glue_artifacts_dir = "../../modules/lakehouse_platform/tests/fixtures/silver" # stands in for `mise run silver:package` output
 
   inventory_sync_state_machine_arn = "arn:aws:states:eu-west-1:123456789012:stateMachine:shopfront-inventory-sync"
   orders_export_function_arn       = "arn:aws:lambda:eu-west-1:123456789012:function:shopfront-orders-export"

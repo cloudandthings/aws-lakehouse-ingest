@@ -71,7 +71,7 @@ The Airflow platform provides:
   `platform_airflow_policy_json`.
 - A DAG folder that syncs `dag_bucket`/`dag_prefix`, which may be a subfolder of a shared DAG
   folder ([orchestration/airflow.md](orchestration/airflow.md#deploying-the-scaffolding)). The
-  scaffolding (`lake_dags.py`, `lake_airflow.py`, `defaults.yml`) is uploaded by `lake_platform`.
+  scaffolding (`lake_dags.py`, `lake_airflow.py`, `defaults.yml`) is uploaded by `lakehouse_platform`.
 - The pools, imported from the `*.pools.json` files beside the DAGs (file by file, or merged with
   `jq -s add *.pools.json > pools.json`); import again after a `max_concurrency` change
   ([orchestration/airflow.md](orchestration/airflow.md)).
