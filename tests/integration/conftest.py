@@ -550,7 +550,7 @@ def _native_emulator(cache: Path) -> list[str]:
     binary, and under QEMU the Go runtime crashes every few dozen invocations ("found pointer
     to free object", "unexpected signal"), which a whole suite cannot survive. An arm64 binary
     runs natively even inside an amd64 container, so the emulator comes from the arm64 variant
-    of the same AWS base image (deploy/docker/Dockerfile.db); only the handler runs under QEMU.
+    of the same AWS base image (src/images/bronze-db/Dockerfile); only the handler runs under QEMU.
     """
     if platform.machine().lower() not in ("arm64", "aarch64"):
         return []

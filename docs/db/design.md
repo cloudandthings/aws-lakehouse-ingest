@@ -53,8 +53,8 @@ Items still unverified are listed under *Not verified* above and in [../open-ite
 
 **In v1**
 
-- Package `src/bronze/db/`, image `deploy/docker/Dockerfile.db`, lock
-  `deploy/docker/requirements-db.lock`.
+- Package `src/bronze/db/`, image `src/images/bronze-db/Dockerfile`, lock
+  `src/images/bronze-db/requirements.lock`.
 - Modes `incremental`, `full`, `backfill`, plus the orchestration events
   `plan`, `finalize` and `validate`.
 - Config validation and a reflection-based preflight.
@@ -282,7 +282,7 @@ the only controls. Memory is sized per function from a measured validation run
 ## Kerberos (placeholder only, D11)
 
 Not implemented. What a project would need is in [kerberos.md](kerberos.md); the
-`deploy/docker/Dockerfile.db` carries a commented-out block for it.
+`src/images/bronze-db/Dockerfile` carries a commented-out block for it.
 
 ---
 
@@ -296,8 +296,8 @@ Not implemented. What a project would need is in [kerberos.md](kerberos.md); the
   - `psycopg[binary]`
   - `PyMySQL`
   - `ibm_db` and `ibm_db_sa`, both with the marker `sys_platform == 'linux' and platform_machine == 'x86_64'`, so `uv sync` still works on a Mac.
-- `mise run docker:lock --db` exports `deploy/docker/requirements-db.lock`. The API image stays free of database dependencies.
-- `deploy/docker/Dockerfile.db`, based on `public.ecr.aws/lambda/python:3.13` (Amazon Linux 2023), `--platform linux/amd64` only:
+- `mise run docker:lock --db` exports `src/images/bronze-db/requirements.lock`. The API image stays free of database dependencies.
+- `src/images/bronze-db/Dockerfile`, based on `public.ecr.aws/lambda/python:3.13` (Amazon Linux 2023), `--platform linux/amd64` only:
   - `unixODBC` and `msodbcsql18` (`ACCEPT_EULA=Y`) from the RHEL 9 repo. The repo URL is the build argument `MSSQL_REPO_URL`.
   - Oracle Instant Client **Basic** (not Basic Lite, which supports fewer character sets) from `ORACLE_IC_URL`, checked against `ORACLE_IC_SHA256`, unpacked under `/opt/oracle/instantclient`. It also needs `libaio` (works on AL2023, S6). The directory is on `LD_LIBRARY_PATH` for ConnectorX and also registered with `ldconfig`, in case the Lambda service sets its own `LD_LIBRARY_PATH`. `ORACLE_CLIENT_LIB_DIR` points at it, and `bronze.db.handler` calls `oracledb.init_oracle_client(lib_dir=...)` at import when it is set: a broken Instant Client fails the cold start rather than falling back to thin mode. Unset (local runs, unit tests), oracledb stays thin.
   - `pam`: ibm_db's bundled clidriver links `libpam.so.0`, which the Lambda base image does not ship (found by the smoke test).
@@ -335,6 +335,6 @@ against the production databases, and Glue 6.0 reading typed bronze.
 3. Resource and backends; end-to-end on SQLite for both backends; modes and state.
 4. Preflight and `validate`; the backend-change guard; error types and handler unwrapping.
 5. `plan`, `finalize` and manifests; the example ASL.
-6. `Dockerfile.db`, lock and mise tasks; the image smoke test.
+6. The db image's Dockerfile, lock and mise tasks; the image smoke test.
 7. The docker-compose integration suite; run spikes S1–S9 and fold the results back into this document.
 8. Operator spec (now `docs/db/`), `docs/db/kerberos.md`, `CLAUDE.md` update.

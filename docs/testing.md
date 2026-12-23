@@ -10,7 +10,7 @@ backends.
 | Unit tests without Spark/Java | `mise run test:unit` |
 | Spark (silver) tests: pyspark 4.1.1 with a local Iceberg Hadoop catalog (installs the silver group; fetches the Iceberg 1.11.0 runtime jar into `.cache/jars/`, checksum-verified, or set `ICEBERG_SPARK_RUNTIME_JAR`) | `mise run test:spark` |
 | One test | `mise run test tests/api/test_api_modes.py::test_name` |
-| Stale lock files (`uv.lock`, `deploy/docker/*.lock`) | `mise run lock:check` |
+| Stale lock files (`uv.lock`, `src/images/*/requirements.lock`) | `mise run lock:check` |
 | db integration in docker-compose: Postgres, MySQL and SQL Server by default (Oracle with `--image`/`--inside`, Db2 with `--inside` or on x86_64 Linux; `--engines` picks) | `mise run test:integration [--engines a,b] [--keep] [-- pytest args]` |
 | The same suite through the Lambda emulator in the db image | `mise run test:integration --image` |
 | pytest inside the db image (Oracle ConnectorX spikes, Db2 off x86_64) | `mise run test:integration --inside` |
@@ -32,7 +32,7 @@ same command:
 
 | Job | Tasks |
 |---|---|
-| Lint, locks | `mise run lint`, `mise run lock:check` (stale `uv.lock` or `deploy/docker/*.lock`) |
+| Lint, locks | `mise run lint`, `mise run lock:check` (stale `uv.lock` or `src/images/*/requirements.lock`) |
 | Unit tests | `mise run test:unit` |
 | Spark (silver) tests | `mise run test:spark` |
 | Airflow scaffolding tests | `mise run test:airflow` |
@@ -98,7 +98,7 @@ metric is missing from the db operator docs (`docs/db/configuration.md`, `modes.
   asserts `bronze:check` reports the loads and ignored files silver read or skipped, also on
   bronze from the db handler; its non-Spark tests run `mise run bronze:check`.
 - orchestration: `tests/orchestration/test_airflow.py`: `ingest_needed` and `ingest_route`
-  from `deploy/airflow/`, the checks `scripts/tf_configs.py` runs on rendered configs, and
+  from `src/orchestration/`, the checks `scripts/tf_configs.py` runs on rendered configs, and
   (airflow group) a pipeline DAG loaded into a `DagBag`. `test_drain_loop.py` runs the drain
   loop's template (`terraform/modules/_internal/drain_loop/templates/loop.asl.json.tftpl`) on the
   execution input the DAG fixtures send, standard and custom ingestion, through the ASL

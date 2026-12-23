@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-#MISE description="Fail if uv.lock or the image lock files (deploy/docker/requirements-*.lock) are stale"
+#MISE description="Fail if uv.lock or the image lock files (src/images/*/requirements.lock) are stale"
 set -euo pipefail
 cd "$MISE_PROJECT_ROOT"
 
 uv lock --check
 mise run docker:lock >/dev/null
-if ! git diff --exit-code --stat -- deploy/docker/requirements-api.lock deploy/docker/requirements-db.lock; then
-  echo "deploy/docker lock files are stale: run 'mise run docker:lock', then commit" >&2
+if ! git diff --exit-code --stat -- src/images/bronze-api/requirements.lock src/images/bronze-db/requirements.lock; then
+  echo "src/images lock files are stale: run 'mise run docker:lock', then commit" >&2
   exit 1
 fi

@@ -37,7 +37,7 @@ Environment:
     SAFETY_MARGIN_S     seconds kept free before the Lambda timeout (default 120)
     LOG_LEVEL           default INFO
     ORACLE_CLIENT_LIB_DIR
-                        Instant Client directory (set by deploy/docker/Dockerfile.db). When set, oracledb
+                        Instant Client directory (set by src/images/bronze-db/Dockerfile). When set, oracledb
                         enters thick mode at import (D10) and the import fails if it cannot load;
                         unset (local runs, tests), oracledb stays thin.
 

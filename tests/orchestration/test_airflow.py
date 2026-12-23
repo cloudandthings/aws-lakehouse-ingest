@@ -1,4 +1,4 @@
-"""The Airflow scaffolding in deploy/airflow/ (docs/orchestration/airflow.md).
+"""The Airflow scaffolding in src/orchestration/ (docs/orchestration/airflow.md).
 
 `ingest_needed` is plain Python and runs everywhere; the DagBag tests need the airflow group
 (`mise run test:airflow`) and skip without it.
@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "deploy" / "airflow"))
+sys.path.insert(0, str(ROOT / "src" / "orchestration"))
 
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -182,7 +182,7 @@ def test_scaffolding_loads_a_pipeline_dag(with_airflow, tmp_path):
     dag = dags["demo__incremental"]
     assert dag.get_task("ingest_needed").python_callable is ingest_needed
     assert dag.get_task("silver__orders").trigger_rule == "none_failed"
-    assert dag.default_args["owner"] == "data-platform"  # from deploy/airflow/defaults.yml
+    assert dag.default_args["owner"] == "data-platform"  # from src/orchestration/defaults.yml
 
 
 @pytest.mark.airflow
@@ -783,8 +783,8 @@ def test_main_fails_without_a_passing_plan(tmp_path, rendered, status):
 
 @pytest.mark.airflow
 def test_the_template_custom_dag_loads_with_a_spec(with_airflow, tmp_path):
-    """templates/custom/dag.py, loaded as a pipeline's DAG file beside a sample spec."""
-    template = (ROOT / "templates" / "custom" / "dag.py").read_text()
+    """templates/dag.py, loaded as a pipeline's DAG file beside a sample spec."""
+    template = (ROOT / "templates" / "dag.py").read_text()
     dag, errors = load_custom_dag(with_airflow, tmp_path, "vendor__orders_custom", text=template)
 
     assert errors == []
@@ -828,8 +828,8 @@ def test_every_example_dag_loads_from_a_nested_subfolder(with_airflow, tmp_path,
     in a subfolder two levels down: the callables must still import, from that copy of lake_airflow."""
     import yaml
 
-    # What the DAG processor has: neither this checkout's deploy/airflow on the path nor lake_airflow cached.
-    monkeypatch.setattr(sys, "path", [p for p in sys.path if Path(p).resolve() != ROOT / "deploy" / "airflow"])
+    # What the DAG processor has: neither this checkout's src/orchestration on the path nor lake_airflow cached.
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if Path(p).resolve() != ROOT / "src" / "orchestration"])
     monkeypatch.delitem(sys.modules, "lake_airflow", raising=False)
     root = tmp_path / "shared_dags"
     nested = root / "teams" / "lake"
@@ -847,7 +847,7 @@ def test_every_example_dag_loads_from_a_nested_subfolder(with_airflow, tmp_path,
 
 CUSTOM_DAG_FILES = {
     "fixture": ROOT / "tests" / "fixtures" / "dags" / "custom_dag.py",
-    "template": ROOT / "templates" / "custom" / "dag.py",
+    "template": ROOT / "templates" / "dag.py",
     "example": ROOT / "terraform" / "examples" / "api" / "dags" / "shopfront__products.py",
 }
 
@@ -860,13 +860,13 @@ def test_a_custom_dag_loads_from_a_nested_subfolder(with_airflow, tmp_path, monk
     still import lake_airflow, the copy beside it."""
     from airflow.dag_processing.dagbag import BundleDagBag
 
-    monkeypatch.setattr(sys, "path", [p for p in sys.path if Path(p).resolve() != ROOT / "deploy" / "airflow"])
+    monkeypatch.setattr(sys, "path", [p for p in sys.path if Path(p).resolve() != ROOT / "src" / "orchestration"])
     monkeypatch.delitem(sys.modules, "lake_airflow", raising=False)
     root = tmp_path / "shared_dags"
     nested = root / "teams" / "lake"
     nested.mkdir(parents=True)
     for name in ("lake_airflow.py", "defaults.yml"):
-        (nested / name).write_text((ROOT / "deploy" / "airflow" / name).read_text())
+        (nested / name).write_text((ROOT / "src" / "orchestration" / name).read_text())
     dag_file = nested / "vendor__orders_custom.py"
     dag_file.write_text(CUSTOM_DAG_FILES[which].read_text())
     (nested / "vendor__orders_custom.json").write_text(

@@ -694,8 +694,8 @@ run "scaffolding_upload" {
   }
 
   assert {
-    condition     = aws_s3_object.scaffolding["lake_dags.py"].source_hash == filemd5("../../../deploy/airflow/lake_dags.py")
-    error_message = "A release changes the objects: each is hashed from deploy/airflow/."
+    condition     = aws_s3_object.scaffolding["lake_dags.py"].source_hash == filemd5("../../../src/orchestration/lake_dags.py")
+    error_message = "A release changes the objects: each is hashed from src/orchestration/."
   }
 }
 

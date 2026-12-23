@@ -21,7 +21,7 @@ variable "data_source" {
 }
 
 variable "function" {
-  description = "The main function (the parallel one is <function_name>-parallel, otherwise the same): image_uri (bronze_db image in ECR, deploy/docker/Dockerfile.db, linux/amd64 only: the function is x86_64), function_name (default bronze-db-<source_id>, underscores as dashes), memory_mb (size from a measured validate-plus-run on the largest table, docs/deployment.md \"Memory sizing\"; ~1 GB covers the fixed cost), ephemeral_storage_mb (/tmp: dlt buffers files there before upload), timeout_s (longer than SAFETY_MARGIN_S plus the slowest page), safety_margin_s (SAFETY_MARGIN_S), log_level (LOG_LEVEL), log_retention_days, max_loop_iterations (split-loading loop cap)."
+  description = "The main function (the parallel one is <function_name>-parallel, otherwise the same): image_uri (bronze_db image in ECR, src/images/bronze-db/Dockerfile, linux/amd64 only: the function is x86_64), function_name (default bronze-db-<source_id>, underscores as dashes), memory_mb (size from a measured validate-plus-run on the largest table, docs/deployment.md \"Memory sizing\"; ~1 GB covers the fixed cost), ephemeral_storage_mb (/tmp: dlt buffers files there before upload), timeout_s (longer than SAFETY_MARGIN_S plus the slowest page), safety_margin_s (SAFETY_MARGIN_S), log_level (LOG_LEVEL), log_retention_days, max_loop_iterations (split-loading loop cap)."
   type = object({
     image_uri            = string
     function_name        = optional(string)

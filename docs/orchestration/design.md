@@ -230,7 +230,7 @@ per pipeline.
 
 - Each pipeline module writes `dags/<src>.yaml` to a bucket and prefix you pass in (your
   S3 sync picks it up) and also outputs the rendered YAML.
-- The repo scaffolds `deploy/airflow/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
+- The repo scaffolds `src/orchestration/` with one loader `.py` (`load_yaml_dags`), a `defaults.yml`
   (owner, retries; Terraform names the pools) and the `ingest_needed` and `ingest_route`
   callables (`lake_airflow.py`); `lake_platform` uploads those to `dag_bucket`/`dag_prefix` with each
   release. The loader (and each custom DAG file, which Airflow parses on its own) puts its own folder on
@@ -597,7 +597,7 @@ the variable it is about (O14):
 
 #### Custom ingestion: a supplied function, state machine or zip
 
-*Revised 2026-12-08 (client-fit review; built: `function_arn`, `state_machine_arn`, `package`, the landing writer, `bronze:check`, `docs/custom.md` and `templates/custom/`):* custom ingestion became a
+*Revised 2026-12-08 (client-fit review; built: `function_arn`, `state_machine_arn`, `package`, the landing writer, `bronze:check`, `docs/custom.md` and `templates/`):* custom ingestion became a
 first-class escape hatch for migrated code, not only for auth or pagination; the contract split
 into must and should; a state machine or a supplied zip may stand in for a function ARN; the
 drain loop stays tied to a connection. The original wording is in *Considered*.
@@ -696,7 +696,7 @@ maintenance task (`lake_platform/airflow.tf`). Readiness review finding B5.
 **The failure.** The deferrable `GlueJobOperator` waits `waiter_delay` × `waiter_max_attempts`,
 by default 60 s × 75 (75 minutes). Only the ingest tasks set their own wait. The maintenance job's
 Glue timeout is 240 minutes and silver's `glue.timeout_min` had no upper bound, so the Airflow task
-could fail while its Glue run was still going. The DAGs' `retries: 1` (`deploy/airflow/defaults.yml`)
+could fail while its Glue run was still going. The DAGs' `retries: 1` (`src/orchestration/defaults.yml`)
 then started a second run on the same table: the shared silver job allows concurrent runs, and two
 runs of one table race their Iceberg commits.
 
@@ -802,7 +802,7 @@ environments. See O20.
 
 **Status:** decided 2026-12-08 (grilling), built: `dag` on the `pipeline` module
 (`_internal/dags/main.tf`), the spec (`pipeline_spec` in `_internal/dags/pipeline.tf`),
-`lake_airflow.pipeline_dag_args` and `pipeline_tasks` (`deploy/airflow/lake_airflow.py`), and the id
+`lake_airflow.pipeline_dag_args` and `pipeline_tasks` (`src/orchestration/lake_airflow.py`), and the id
 check in `tf:configs` (`scripts/tf_configs.py`). The api example's `products` pipeline runs one. Loaded
 into a local `DagBag` only, like every DAG here.
 

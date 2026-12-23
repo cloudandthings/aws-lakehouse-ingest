@@ -1,15 +1,15 @@
 # Lambda container image for bronze_api. One image serves every API source:
 # each Lambda function differs only by its event/config, not by its code.
 #
-# Build from the repo root (the build context must contain src/ and deploy/docker/):
-#   uv export --no-dev --no-emit-project --extra aws --format requirements-txt -o deploy/docker/requirements-api.lock
-#   docker build -f deploy/docker/Dockerfile.api --platform linux/arm64 -t bronze-api .
+# Build from the repo root (the build context must contain src/):
+#   uv export --no-dev --no-emit-project --extra aws --format requirements-txt -o src/images/bronze-api/requirements.lock
+#   docker build -f src/images/bronze-api/Dockerfile --platform linux/arm64 -t bronze-api .
 # Use linux/amd64 for x86_64 functions. The function's architecture must match.
 # The base image is pinned by digest (the multi-arch index, so arm64 and amd64 both resolve). To bump it:
 # docker buildx imagetools inspect public.ecr.aws/lambda/python:3.13, then replace the digest.
 FROM public.ecr.aws/lambda/python:3.13@sha256:9f2940334fc41f242f1201db2f2ff0f900169ff534fc2992c7b777489ab009ce
 
-COPY deploy/docker/requirements-api.lock /tmp/requirements-api.lock
+COPY src/images/bronze-api/requirements.lock /tmp/requirements-api.lock
 RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements-api.lock --target "${LAMBDA_TASK_ROOT}" \
  && rm /tmp/requirements-api.lock
 

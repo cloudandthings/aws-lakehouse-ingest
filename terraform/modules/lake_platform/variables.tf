@@ -137,7 +137,7 @@ variable "dag_prefix" {
 }
 
 variable "airflow_scaffolding_dir" {
-  description = "Directory holding the scaffolding files uploaded to dag_bucket. Null: deploy/airflow/ of this repository."
+  description = "Directory holding the scaffolding files uploaded to dag_bucket. Null: src/orchestration/ of this repository."
   type        = string
   default     = null
 }
@@ -188,7 +188,7 @@ variable "kms_key_arn" {
 }
 
 variable "create_api_repository" {
-  description = "Create the ECR repository <name_prefix>-bronze-api for the bronze_api image (deploy/docker/Dockerfile.api). False: set existing_api_repository_name."
+  description = "Create the ECR repository <name_prefix>-bronze-api for the bronze_api image (src/images/bronze-api/Dockerfile). False: set existing_api_repository_name."
   type        = bool
   default     = true
 
@@ -205,7 +205,7 @@ variable "existing_api_repository_name" {
 }
 
 variable "create_db_repository" {
-  description = "Create the ECR repository <name_prefix>-bronze-db for the bronze_db image (deploy/docker/Dockerfile.db). False: set existing_db_repository_name."
+  description = "Create the ECR repository <name_prefix>-bronze-db for the bronze_db image (src/images/bronze-db/Dockerfile). False: set existing_db_repository_name."
   type        = bool
   default     = true
 

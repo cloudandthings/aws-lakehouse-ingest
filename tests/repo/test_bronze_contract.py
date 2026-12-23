@@ -51,7 +51,7 @@ def test_the_section_lists_the_three_runtimes():
 def test_the_guide_is_linked_and_names_the_escape_hatches():
     guide = (ROOT / "docs" / "custom.md").read_text()
     assert "](custom.md)" in (ROOT / "docs" / "README.md").read_text()
-    for term in ("custom ingestion", "custom silver", "custom dag", "bronze:check", "kind", "templates/custom"):
+    for term in ("custom ingestion", "custom silver", "custom dag", "bronze:check", "kind", "templates/"):
         assert term in flat(guide), term
 
 

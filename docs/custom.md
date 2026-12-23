@@ -3,7 +3,7 @@
 The standard pipeline (a shared bronze function, a config-driven silver job, a generated DAG)
 covers most tables. When one part does not fit, replace **that part** with your own code and
 leave the rest standard. There are three escape hatches, one per part. Templates for all three
-are in [`templates/custom/`](../templates/custom/): copy them and change them.
+are in [`templates/`](../templates/): copy them and change them.
 
 | Your table needs | Use | Replaces |
 |---|---|---|
@@ -47,7 +47,7 @@ needs the standard drain loop, which belongs to a connection: a `state_machine_a
 
 ### 2. Write the handler
 
-Start from [`templates/custom/ingest_handler.py`](../templates/custom/ingest_handler.py). It
+Start from [`templates/ingest_handler.py`](../templates/ingest_handler.py). It
 reads the event, yields Arrow tables, and lands them with
 `bronze.common.landing.land(...)`: data files first, then the `_dlt_loads` entry, then (db
 `full`) the manifest. If your rows raise midway the load never completes and silver ignores
@@ -90,7 +90,7 @@ arguments (`--pipeline_config`, `--mode`, `--partition_date`, `--bronze_root`, `
 and `silver_glue.zip` on `--extra-py-files`, so it can reuse the shared reader, merge and
 quarantine.
 
-1. Copy [`templates/custom/silver_job.py`](../templates/custom/silver_job.py). It calls
+1. Copy [`templates/silver_job.py`](../templates/silver_job.py). It calls
    `silver.job.main` unchanged: put your logic before, around or instead of that call.
 2. Set `silver = { custom = { script = "...", config = {...} } }` on the pipeline. The optional
    `glue_version`, `worker_type`, `number_of_workers`, `timeout_min`, `connections` and
@@ -110,7 +110,7 @@ Use it for tasks the generated DAG lacks. You write the DAG file; Terraform uplo
 `<dag_prefix>/<source_id>__<name>.py` and writes the pipeline's spec (`<source_id>__<name>.json`)
 beside it.
 
-1. Copy [`templates/custom/dag.py`](../templates/custom/dag.py). `pipeline_dag_args(SPEC)`
+1. Copy [`templates/dag.py`](../templates/dag.py). `pipeline_dag_args(SPEC)`
    gives the DAG its id, schedule, params and defaults; `pipeline_tasks(dag, SPEC)` builds the
    standard tasks and returns them by id, so you can add yours around them. Keep the lines that
    put the file's own folder on `sys.path` before `import lake_airflow`: Airflow parses each DAG
