@@ -1,4 +1,4 @@
-"""The custom templates (templates/custom/): the handler lands bronze that the template silver script reads.
+"""The custom templates (templates/): the handler lands bronze that the template silver script reads.
 
 Needs Spark like the other silver tests: `mise run test:spark`.
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-TEMPLATES = ROOT / "templates" / "custom"
+TEMPLATES = ROOT / "templates"
 DAY = "2026-11-20"
 
 SILVER = {

@@ -2,7 +2,7 @@
 
 The `pipeline` Terraform module renders each pipeline's DAGs (a main DAG and a trigger DAG per extra schedule) as
 dag-factory 1.1.0 YAML ([terraform/README.md](../../terraform/README.md#the-dags-dag-factory-110));
-the files in `deploy/airflow/` turn that YAML into DAGs. A pipeline may bring its own DAG file
+the files in `src/orchestration/` turn that YAML into DAGs. A pipeline may bring its own DAG file
 instead ([a custom DAG](#a-custom-dag)). Why it is built this way:
 [design.md](design.md) (O4, O5, O8, O10).
 
@@ -15,7 +15,7 @@ What the Airflow platform provides once, and does for each new data source, is o
 
 ## Deploying the scaffolding
 
-`lake_platform` uploads the three files in `deploy/airflow/` to `dag_bucket`/`dag_prefix` (default
+`lake_platform` uploads the three files in `src/orchestration/` to `dag_bucket`/`dag_prefix` (default
 `dags`) when given `dag_bucket`, beside the `<dag_prefix>/<source_id>__<name>.yaml` files the pipeline
 modules write, so the scaffolding ships with each release (`airflow_scaffolding_dir` points elsewhere).
 Give the same `dag_bucket` and `dag_prefix` to `lake_platform` and every pipeline module.

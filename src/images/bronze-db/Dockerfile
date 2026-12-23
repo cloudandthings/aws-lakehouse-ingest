@@ -2,12 +2,12 @@
 # every driver (D9); each Lambda function differs only by its event/config, and least
 # privilege is enforced per function through IAM, not by the image.
 #
-# Build from the repo root (the build context must contain src/ and deploy/docker/):
-#   mise run docker:build --db        (exports deploy/docker/requirements-db.lock, then builds)
+# Build from the repo root (the build context must contain src/):
+#   mise run docker:build --db        (exports src/images/bronze-db/requirements.lock, then builds)
 # linux/amd64 only: ibm_db has no aarch64 wheel. The function's architecture must be x86_64.
 #
 # Point the downloads at internal mirrors without editing this file (spike S8):
-#   docker build -f deploy/docker/Dockerfile.db --platform linux/amd64 \
+#   docker build -f src/images/bronze-db/Dockerfile --platform linux/amd64 \
 #     --build-arg MSSQL_REPO_URL=... --build-arg ORACLE_IC_URL=... --build-arg ORACLE_IC_SHA256=... .
 # The base image is pinned by digest (the multi-arch index, so arm64 and amd64 both resolve). To bump it:
 # docker buildx imagetools inspect public.ecr.aws/lambda/python:3.13, then replace the digest.
@@ -48,7 +48,7 @@ ENV LD_LIBRARY_PATH=/opt/oracle/instantclient:${LD_LIBRARY_PATH} \
 #     KRB5CCNAME=FILE:/tmp/krb5cc
 
 # Wheels only: an sdist build here would mean a dependency changed platform support.
-COPY deploy/docker/requirements-db.lock /tmp/requirements-db.lock
+COPY src/images/bronze-db/requirements.lock /tmp/requirements-db.lock
 RUN pip install --no-cache-dir --require-hashes --only-binary :all: -r /tmp/requirements-db.lock \
       --target "${LAMBDA_TASK_ROOT}" \
  && rm /tmp/requirements-db.lock

@@ -5,7 +5,7 @@ Input: the `terraform test -json -verbose` output of each example's tests/plan.t
 
 - `configs`: every bronze config through `bronze_api` / `bronze_db` `SourceConfig.from_dict`
 - `silver_configs`: every silver config through `silver.config.SilverConfig.from_dict`
-- `dags`: every DAG YAML, with the deploy/airflow/ scaffolding, into an Airflow `DagBag`: no import
+- `dags`: every DAG YAML, with the src/orchestration/ scaffolding, into an Airflow `DagBag`: no import
   errors, and every DAG the YAML declares was built (dag-factory only logs one it cannot build)
 - `custom_dags` (optional): `{<source_id>__<name>: {dag, spec}}`, each custom DAG file with its spec
   beside it, into the same `DagBag`: no import errors, and the file defines exactly one DAG,
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parent.parent
-SCAFFOLDING = ROOT / "deploy" / "airflow"
+SCAFFOLDING = ROOT / "src" / "orchestration"
 # dag-factory's top-level keys that are not DAGs
 NOT_DAGS = ("default", "task_groups")
 CHECKED = ("configs", "silver_configs", "dags")

@@ -21,7 +21,7 @@ variable "data_source" {
 }
 
 variable "function" {
-  description = "The function: image_uri (bronze_api image in ECR, deploy/docker/Dockerfile.api; one image serves every API source), function_name (default bronze-api-<source_id>, underscores as dashes), architecture (arm64 or x86_64; must match the platform the image was built for, docker:build -p), memory_mb (a page is held several times over: bytes, text, parsed, Arrow; size to the largest page, start at 1-2 GB and measure), ephemeral_storage_mb (/tmp, 2-10 GB: dlt buffers files there before upload), timeout_s (split loading uses the remaining time; unsorted APIs must finish within it), safety_margin_s (SAFETY_MARGIN_S), log_level (LOG_LEVEL), log_retention_days, max_loop_iterations (split-loading loop cap)."
+  description = "The function: image_uri (bronze_api image in ECR, src/images/bronze-api/Dockerfile; one image serves every API source), function_name (default bronze-api-<source_id>, underscores as dashes), architecture (arm64 or x86_64; must match the platform the image was built for, docker:build -p), memory_mb (a page is held several times over: bytes, text, parsed, Arrow; size to the largest page, start at 1-2 GB and measure), ephemeral_storage_mb (/tmp, 2-10 GB: dlt buffers files there before upload), timeout_s (split loading uses the remaining time; unsorted APIs must finish within it), safety_margin_s (SAFETY_MARGIN_S), log_level (LOG_LEVEL), log_retention_days, max_loop_iterations (split-loading loop cap)."
   type = object({
     image_uri            = string
     function_name        = optional(string)

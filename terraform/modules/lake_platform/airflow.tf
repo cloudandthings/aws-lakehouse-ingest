@@ -82,11 +82,11 @@ resource "aws_s3_object" "maintenance_dag" {
   tags         = var.tags
 }
 
-# The Airflow scaffolding (deploy/airflow/, docs/orchestration/airflow.md) ships with each release,
+# The Airflow scaffolding (src/orchestration/, docs/orchestration/airflow.md) ships with each release,
 # next to the DAG YAML. lake_dags.py puts its own folder on sys.path, so the prefix may be a
 # subfolder of a shared DAG folder.
 locals {
-  scaffolding_dir = coalesce(var.airflow_scaffolding_dir, "${path.module}/../../../deploy/airflow")
+  scaffolding_dir = coalesce(var.airflow_scaffolding_dir, "${path.module}/../../../src/orchestration")
   scaffolding_files = {
     "lake_dags.py"    = "text/x-python"
     "lake_airflow.py" = "text/x-python"

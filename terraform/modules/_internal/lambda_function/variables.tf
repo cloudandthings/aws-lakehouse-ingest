@@ -8,7 +8,7 @@ variable "function_name" {
 }
 
 variable "image_uri" {
-  description = "Container image URI (ECR), built from deploy/docker/Dockerfile.api or deploy/docker/Dockerfile.db. Exactly one of image_uri or zip_path."
+  description = "Container image URI (ECR), built from src/images/bronze-api/Dockerfile or src/images/bronze-db/Dockerfile. Exactly one of image_uri or zip_path."
   type        = string
   default     = null
 

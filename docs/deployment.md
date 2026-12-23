@@ -8,7 +8,7 @@ table) sends its own config in the event, so a function carries no table and no 
 
 | Setting | bronze_api | bronze_db | Why |
 |---|---|---|---|
-| Package | `deploy/docker/Dockerfile.api` (arm64 or x86_64) | `deploy/docker/Dockerfile.db` (x86_64 only) | dlt with pyarrow is far over the 250 MB zip limit |
+| Package | `src/images/bronze-api/Dockerfile` (arm64 or x86_64) | `src/images/bronze-db/Dockerfile` (x86_64 only) | dlt with pyarrow is far over the 250 MB zip limit |
 | Handler (image default) | `bronze.api.handler.handler` | `bronze.db.handler.handler` | |
 | Timeout | 900 s | 900 s; at least the margin plus the slowest page | Split loading uses the remaining time; runs that cannot stop early must finish in it |
 | Memory | Start at 1–2 GB; measure. A page is held several times over (bytes, text, parsed, Arrow): size to the largest page | ~1 GB covers the fixed cost; measure the largest table ([Memory sizing](#memory-sizing)) | |
@@ -42,15 +42,15 @@ writable) and turn dlt telemetry off.
 
 ## Images
 
-`deploy/docker/Dockerfile.api` builds the api image (arm64 or x86_64):
+`src/images/bronze-api/Dockerfile` builds the api image (arm64 or x86_64):
 
 ```sh
-mise run docker:lock --api       # deploy/docker/requirements-api.lock from uv.lock
+mise run docker:lock --api       # src/images/bronze-api/requirements.lock from uv.lock
 mise run docker:build --api      # lock + image (-t tag, -p linux/arm64|linux/amd64)
 mise run docker:smoke --api      # invoked through the Lambda emulator
 ```
 
-One **x86_64** image holds every driver (`deploy/docker/Dockerfile.db`, about 1.2-1.5 GB):
+One **x86_64** image holds every driver (`src/images/bronze-db/Dockerfile`, about 1.2-1.5 GB):
 `msodbcsql18` and unixODBC, Oracle Instant Client Basic (thick mode, always), ibm_db's
 clidriver (x86_64 wheels only, hence no arm64 build), PyMySQL, psycopg. Build arguments
 (`MSSQL_REPO_URL`, `ORACLE_IC_URL`, `ORACLE_IC_SHA256`) point at internal mirrors.
@@ -58,7 +58,7 @@ clidriver (x86_64 wheels only, hence no arm64 build), PyMySQL, psycopg. Build ar
 IAM and a read-only database user, not by the image.
 
 ```sh
-mise run docker:lock --db        # deploy/docker/requirements-db.lock from uv.lock
+mise run docker:lock --db        # src/images/bronze-db/requirements.lock from uv.lock
 mise run docker:build --db       # lock + image (linux/amd64 only)
 mise run docker:smoke --db       # drivers, Instant Client, SQLite on both backends
 ```
@@ -104,7 +104,7 @@ commands it would run (`+ ...`) without running them.
 
 | Task | What it does |
 |---|---|
-| `release:build --env` | `lock:check` (fails on a stale `uv.lock` or `deploy/docker/*.lock`: a release never regenerates them; run `docker:lock` and commit), `silver:package`, `terraform init` against the environment's backend, then `docker:push` of both images to the repositories in **that environment's own state** (`terraform output -raw api_repository_url` / `db_repository_url`); prints the digests |
+| `release:build --env` | `lock:check` (fails on a stale `uv.lock` or `src/images/*/requirements.lock`: a release never regenerates them; run `docker:lock` and commit), `silver:package`, `terraform init` against the environment's backend, then `docker:push` of both images to the repositories in **that environment's own state** (`terraform output -raw api_repository_url` / `db_repository_url`); prints the digests |
 | `deploy:plan --env` | `silver:package`, `terraform init -backend-config=env/<env>.s3.tfbackend`, `terraform plan -var-file=env/<env>.tfvars -var=image_tag=<tag>` |
 | `deploy:apply --env` | the same, `terraform apply` (`--auto-approve` for a pipeline) |
 | `deploy:bootstrap --env` | the one-off first apply: `terraform apply -target=module.platform` (ECR and the platform; no image exists yet), `release:build`, then `deploy:apply` |
@@ -149,7 +149,7 @@ real table has **not** been measured yet.
   role's policy ([terraform/README.md](../terraform/README.md#data-sources-and-pipelines-data_source-pipeline)). The data source's
   Airflow pool `ingest__<source_id>` bounds how many ingestions run against it at once.
   Ingestion runs unless `run_date` is earlier than the run's own date (`run_after`); an earlier `run_date` re-runs silver only.
-  `lake_platform` uploads the `deploy/airflow/` scaffolding to `dag_bucket` ([orchestration/airflow.md](orchestration/airflow.md)).
+  `lake_platform` uploads the `src/orchestration/` scaffolding to `dag_bucket` ([orchestration/airflow.md](orchestration/airflow.md)).
 - **Steady state:** each pipeline's DAG ingests its table. Every data source has a drain-loop
   state machine; a pipeline whose schedule has `loop = true` (split loading) starts it, and it
   loops while a run's `cut_short` is true (until a run is drained). It fixes the run date once (the event's

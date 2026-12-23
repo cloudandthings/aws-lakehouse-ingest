@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #MISE description="Build the Lambda container images (both by default, or --api / --db)"
 #USAGE flag "--all" help="Build both images (the default): bronze_api, then bronze_db"
-#USAGE flag "--api" help="Build only the bronze_api image (deploy/docker/Dockerfile.api)"
-#USAGE flag "--db" help="Build only the bronze_db image (deploy/docker/Dockerfile.db, linux/amd64 only)"
+#USAGE flag "--api" help="Build only the bronze_api image (src/images/bronze-api/Dockerfile)"
+#USAGE flag "--db" help="Build only the bronze_db image (src/images/bronze-db/Dockerfile, linux/amd64 only)"
 #USAGE flag "-t --tag <tag>" help="Image tag, with --api or --db only (default bronze-api:test / bronze-db:test)" env="IMAGE_TAG"
 #USAGE flag "-p --platform <platform>" help="Must match the function's architecture (default linux/arm64 for api; db is linux/amd64 only, so --all takes only linux/amd64)" {
 #USAGE   choices "linux/arm64" "linux/amd64"
@@ -44,12 +44,12 @@ if [[ "${usage_db:-false}" == "true" ]]; then
     exit 2
   fi
   mise run docker:lock --db
-  dockerfile=deploy/docker/Dockerfile.db
+  dockerfile=src/images/bronze-db/Dockerfile
   tag="${usage_tag:-bronze-db:test}"
 else
   platform="${usage_platform:-linux/arm64}"
   mise run docker:lock --api
-  dockerfile=deploy/docker/Dockerfile.api
+  dockerfile=src/images/bronze-api/Dockerfile
   tag="${usage_tag:-bronze-api:test}"
 fi
 

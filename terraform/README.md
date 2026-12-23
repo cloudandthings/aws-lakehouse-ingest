@@ -394,7 +394,7 @@ After the first apply, outside Terraform:
 - **Secrets:** create the secrets the config references (api: `ingest/shopfront` with
   `api_token`; db: `ingest/inventory` with `host`, `username`, `password`).
 - **Airflow:** create each output `pools` entry (the slots it gives), attach each `airflow_policies` entry to
-  the Airflow role, and pass `dag_bucket` to `lake_platform`, which uploads `deploy/airflow/`
+  the Airflow role, and pass `dag_bucket` to `lake_platform`, which uploads `src/orchestration/`
   ([docs/orchestration/airflow.md](../docs/orchestration/airflow.md)).
 - **Database check** (db): before the first scheduled run, invoke the function with
   `{"mode": "validate"}` ([docs/db/preflight.md](../docs/db/preflight.md)).
@@ -414,7 +414,7 @@ mise run release:build --env dev     # pushes both images to dev's ECR, prints t
 mise run deploy:apply --env dev      # (deploy:plan first); the tag defaults to the commit
 ```
 
-`docker:push` builds through `docker:build` (so it regenerates `deploy/docker/*.lock` first), logs
+`docker:push` builds through `docker:build` (so it regenerates `src/images/*/requirements.lock` first), logs
 in to ECR, pushes `<repository>:<tag>` and prints the tag and digest:
 
 - The default tag is `<commit date>-<short sha>` of `HEAD`, e.g. `2026-11-26-7b89afe`. With

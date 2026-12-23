@@ -141,9 +141,9 @@ Built and tested locally; **not yet run in a real AWS account**.
 |---|---|
 | `src/bronze/api` (library + Lambda handler) | Tested against an in-process fake API, local filesystem as the bucket |
 | `src/bronze/db` (library + Lambda handler) | Tested end to end on SQLite on both backends; integration suite passed on Postgres, MySQL, SQL Server, Oracle and Db2 in docker-compose, in-process and through the image (exceptions in [open items](docs/open-items.md)) |
-| `deploy/docker/Dockerfile.api`, `deploy/docker/Dockerfile.db` | Built and smoke-tested through the Lambda Runtime Interface Emulator (`scripts/smoke_image.py`, `scripts/smoke_db_image.py`) |
+| `src/images/bronze-api/Dockerfile`, `src/images/bronze-db/Dockerfile` | Built and smoke-tested through the Lambda Runtime Interface Emulator (`scripts/smoke_image.py`, `scripts/smoke_db_image.py`) |
 | `src/silver`: api and db readers, `scd2` (history), `scd1` and `append` into Iceberg v2, deletes, quarantine, schema evolution, maintenance job | Tested locally with pyspark 4.1.1 and a local Iceberg 1.11.0 Hadoop catalog, on bronze written by the `bronze_api` and `bronze_db` handlers |
-| `terraform/` (lake platform, data source and pipeline modules) and `deploy/airflow/` (DAG loader, `ingest_needed`) | Planned against a mocked AWS provider and loaded into a local Airflow `DagBag` only; never applied to a real account or run in Airflow |
+| `terraform/` (lake platform, data source and pipeline modules) and `src/orchestration/` (DAG loader, `ingest_needed`) | Planned against a mocked AWS provider and loaded into a local Airflow `DagBag` only; never applied to a real account or run in Airflow |
 | Kerberos database auth | **Placeholder**: parses, fails at run start ([docs/db/kerberos.md](docs/db/kerberos.md)) |
 | Real S3, real Lambda, Glue 6.0 in af-south-1, Iceberg MERGE on Glue, memory on real data | **Not yet validated**: see [open items](docs/open-items.md) (spikes SP1 and SP2) |
 
@@ -193,9 +193,9 @@ src/                Python code, one package per lakehouse layer
       pipeline.py, handler.py, secrets.py
   silver/           config-driven silver Glue job (silver_glue): config, readers, write modes, quarantine,
                     job.py (entry point), maintenance.py (iceberg_maintenance job)
-deploy/
-  docker/           one Lambda image per bronze package + pinned, hashed requirements-*.lock
-  airflow/          DAG loader (lake_dags.py), callables (lake_airflow.py), defaults.yml for the DAGs folder
+  orchestration/    DAG loader (lake_dags.py), callables (lake_airflow.py), defaults.yml for the DAGs folder
+  images/           one folder per Lambda image (bronze-api/, bronze-db/): Dockerfile + pinned, hashed requirements.lock
+templates/          starting points for custom ingestion, silver and DAGs (docs/custom.md)
 terraform/          deployment modules + examples (lake platform, data sources and pipelines for api and db)
 scripts/            image smoke tests (smoke_image.py, smoke_db_image.py), bench_split.py, tf_configs.py
 tests/              pytest: api/, db/, silver/, orchestration/, repo/ (docs, terraform), integration/ (Docker);
@@ -217,7 +217,7 @@ mise install                    # python, uv, java, terraform, tflint
 mise run setup                  # both packages, db drivers, pytest, ruff (--silver adds pyspark)
 mise run check                  # lint + tests (Spark and Airflow tests skip unless installed; integration is opt-in)
 mise run test:spark             # installs pyspark, fetches the Iceberg jar, runs the Spark tests
-mise run test:airflow           # deploy/airflow/ scaffolding tests (installs Airflow 3 and dag-factory)
+mise run test:airflow           # src/orchestration/ scaffolding tests (installs Airflow 3 and dag-factory)
 mise run test:integration       # bronze_db against docker-compose engines (see docs/testing.md)
 
 mise run silver:package         # build/silver/silver_glue.zip + job scripts for Glue

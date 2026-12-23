@@ -3,7 +3,7 @@
 Starts the fake API on the host, runs the image with bronze and config mounted
 as local folders, invokes the function like Lambda would, and checks bronze.
 
-    docker build -f deploy/docker/Dockerfile.api --platform linux/arm64 -t bronze-api:test .
+    docker build -f src/images/bronze-api/Dockerfile --platform linux/arm64 -t bronze-api:test .
     uv run python scripts/smoke_image.py bronze-api:test
 """
 

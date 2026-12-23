@@ -135,7 +135,7 @@ silver **must** find ([Must](#must)) and what a reader of the table **should** f
 ([Should](#should)). The modules build nothing for the function and ship no base image; the
 [landing writer and `bronze:check`](#landing-writer-and-bronzecheck) land a load by the
 must rules and show what silver would read of it. [custom.md](custom.md) is the step-by-step
-guide, with a template in `templates/custom/`.
+guide, with a template in `templates/`.
 
 A pipeline declares it with `bronze = { custom = { ... } }`, with exactly one of three runtimes:
 `function_arn` (an existing Lambda function, with `timeout_s`), `package` (a zip the pipeline

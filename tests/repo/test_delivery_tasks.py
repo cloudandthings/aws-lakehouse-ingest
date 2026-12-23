@@ -107,7 +107,7 @@ def test_an_unknown_environment_is_refused(task):
 
 def test_base_images_are_pinned_by_digest_and_installs_require_hashes():
     for name in ("api", "db"):
-        text = (ROOT / f"deploy/docker/Dockerfile.{name}").read_text()
+        text = (ROOT / f"src/images/bronze-{name}/Dockerfile").read_text()
         froms = [line for line in text.splitlines() if line.startswith("FROM ")]
         assert froms and all(re.search(r"@sha256:[0-9a-f]{64}$", f) for f in froms)
         assert "--require-hashes" in text
